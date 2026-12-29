@@ -18,6 +18,7 @@ from reportlab.lib.units import mm
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen.canvas import Canvas
 
+from .airspace import GROUPS, Airspace
 from .charts import METRES_PER_POINT, ChartSheet
 from .glide import Circle, GlideSettings, Unit, circle_outline, circles_for, printed_altitude
 from .messages import Message
@@ -88,6 +89,10 @@ TEXTS = {
         "Ne remplace pas la carte officielle en vigueur.",
         "ground": "Cercles coupés où un vol droit à cette altitude passerait à moins de {clearance:g} m du sol "
         "({file}). Pointillés : seulement pour les finesses écrites. Plus haut, un autre chemin peut exister.",
+        "warning with airspace": "Les cercles ignorent le vent, et les espaces aériens au-dessus de leur altitude. "
+        "Ne remplace pas la carte officielle en vigueur.",
+        "airspace": "Cercles coupés aussi où ce vol entrerait dans un espace aérien autre que {allowed} "
+        "({file}, QNH {qnh:g} hPa). Toutes les zones sont comptées actives.",
         "chart": "Fond : {credit}, {title}, en vigueur le {date:%d/%m/%Y}.",
         "placed": "Fond : {title}, positionné à la main. Vérifiez les cercles sur les terrains imprimés.",
         "sites": "Terrains : {sources}. Carte créée le {date:%d/%m/%Y}.",
@@ -109,6 +114,10 @@ TEXTS = {
         "ground": "Circles are cut where a straight glide from that altitude would pass within {clearance:g} m "
         "of the ground ({file}). Dotted: only for the glide ratios written. "
         "Another way may exist from higher up.",
+        "warning with airspace": "Circles ignore wind, and the airspace above their altitude. "
+        "This map does not replace the current official chart.",
+        "airspace": "Circles are also cut where that glide would enter airspace other than {allowed} "
+        "({file}, QNH {qnh:g} hPa). Every zone counts as active.",
         "chart": "Chart: {credit}, {title}, in force from {date:%Y-%m-%d}.",
         "placed": "Chart: {title}, placed by hand. Check the circles against the printed airfields.",
         "sites": "Sites: {sources}. Map created on {date:%Y-%m-%d}.",
@@ -148,6 +157,15 @@ class PageSettings:
             msg = Message("the scale must be above zero")
             raise ValueError(msg)
 
+    @property
+    def airspace(self) -> Airspace | None:
+        return self.ground.airspace if self.ground else None
+
+    @property
+    def writes_whole_area(self) -> bool:
+        # One altitude for a whole area could be inside blocked airspace in a part of it.
+        return self.whole_area and self.airspace is None
+
 
 class Layout:
     """Where things go on the page. All page positions are in points from the bottom left."""
@@ -157,7 +175,7 @@ class Layout:
         self.page_size = (long, short) if page.landscape else (short, long)
         self.left = self.bottom_of_legend = PAGE_MARGIN
         # The colours of the lines take one more row, and with them there is none left for the terrain.
-        more_rows = 0 if page.overlap else 1 + (page.ground is not None)
+        more_rows = (0 if page.overlap else 1 + (page.ground is not None)) + (page.airspace is not None)
         self.bottom = PAGE_MARGIN + LEGEND_HEIGHT + more_rows * LEGEND_ROW
         self.width = self.page_size[0] - 2 * PAGE_MARGIN
         self.height = self.page_size[1] - self.bottom - PAGE_MARGIN
@@ -475,16 +493,14 @@ def _draw_marks_and_names(  # noqa: PLR0913, PLR0917  what is on the map has no 
         whole_area: list[Sequence[tuple[str, Color]]] = []
         own = [ring for ring in rings if ring.site == site]
         if contender is not None and contender.ground is not None and not own:
-            warnings.append(
-                Message("{site}: no circles, because of the terrain or of sites nearby that need less", site=site.name)
-            )
+            warnings.append(_no_circles(site, contender.ground))
         elif territories is not None and contender is not None:
             extent = territories.extent_km(contender, lambda point: layout.contains(_from_plane(layout, point)))
             if extent is None:
                 warnings.append(
                     Message("{site}: no circles, because sites nearby need less altitude everywhere", site=site.name)
                 )
-            elif page.whole_area:
+            elif page.writes_whole_area:
                 around = next(circle for circle in circles_for(site, settings) if circle.radius_km >= extent)
                 if not any(ring.circle.radius_km == around.radius_km and ring.shows_in(layout) for ring in own):
                     whole_area = [
@@ -495,9 +511,18 @@ def _draw_marks_and_names(  # noqa: PLR0913, PLR0917  what is on the map has no 
     return warnings
 
 
+def _no_circles(site: LandingSite, ground: Reach) -> Message:
+    if ground.zones:
+        # Named, so that the pilot can allow the ones that are open to them.
+        zones = ", ".join(ground.zones)
+        return Message("{site}: no circles. Blocked airspace close to it: {zones}", site=site.name, zones=zones)
+    return Message("{site}: no circles, because of the terrain or of sites nearby that need less", site=site.name)
+
+
 def _share_ground(contenders: Iterable[Contender | None], settings: GlideSettings) -> Territories:
     # The lowest glide ratio is the cautious one, and a line can only be right for one of them.
-    return Territories([one for one in contenders if one], min(settings.glide_ratios), max(settings.radii_km))
+    lowest, *others = sorted(settings.glide_ratios)
+    return Territories([one for one in contenders if one], lowest, max(settings.radii_km), others)
 
 
 def _contender(layout: Layout, site: LandingSite, ground: Reach | None) -> Contender | None:
@@ -809,7 +834,7 @@ def _draw_legend(  # noqa: PLR0913, PLR0917  the legend explains everything on t
     page: PageSettings,
     colours: LineColours,
 ) -> None:
-    ground = page.ground
+    ground, airspace = page.ground, page.airspace
     texts = TEXTS[page.language]
     left, top = layout.left, layout.bottom - 5 * mm
     line = LEGEND_ROW
@@ -837,7 +862,7 @@ def _draw_legend(  # noqa: PLR0913, PLR0917  the legend explains everything on t
     shared = ""
     if not page.overlap:
         # Ground can be left outside the last circle that shows, and its altitude is too low there.
-        if not page.whole_area:
+        if not page.writes_whole_area:
             reading.append(texts["beyond"])
         shared = texts["switch"]
         title = texts["line"].format(unit=settings.unit.symbol, ratio=min(settings.glide_ratios))
@@ -855,7 +880,8 @@ def _draw_legend(  # noqa: PLR0913, PLR0917  the legend explains everything on t
                 if ground
                 else []
             ),
-            (FONT, texts["warning with ground" if ground else "warning"]),
+            *([("Helvetica", _airspace_text(airspace, texts["airspace"]))] if airspace else []),
+            (FONT, texts["warning with airspace" if airspace else "warning with ground" if ground else "warning"]),
             ("Helvetica", chart),
             ("Helvetica", texts["sites"].format(sources=sources, date=page.created)),
         ),
@@ -864,6 +890,11 @@ def _draw_legend(  # noqa: PLR0913, PLR0917  the legend explains everything on t
         size = 8 * min(1, layout.width / stringWidth(text, font, 8))
         canvas.setFont(font, size)
         canvas.drawString(left, top - number * line, text)
+
+
+def _airspace_text(airspace: Airspace, text: str) -> str:
+    allowed = [*(group for group in GROUPS if group in airspace.allowed), *sorted(airspace.allowed_zones)]
+    return text.format(allowed=", ".join(allowed) or "-", file=airspace.name, qnh=airspace.qnh_hpa)
 
 
 def _draw_line_colours(canvas: Canvas, x: float, y: float, title: str, colours: LineColours) -> None:

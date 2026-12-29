@@ -23,6 +23,7 @@ Python 3.12+ (the dev env is pinned to 3.14 by `.python-version`), uv only (no p
 - `placement.py`: works out the position of an unknown chart from clicked points, and refuses a poor fit
 - `territories.py`: which site needs the least altitude at a point, and the lines where two need the same
 - `terrain.py`: reads the heights of an XCSoar map file, and finds how far the ground lets a glider reach a site
+- `airspace.py`: reads OpenAir files, and finds where a glide enters airspace that is not allowed
 - `render.py`: draws circles, labels and legend, and places the vector chart underneath
 - `cli.py`: the `glide-range-map` command
 - `messages.py`: `Message`, a text that keeps its template so that the page can translate it
@@ -32,7 +33,7 @@ Python 3.12+ (the dev env is pinned to 3.14 by `.python-version`), uv only (no p
 
 - Conventional Commits (commitizen hook). Never rewrite main's history.
 - An altitude printed too low is dangerous: round up, take the higher of two elevations, and give no circles to a site whose elevation is unknown. A change to any of this needs a test.
-- Terrain: ground that is not known counts as blocked, and a missing terrain file is an error, never a map without it.
+- Terrain: ground that is not known counts as blocked, and a missing terrain file is an error, never a map without it. The same goes for an airspace file, and for a zone in it that cannot be read.
 - No `# noqa` or ignore without its reason beside it.
 - A new chart edition needs its position measured on the graticule and checked against printed airfield symbols before its hash is added. Charts are not stored here.
 - Tests stay offline, except those marked `network`. Site files carry no licence: download them pinned to a commit, don't store them here.

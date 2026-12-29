@@ -3,6 +3,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from airspace_files import write_airspace, zone
 from reportlab.pdfgen.canvas import Canvas
 from terrain_files import write_xcm
 
@@ -107,3 +108,21 @@ def test_terrain_needs_a_map(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit):
         main([SAMPLE, "--terrain", "map.xcm"])
     assert "only works with --chart" in capsys.readouterr().err
+
+
+def test_map_with_airspace(chart: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    terrain = write_xcm(tmp_path / "flat.xcm", np.full((64, 64), 100), 5, 45)
+    airspace = write_airspace(tmp_path / "zones.txt", zone("TMA 1"))
+    options = ["--chart", chart, "--terrain", str(terrain), "--output", str(tmp_path / "map.pdf")]
+    options += ["--airspace", str(airspace), "--allow", "E", "G", "D"]
+    assert main([SAMPLE, *options, "--allow-zone", "TMA 1"]) == 0
+    assert main([SAMPLE, *options, "--allow-zone", "TMA 2"]) == 1
+    assert "no zone named TMA 2" in capsys.readouterr().err
+    assert main([SAMPLE, *options, "--qnh", "29"]) == 1
+    assert "pressure must be between" in capsys.readouterr().err
+
+
+def test_airspace_needs_the_terrain(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        main([SAMPLE, "--chart", "chart.pdf", "--airspace", "zones.txt"])
+    assert "--airspace needs --terrain" in capsys.readouterr().err

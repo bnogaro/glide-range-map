@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 
 from nicegui import run, ui
 
+from glide_range_map.airspace import CLASSES, read_airspace
 from glide_range_map.charts import UnknownChartError, identify_chart
 from glide_range_map.messages import Message
 from glide_range_map.render import PAPER_SIZES, TEXTS, Place
@@ -25,7 +26,7 @@ from glide_range_map.sites import LandingSite, SiteKind, read_sites
 from glide_range_map.terrain import check_terrain
 
 from . import library
-from .form import LARGEST_KM, SCALES, SPACINGS_KM, Form, key, problem
+from .form import LARGEST_KM, OFFERED_GROUPS, SCALES, SPACINGS_KM, Form, key, problem
 from .placing import Placing
 from .preview import Outcome, draw, known_chart
 from .words import translate
@@ -43,12 +44,27 @@ KIND_NAMES = {
     SiteKind.PAVED_AIRFIELD: "Paved airfields",
     SiteKind.OUTLANDING: "Outlanding fields",
 }
+GROUP_NAMES = {
+    **dict.fromkeys(CLASSES, "Class {letter}"),
+    "RMZ": "RMZ (radio)",
+    "TMZ": "TMZ (transponder)",
+    "ASRA": "Parachuting and aerobatics",
+    "GSEC": "Glider sectors (club agreement)",
+    "Q": "Danger areas (D)",
+}
 
 
 async def page() -> None:
     """One window. Everything it shows belongs to it, so two tabs do not disturb each other."""
     window = Window(await run.io_bound(_last_form))
     window.build()
+
+
+def _zone_names(file: str) -> list[str]:
+    try:
+        return [zone.name for zone in read_airspace(library.file_path(file))]
+    except (OSError, ValueError):  # the map says what is wrong with the file
+        return []
 
 
 def _last_form() -> Form:
@@ -97,6 +113,7 @@ class Window:
                 self._files_card()
                 self._map_card()
                 self._circles_card()
+                self.airspace_card()
                 with self._card("Sites"):
                     self.sites_list()
             with ui.column().classes("w-full min-w-0 gap-2 lg:sticky lg:top-2"):
@@ -119,6 +136,7 @@ class Window:
             self._upload("Choose the chart (PDF)", ".pdf", self.add_chart, "chart")
             self._upload("Add site files (CUP or CUPX)", ".cup,.cupx", self.add_sites, "sites", multiple=True)
             self._upload("Add the terrain (XCSoar map, XCM)", ".xcm", self.add_terrain, "terrain")
+            self._upload("Add the airspace (OpenAir, TXT)", ".txt,.air", self.add_airspace, "airspace")
             self.files_list()
             with ui.row().classes("w-full"):
                 ui.button(self.say("Save the settings"), icon="save", on_click=self.save_settings).props(
@@ -135,6 +153,9 @@ class Window:
             self._file_row(name, name, self.remove_sites)
         if self.form.terrain:
             self._file_row(self.form.terrain, self.say("Terrain: {name}", name=self.form.terrain), self.remove_terrain)
+        if self.form.airspace:
+            text = self.say("Airspace: {name}", name=self.form.airspace)
+            self._file_row(self.form.airspace, text, self.remove_airspace)
 
     def _file_row(self, name: str, text: str, remove_file: Callable[[str], None]) -> None:
         with ui.row().classes("w-full items-center no-wrap"):
@@ -201,6 +222,19 @@ class Window:
     def remove_terrain(self, _: str) -> None:
         self.form.terrain = ""
         self.files_list.refresh()
+
+    async def add_airspace(self, e: UploadEventArguments) -> None:
+        name = await self._keep(e, read_airspace)
+        if name:
+            self.form.airspace = name
+            self.drawn = ""  # the same name may hold newer zones
+            self.files_list.refresh()
+            self.airspace_card.refresh()
+
+    def remove_airspace(self, _: str) -> None:
+        self.form.airspace = ""
+        self.files_list.refresh()
+        self.airspace_card.refresh()
 
     async def _keep(self, e: UploadEventArguments, check: Callable[[Path], object]) -> str | None:
         """Keep an added file for next time, once it has proved usable."""
@@ -315,6 +349,32 @@ class Window:
             ui.toggle(modes).props("no-caps").bind_value(form, "overlap").mark("overlap")
             whole = ui.switch(self.say("Altitude for the whole area")).bind_value(form, "whole_area").mark("whole-area")
             whole.bind_visibility_from(form, "overlap", backward=lambda overlap: not overlap)
+            # One altitude for a whole area could be inside blocked airspace in a part of it.
+            whole.bind_enabled_from(form, "airspace", backward=lambda airspace: not airspace)
+
+    @ui.refreshable_method
+    def airspace_card(self) -> None:
+        """What a glider may fly in, once there is an airspace file."""
+        form = self.form
+        if not form.airspace:
+            return
+        with self._card("Airspace"):
+            ui.label(self.say("Circles stop where the glide would enter anything else than:")).classes("text-sm")
+            with ui.row().classes("w-full gap-x-4 gap-y-1"):
+                for group in OFFERED_GROUPS:
+                    ui.checkbox(
+                        self.say(GROUP_NAMES[group], letter=group),
+                        value=group in form.allowed,
+                        on_change=lambda e, group=group: _switch(form.allowed, group, on=e.value),
+                    ).props("dense").mark(f"allow-{group}")
+            # A zone allowed for another file stays listed, so that it can be taken off.
+            names = sorted({*_zone_names(form.airspace), *form.allowed_zones})
+            zones = ui.select(
+                names, label=self.say("Zones allowed one by one"), with_input=True, multiple=True
+            ).bind_value(form, "allowed_zones")
+            zones.props("use-chips").classes("w-full").mark("allowed-zones")
+            pressure = ui.number(self.say("Pressure (QNH, hPa), for flight levels"), step=1).classes("w-full")
+            pressure.bind_value(form, "qnh_hpa").mark("qnh")
 
     def decimal(self, number: float) -> str:
         return f"{number:g}".replace(".", "," if self.form.language == "fr" else ".")

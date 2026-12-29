@@ -5,9 +5,8 @@ airfields and known outlanding fields.
 
 Each circle shows the lowest altitude from which a glider reaches the field at
 the chosen glide ratio, with a fixed margin left for the landing pattern.
-Circles ignore wind and airspace, and terrain too unless you add a terrain
-file. This tool does not replace the
-current official chart.
+Circles ignore wind, and also terrain and airspace unless you add a file for each.
+This tool does not replace the current official chart.
 
 ## Status
 
@@ -53,6 +52,31 @@ unless you change it, and cannot be more than the margin.
   but a sharp summit can still be higher.
 
 With the command line, use `--terrain map.xcm` and `--clearance`.
+
+### Take the airspace into account
+
+Add an airspace file in the OpenAir format, such as `france.txt` from
+[planeur.net](https://github.com/planeur-net/airspace), and a terrain file, because
+some airspace limits are heights above the ground.
+
+A circle is then also cut where the same straight glide would enter airspace that
+is not allowed. Classes E and G and radio zones (RMZ) are allowed at first. You can
+allow other classes, or single zones by name.
+
+- Restricted and prohibited areas can only be allowed one by one.
+- Glider sectors are blocked at first, whatever class the file gives them, because
+  they need an agreement with air traffic control. One that you allow also opens the
+  controlled airspace (A to D) around it, between its own limits.
+- Every zone counts as active, also those that only are at times or by NOTAM.
+- Only the altitude written on a circle is checked: higher up, you may be in
+  another zone.
+- Flight levels move with the pressure: set the QNH, 1013 hPa at first.
+- Zones are widened by about one terrain cell, and a glide that passes within one
+  rounding step below a zone counts as inside.
+- A site without any circles gets a warning that names the zones around it.
+- A zone that cannot be read is an error, never left out.
+
+With the command line, use `--airspace`, `--allow`, `--allow-zone` and `--qnh`.
 
 ### Use another chart
 

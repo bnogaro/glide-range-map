@@ -7,10 +7,12 @@ from pathlib import Path
 import numpy as np
 import pikepdf
 import pytest
+from airspace_files import AROUND, write_airspace, zone
 from reportlab.lib.units import mm
 from reportlab.pdfgen.canvas import Canvas
 from terrain_files import write_xcm
 
+from glide_range_map.airspace import Airspace
 from glide_range_map.charts import ChartSheet
 from glide_range_map.glide import GlideSettings, Unit, circle_outline, circles_for, printed_altitude
 from glide_range_map.render import (
@@ -392,3 +394,24 @@ def test_dots_leave_out_a_glide_ratio_that_the_terrain_blocks() -> None:
     marks = marked_points(layout, shared_stretches(layout, Territories(sites, 10, 20), settings), settings)
     # 6 km from both in the middle, and 20 km at the ends.
     assert [list(marked.altitudes_m) for marked in marks] == [[10, 20], [10], [10]]
+
+
+def test_airspace_cuts_circles_and_is_explained(chart: Path, tmp_path: Path) -> None:
+    low = Ground(write_xcm(tmp_path / "low.xcm", np.full((240, 320), 200), 1.6, 43.7), 50)
+    output = tmp_path / "map.pdf"
+
+    def drawn(*zones: str) -> tuple[list[str], str]:
+        path = write_airspace(tmp_path / "zones.txt", *zones)
+        ground = replace(low, airspace=Airspace(path, allowed_zones=frozenset({"MINE"})))
+        page = replace(PAGE, language="en", ground=ground, overlap=False, whole_area=True)
+        return [str(one) for one in render_map(chart, SHEET, [SITE], GlideSettings(), page, output)], drawn_text(output)
+
+    warnings, text = drawn(zone())
+    assert warnings == []
+    assert "airspace other than E, G, RMZ, MINE" in text
+    assert "QNH 1013 hPa" in text
+    assert "the airspace above their altitude" in text
+    # One altitude for the whole area could be inside a zone.
+    assert "whole area" not in text
+    warnings, _ = drawn(zone("CTR", outline=AROUND))
+    assert warnings == ["Montagne Noire: no circles. Blocked airspace close to it: CTR"]

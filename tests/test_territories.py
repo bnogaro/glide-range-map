@@ -145,3 +145,14 @@ def test_shared_line_blocked_at_one_glide_ratio() -> None:
     (line,) = Territories([replace(SISTERON, ground=reach), NOSSAGE], 10, 20).lines()
     assert line.is_clear((8.2, 0), 10)
     assert not line.is_clear((8.2, 0), 20)
+
+
+def test_ground_goes_to_a_site_that_only_a_higher_glide_ratio_reaches() -> None:
+    """Airspace can block the lowest glide ratio, which starts higher, and leave the others."""
+    everywhere, nowhere = [20.0] * 360, [-1.0] * 360
+    low_only = replace(SISTERON, ground=Reach({10: nowhere, 20: everywhere}, known=True))
+    unreachable = replace(NOSSAGE, ground=Reach({10: nowhere, 20: nowhere}, known=True))
+    assert not Territories([low_only, unreachable], 10, 20).owns(low_only, (1, 0))
+    assert Territories([low_only, unreachable], 10, 20, [20]).owns(low_only, (1, 0))
+    # A site that the lowest glide ratio reaches comes first.
+    assert not Territories([low_only, NOSSAGE], 10, 20, [20]).owns(low_only, (1, 0))

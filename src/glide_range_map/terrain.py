@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from .airspace import Airspace, Barrier, Glide, Grid, Surface
 from .glide import GlideSettings, arrival_altitude_m
 from .messages import Message
 from .sites import WGS84, LandingSite
@@ -55,22 +56,34 @@ class Terrain:
 
         Between cells the ground may be as high as any of them: the average would hide a ridge.
         """
+        return self.around_m(lons, lats).high_m
+
+    def around_m(self, lons: np.ndarray, lats: np.ndarray) -> Surface:
+        """The lowest and highest of the four cells around each point."""
         rows, columns = self.heights_m.shape
         x, y = (lons - self.west) / self.step_lon, (self.north - lats) / self.step_lat
         left, top = np.floor(x).astype(int), np.floor(y).astype(int)
         inside = (left >= 0) & (top >= 0) & (left + 1 < columns) & (top + 1 < rows)
         left, top = np.where(inside, left, 0), np.where(inside, top, 0)
         around = [self.heights_m[top + down, left + right] for down in (0, 1) for right in (0, 1)]
-        return np.where(inside, np.maximum.reduce(around), TOO_HIGH)
+        low, high = np.minimum.reduce(around), np.maximum.reduce(around)
+        return Surface(np.where(inside, low, TOO_HIGH), np.where(inside, high, TOO_HIGH))
+
+    @property
+    def grid(self) -> Grid:
+        rows, columns = self.heights_m.shape
+        return Grid(self.west, self.north, self.step_lon, self.step_lat, rows, columns)
 
 
 @dataclass(frozen=True)
 class Reach:
-    """How far the ground lets a glider start from, in kilometres, at regular bearings from north."""
+    """How far the ground and airspace let a glider start from, in kilometres, at regular bearings from north."""
 
     limits_km: dict[float, Sequence[float]]
     # False when the terrain file leaves out some of the ground that was needed.
     known: bool
+    # Blocked zones that a glide meets inside the smallest circle.
+    zones: Sequence[str] = ()
 
     def limit_km(self, glide_ratio: float, bearing: float) -> float:
         """The shorter limit of the two bearings around this one."""
@@ -80,27 +93,49 @@ class Reach:
 
 
 def find_reach(
-    site: LandingSite, terrain: Terrain, settings: GlideSettings, clearance_m: float, bearings: int
+    site: LandingSite,
+    terrain: Terrain,
+    settings: GlideSettings,
+    clearance_m: float,
+    bearings: int,
+    barrier: Barrier | None = None,
 ) -> Reach | None:
-    """Follow the glide outwards in each direction, until the ground comes too close. None without an elevation.
+    """Follow the glide outwards in each direction, until the ground comes too close or a blocked zone begins.
+
+    None without an elevation.
 
     The glide to a site is the same line for all of its circles, so once it is blocked, it is for every circle beyond.
     """
     arrival_m = arrival_altitude_m(site, settings)
-    if arrival_m is None:
+    if arrival_m is None or site.elevation_m is None:
         return None
     largest_km = max(settings.radii_km)
     # No cell can hide between two points.
     cell_m = METRES_PER_DEGREE * min(terrain.step_lat, terrain.step_lon * math.cos(math.radians(site.lat)))
     distances_km = np.linspace(0, largest_km, math.ceil(largest_km * 1000 / cell_m) + 1)
-    ground_m = terrain.highest_m(*_rays(site, distances_km, bearings))
+    lons, lats = _rays(site, distances_km, bearings)
+    ground = terrain.around_m(lons, lats)
+    altitudes_m = {ratio: arrival_m + 1000 * distances_km / ratio for ratio in settings.glide_ratios}
+    zones: list[str] = []
+    in_zone: dict[float, np.ndarray] = {}
+    if barrier:
+        near = int(np.searchsorted(distances_km, min(settings.radii_km))) + 1
+        # Printed altitudes are rounded up, and the last part of the flight goes down to the field.
+        rounding_m = settings.unit.step / settings.unit.convert(1)
+        glides = {
+            ratio: Glide(np.where(distances_km > 0, altitude_m, site.elevation_m), altitude_m + rounding_m)
+            for ratio, altitude_m in altitudes_m.items()
+        }
+        in_zone, zones = barrier.meet(lons, lats, glides, ground, near)
     limits: dict[float, Sequence[float]] = {}
-    for ratio in settings.glide_ratios:
-        blocked = ground_m + clearance_m > arrival_m + 1000 * distances_km / ratio
+    for ratio, altitude_m in altitudes_m.items():
+        blocked = ground.high_m + clearance_m > altitude_m
+        if barrier:
+            blocked |= in_zone[ratio]
         first = np.where(blocked.any(axis=1), blocked.argmax(axis=1), len(distances_km))
         # Up to the last point that is clear. Below zero when even the site is not.
         limits[ratio] = np.where(first > 0, distances_km[first - 1], -1.0).tolist()
-    return Reach(limits, known=bool((ground_m < TOO_HIGH).all()))
+    return Reach(limits, known=bool((ground.high_m < TOO_HIGH).all()), zones=zones)
 
 
 def _rays(site: LandingSite, distances_km: np.ndarray, bearings: int) -> tuple[np.ndarray, np.ndarray]:
@@ -204,6 +239,8 @@ class Ground:
 
     path: Path
     clearance_m: float
+    # Some of its limits are heights above the ground, so airspace needs the terrain.
+    airspace: Airspace | None = None
 
     @property
     def name(self) -> str:
@@ -225,5 +262,6 @@ class Ground:
             north + north_south,
         )
         terrain = read_terrain(self.path, box)
-        reaches = {site: find_reach(site, terrain, settings, self.clearance_m, bearings) for site in sites}
+        barrier = self.airspace.on(terrain.grid) if self.airspace else None
+        reaches = {site: find_reach(site, terrain, settings, self.clearance_m, bearings, barrier) for site in sites}
         return {site: reach for site, reach in reaches.items() if reach}

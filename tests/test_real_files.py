@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from glide_range_map.airspace import read_airspace
 from glide_range_map.sites import SiteFile, find_duplicates, read_sites
 from glide_range_map.terrain import Box, read_terrain
 
@@ -22,6 +23,7 @@ FRANCE = (
     f"{RAW}/XCSoar/xcsoar-data-content/16b6d536cf55204725884f678e4e45c13c61ab7d"
     "/data/content/waypoint/country/FR-WPT-National-XCSoar.cup"
 )
+AIRSPACE = f"{RAW}/planeur-net/airspace/4d4ab576364ca8f2b886efbb2fa2bc7ef669d96a/france.txt"
 # XCSoar publishes only the current version.
 TERRAIN = "https://download.xcsoar.org/source/map/region/FRA_SW_HighRes.xcm"
 
@@ -70,3 +72,13 @@ def test_xcsoar_terrain(tmp_path: Path) -> None:
     summit, airfield = terrain.highest_m(np.array([2.4636, 1.98917]), np.array([43.4236, 43.40638]))
     assert 1190 <= summit <= 1215
     assert 435 <= airfield <= 465
+
+
+def test_france_airspace(tmp_path: Path) -> None:
+    path = tmp_path / "france.txt"
+    urllib.request.urlretrieve(AIRSPACE, path)  # noqa: S310 - https, above
+    zones = read_airspace(path)
+    assert len(zones) == 1593
+    # Glider sectors, which the file gives the class G or E.
+    assert sum(zone.group == "GSEC" for zone in zones) == 162
+    assert next(zone for zone in zones if zone.name.startswith("LF-R3103A")).group in {"R", "GSEC"}

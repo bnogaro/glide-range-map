@@ -3,8 +3,10 @@
 import math
 from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Self
 
+from glide_range_map.airspace import ALLOWED, CLASSES, Airspace
 from glide_range_map.charts import ChartSheet
 from glide_range_map.glide import GlideSettings, Unit, spaced_radii
 from glide_range_map.messages import Message
@@ -18,6 +20,8 @@ SCALES = (250_000, 500_000)
 SPACINGS_KM = (2.5, 5, 10)
 # Beyond this, a typing mistake would only make the computer draw thousands of circles.
 LARGEST_KM = 200
+# Restricted and prohibited areas can only be allowed one by one.
+OFFERED_GROUPS = (*CLASSES, "RMZ", "TMZ", "ASRA", "GSEC", "Q")
 
 
 @dataclass
@@ -30,6 +34,11 @@ class Form:
     # An XCSoar map file, or nothing to ignore the terrain.
     terrain: str = ""
     clearance_m: float | None = CLEARANCE_M
+    # An OpenAir file, or nothing to ignore the airspace.
+    airspace: str = ""
+    allowed: list[str] = field(default_factory=lambda: list(ALLOWED))
+    allowed_zones: list[str] = field(default_factory=list)
+    qnh_hpa: float | None = 1013
     # A site, by its key, or a point clicked on the map: longitude and latitude. Neither means the first site.
     centre_site: str = ""
     centre_point: list[float] = field(default_factory=list)
@@ -64,7 +73,7 @@ class Form:
         if not isinstance(data, dict) or not data.keys() <= {f.name for f in fields(cls)}:
             raise ValueError(problem)
         for name, value in data.items():
-            emptied = value is None and name in {"largest_km", "margin_m", "clearance_m"}
+            emptied = value is None and name in {"largest_km", "margin_m", "clearance_m", "qnh_hpa"}
             if not (emptied or _same_type(value, getattr(form, name))):
                 raise ValueError(problem)
             setattr(form, name, value)
@@ -74,7 +83,7 @@ class Form:
 
     def _is_valid(self) -> bool:
         numbers = [*self.centre_point, *self.glide_ratios, *self.elevations_m.values()]
-        numbers += [self.margin_m, self.largest_km, self.clearance_m]
+        numbers += [self.margin_m, self.largest_km, self.clearance_m, self.qnh_hpa]
         return (
             self.language in TEXTS
             and self.paper in PAPER_SIZES
@@ -85,7 +94,11 @@ class Form:
             and all(n is None or (_is_number(n) and math.isfinite(n)) for n in numbers)
             and None not in {*self.centre_point, *self.elevations_m.values()}
             and all(kind in list(SiteKind) for kind in self.kinds)
-            and all(isinstance(text, str) for text in (*self.site_files, *self.radii, *self.hidden, *self.shown))
+            and all(group in OFFERED_GROUPS for group in self.allowed)
+            and all(
+                isinstance(text, str)
+                for text in (*self.site_files, *self.radii, *self.hidden, *self.shown, *self.allowed_zones)
+            )
         )
 
     def glide_settings(self) -> GlideSettings:
@@ -104,14 +117,19 @@ class Form:
 
     def ground(self) -> Ground | None:
         if not self.terrain:
+            if self.airspace:
+                raise ValueError(Message("the airspace needs the terrain too: add an XCSoar map (XCM)"))
             return None
         if self.clearance_m is None:
             raise ValueError(Message("the clearance above the ground is missing"))
-        path = library.file_path(self.terrain)
-        # Never without it: circles that suddenly ignore the terrain would look just as right.
-        if not path.exists():
-            raise ValueError(Message("{file}: this file is missing, add it again", file=self.terrain))
-        return Ground(path, self.clearance_m)
+        return Ground(_kept(self.terrain), self.clearance_m, self._airspace())
+
+    def _airspace(self) -> Airspace | None:
+        if not self.airspace:
+            return None
+        if self.qnh_hpa is None:
+            raise ValueError(Message("the pressure is missing"))
+        return Airspace(_kept(self.airspace), frozenset(self.allowed), frozenset(self.allowed_zones), self.qnh_hpa)
 
     def page_settings(self, centre: LandingSite | Place) -> PageSettings:
         return PageSettings(
@@ -149,6 +167,14 @@ class Form:
 
     def switch_all(self, *, on: bool) -> None:
         self.all_sites, self.hidden, self.shown = on, [], []
+
+
+def _kept(name: str) -> Path:
+    """An added file. Never a map without it: circles that suddenly ignore it would look just as right."""
+    path = library.file_path(name)
+    if not path.exists():
+        raise ValueError(Message("{file}: this file is missing, add it again", file=name))
+    return path
 
 
 def key(site: LandingSite) -> str:

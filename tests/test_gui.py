@@ -15,6 +15,7 @@ import pytest
 
 pytest.importorskip("nicegui", reason="the interface is an optional extra: uv sync --extra gui")
 
+from airspace_files import AROUND, write_airspace, zone
 from nicegui import ui
 from nicegui.elements.upload_files import SmallFileUpload
 from nicegui.testing.user import User
@@ -217,6 +218,59 @@ def test_a_missing_terrain_file_is_never_ignored(ready: Form, tmp_path: Path) ->
     ready.terrain = "gone.xcm"
     with pytest.raises(ValueError, match=r"gone.xcm: this file is missing"):
         draw(ready, tmp_path, 1)
+
+
+async def test_airspace_can_be_added_set_and_removed(user: User, ready: Form, tmp_path: Path) -> None:
+    library.write_last(ready.save())
+    await user.open("/")
+    await user.should_see(marker="picture", retries=100)
+    await user.should_not_see(marker="qnh")
+    await upload(user, "airspace", "zones.txt", b"hello")
+    await user.should_see("zones.txt: no airspace found", retries=30)
+    zones = write_airspace(tmp_path / "zones.txt", zone("CTR 1", outline=AROUND), zone("P 2", kind="P"))
+    await upload(user, "airspace", "zones.txt", zones.read_bytes())
+    await user.should_see("the airspace needs the terrain too", retries=50)
+    ground = write_xcm(tmp_path / "ground.xcm", np.full((240, 320), 100), 1.6, 43.7)
+    await upload(user, "terrain", "ground.xcm", ground.read_bytes())
+    await user.should_see("Blocked airspace close to it: CTR 1", retries=100)
+    assert element(user, "allowed-zones").options == ["CTR 1", "P 2"]
+
+    element(user, "allowed-zones").value = ["CTR 1"]
+    await user.should_not_see("Blocked airspace close to it", retries=100)
+    element(user, "allowed-zones").value = []
+    await user.should_see("Blocked airspace close to it: CTR 1", retries=100)
+    element(user, "allow-D").value = True
+    await user.should_not_see("Blocked airspace close to it", retries=100)
+    assert saved().allowed == ["E", "G", "RMZ", "D"]
+
+    element(user, "qnh").value = None
+    await user.should_see("the pressure is missing", retries=50)
+    element(user, "qnh").value = 29
+    await user.should_see("the pressure must be between 940 and 1060 hPa", retries=50)
+    user.find(marker="remove-zones.txt").click()
+    await until(lambda: element(user, "download").enabled)
+    assert not saved().airspace
+    await user.should_not_see(marker="qnh")
+
+
+async def test_a_zone_allowed_for_another_file_can_be_taken_off(user: User, ready: Form) -> None:
+    ready.airspace, ready.allowed_zones = "gone.txt", ["OLD"]
+    library.write_last(ready.save())
+    await user.open("/")
+    await user.should_see(marker="allowed-zones")
+    assert element(user, "allowed-zones").options == ["OLD"]
+
+
+def test_a_missing_airspace_file_is_never_ignored(ready: Form, tmp_path: Path) -> None:
+    write_xcm(library.file_path("ground.xcm"), np.full((240, 320), 100), 1.6, 43.7)
+    ready.terrain, ready.airspace = "ground.xcm", "gone.txt"
+    with pytest.raises(ValueError, match=r"gone.txt: this file is missing"):
+        draw(ready, tmp_path, 1)
+
+
+def test_settings_cannot_allow_unknown_airspace() -> None:
+    with pytest.raises(ValueError, match="settings"):
+        Form.load({**Form().save(), "allowed": ["E", "P"]})
 
 
 async def test_a_click_on_the_map_centres_it_there(user: User, ready: Form) -> None:
