@@ -1,0 +1,18 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+*.egg-info/
+dist/
+build/
+
+# generated maps
+out/
+
+# Claude Code: agents' worktrees and personal settings
+.claude/worktrees/
+.claude/settings.local.json
