@@ -27,4 +27,6 @@ jobs:
       - run: uv sync --locked
       - name: Audit dependencies (pip-audit)
         # the project itself is the local editable install, not a PyPI release, so skip it
-        run: uv run pip-audit --skip-editable
+        # CVE-2026-137940: Pillow crashes in ImageMath, which nothing here calls, and has no fixed release yet. Remove
+        # the exception, here and in the Makefile, once there is one
+        run: uv run pip-audit --skip-editable --ignore-vuln CVE-2026-137940
