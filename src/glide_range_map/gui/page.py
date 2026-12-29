@@ -345,18 +345,26 @@ class Window:
                 ui.number(
                     self.say("Elevation (m)"),
                     value=form.elevations_m.get(name),
-                    on_change=lambda e: self.set_elevation(name, e.value),
+                    on_change=lambda e: _type_number(form.elevations_m, name, e.value),
                 ).props("dense").classes("w-28").mark(f"elevation-{site.name}")
+            margin = ui.number(
+                self.say("Margin (m)"),
+                value=form.margins_m.get(name),
+                min=0,
+                step=50,
+                on_change=lambda e: _type_number(form.margins_m, name, e.value),
+            )
+            margin.props("dense").classes("w-28").mark(f"margin-{site.name}").set_visibility(name in form.margins_m)
+            other = ui.button(icon="height", on_click=lambda: margin.set_visibility(not margin.visible))
+            other.props("flat dense round size=sm").tooltip(self.say("Another margin for this site"))
+            other.props["aria-label"] = self.say("Another margin for {name}", name=site.name)
+            other.mark(f"own-margin-{site.name}")
+            # A margin in use must stay in sight.
+            other.bind_visibility_from(margin, "value", backward=lambda value: value is None)
 
     def switch_all(self, *, on: bool) -> None:
         self.form.switch_all(on=on)
         self.sites_list.refresh()
-
-    def set_elevation(self, site: str, elevation_m: float | None) -> None:
-        if elevation_m is None:
-            self.form.elevations_m.pop(site, None)
-        else:
-            self.form.elevations_m[site] = elevation_m
 
     # The map
 
@@ -455,6 +463,14 @@ class Window:
 
 def _centres(outcome: Outcome) -> tuple[list[LandingSite], LandingSite | Place | None]:
     return outcome.sites, outcome.drawing.centre if outcome.drawing else None
+
+
+def _type_number(typed: dict[str, float], site: str, value: float | None) -> None:
+    """Keep the number typed for a site, or forget it when the box is emptied."""
+    if value is None:
+        typed.pop(site, None)
+    else:
+        typed[site] = value
 
 
 def _rows(outcome: Outcome) -> list[str] | None:

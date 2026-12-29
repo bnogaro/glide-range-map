@@ -20,7 +20,8 @@ class Contender:
 
     x: float
     y: float
-    elevation_m: float
+    # Elevation and margin together: sites can have different margins.
+    arrival_m: float
 
     def distance(self, point: Point) -> float:
         return math.hypot(point[0] - self.x, point[1] - self.y)
@@ -61,17 +62,17 @@ class Territories:
         """Lines where two sites need the same altitude, and no other site needs less."""
         for number, one in enumerate(self.contenders):
             for other in self.contenders[number + 1 :]:
-                low, high = sorted((one, other), key=lambda site: site.elevation_m)
+                low, high = sorted((one, other), key=lambda site: site.arrival_m)
                 yield from self._shared_lines(low, high)
 
     def _needed(self, site: Contender, point: Point) -> float:
-        return site.elevation_m + 1000 * site.distance(point) / self.glide_ratio
+        return site.arrival_m + 1000 * site.distance(point) / self.glide_ratio
 
     def _shared_lines(self, low: Contender, high: Contender) -> Iterator[list[Point]]:
         """Walk around the higher site. The line is a hyperbola, bent around that site."""
         apart = low.distance((high.x, high.y))
         # How much further the glider can be from the lower site at the same altitude.
-        lead = self.glide_ratio * (high.elevation_m - low.elevation_m) / 1000
+        lead = self.glide_ratio * (high.arrival_m - low.arrival_m) / 1000
         if lead >= apart or apart >= 2 * self.reach_km:
             return
         towards_low = math.atan2(low.y - high.y, low.x - high.x)

@@ -14,7 +14,7 @@ def anywhere(_: Point) -> bool:
 
 
 def altitude(site: Contender, point: Point, glide_ratio: float) -> float:
-    return site.elevation_m + 1000 * site.distance(point) / glide_ratio
+    return site.arrival_m + 1000 * site.distance(point) / glide_ratio
 
 
 @pytest.mark.parametrize(("glide_ratio", "from_sisteron", "needed"), [(10, 8.2, 1660), (20, 8.85, 1290)])

@@ -1,3 +1,4 @@
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -76,3 +77,16 @@ def test_invalid_settings(changes: dict[str, Any], message: str) -> None:
 def test_spacing_wider_than_the_largest_circle() -> None:
     with pytest.raises(ValueError, match="within the largest circle"):
         spaced_radii(10, 5)
+
+
+def test_a_site_can_have_its_own_margin() -> None:
+    (circle,) = circles_for(replace(SISTERON, margin_m=500), GlideSettings(radii_km=(5,)))
+    assert circle.altitudes == {10: 1540, 20: 1290}
+    (circle,) = circles_for(replace(SISTERON, margin_m=0), GlideSettings(radii_km=(5,)))
+    assert circle.altitudes == {10: 1040, 20: 790}
+
+
+@pytest.mark.parametrize("margin_m", [-1, float("nan"), float("inf")])
+def test_a_site_margin_is_checked_like_the_other(margin_m: float) -> None:
+    with pytest.raises(ValueError, match="margin cannot be negative"):
+        circles_for(replace(SISTERON, margin_m=margin_m), GlideSettings())

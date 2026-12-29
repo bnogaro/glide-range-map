@@ -51,6 +51,8 @@ class LandingSite:
     kind: SiteKind
     description: str = ""
     source: str = ""
+    # Height to arrive with above this site, when it is not the one used for all the others.
+    margin_m: float | None = None
 
 
 @dataclass(frozen=True)

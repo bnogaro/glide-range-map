@@ -114,6 +114,9 @@ FRENCH = {
     "the chart does not cover the whole map: part of it is blank": (
         "la carte ne couvre pas toute la feuille : une partie reste blanche"
     ),
+    "Margin (m)": "Marge (m)",
+    "Another margin for this site": "Une autre marge pour ce terrain",
+    "Another margin for {name}": "Une autre marge pour {name}",
     "{site}: elevation unknown, no circles": "{site} : altitude inconnue, pas de cercles",
     "{site}: no room for the altitudes on the {radius:g} km circle": (
         "{site} : pas de place pour les altitudes sur le cercle de {radius:g} km"

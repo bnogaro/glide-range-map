@@ -190,6 +190,22 @@ async def test_a_wrong_setting_blocks_the_download(user: User, ready: Form) -> N
     await user.should_not_see("the margin is missing")
 
 
+async def test_a_margin_for_one_site(user: User, ready: Form) -> None:
+    library.write_last(ready.save())
+    await user.open("/")
+    await user.should_see(marker="picture", retries=100)
+    user.find(marker="own-margin-Revel").click()
+    element(user, "margin-Revel").value = 500
+    await until(lambda: saved().margins_m)
+    assert list(saved().margins_m.values()) == [500]
+    element(user, "margin-Revel").value = -10
+    await user.should_see("the margin cannot be negative", retries=50)
+    assert not element(user, "download").enabled
+    element(user, "margin-Revel").value = None
+    await until(lambda: element(user, "download").enabled)
+    assert not saved().margins_m
+
+
 async def test_a_click_on_the_map_centres_it_there(user: User, ready: Form) -> None:
     library.write_last(ready.save())
     await user.open("/")
@@ -350,6 +366,8 @@ def test_saved_settings_come_back_the_same(ready: Form) -> None:
         {"centre_point": ["1", "2"]},
         {"glide_ratios": [10]},
         {"elevations_m": {"a": None}},
+        {"margins_m": {"a": None}},
+        {"margins_m": {"a": "high"}},
         {"kinds": [99]},
         {"kinds": [[]]},
         {"radii": [5]},

@@ -48,6 +48,8 @@ class Form:
     shown: list[str] = field(default_factory=list)
     # Typed for sites whose file gives no elevation.
     elevations_m: dict[str, float] = field(default_factory=dict)
+    # Typed for sites that need another margin than the others.
+    margins_m: dict[str, float] = field(default_factory=dict)
 
     def save(self) -> dict[str, object]:
         return asdict(self)
@@ -69,7 +71,8 @@ class Form:
         return form
 
     def _is_valid(self) -> bool:
-        numbers = [*self.centre_point, *self.glide_ratios, *self.elevations_m.values(), self.margin_m, self.largest_km]
+        typed = [*self.elevations_m.values(), *self.margins_m.values()]
+        numbers = [*self.centre_point, *self.glide_ratios, *typed, self.margin_m, self.largest_km]
         return (
             self.language in TEXTS
             and self.paper in PAPER_SIZES
@@ -78,7 +81,7 @@ class Form:
             and len(self.centre_point) in {0, 2}
             and len(self.glide_ratios) == len(Form().glide_ratios)
             and all(n is None or (_is_number(n) and math.isfinite(n)) for n in numbers)
-            and None not in {*self.centre_point, *self.elevations_m.values()}
+            and None not in {*self.centre_point, *typed}
             and all(kind in list(SiteKind) for kind in self.kinds)
             and all(isinstance(text, str) for text in (*self.site_files, *self.radii, *self.hidden, *self.shown))
         )
@@ -116,6 +119,9 @@ class Form:
         chosen = next((site for site in sites if key(site) == self.centre_site), None)
         # A file for all of France starts with a site far from the chart.
         return chosen or next((site for site in sites if sheet.shows(site.lon, site.lat)), sites[0])
+
+    def with_margin(self, site: LandingSite) -> LandingSite:
+        return replace(site, margin_m=self.margins_m.get(key(site)))
 
     def drawn(self, site: LandingSite) -> bool:
         return site.kind in self.kinds and self.is_on(key(site))

@@ -24,7 +24,9 @@ uv run --extra gui glide-range-map-gui
 
 A page opens in your browser, in French or English. Add the chart PDF and one or
 more site files, then choose the area, circles, glide ratios, margin and sites.
-The preview is a picture of the PDF you download. Files and settings stay on
+The
+button beside a site gives it another margin than the others, for example for a
+difficult field. The preview is a picture of the PDF you download. Files and settings stay on
 your computer, and the next start finds them again. "Save the settings" writes
 them to a file, without the chart and site files.
 

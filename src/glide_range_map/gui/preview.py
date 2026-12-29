@@ -68,7 +68,7 @@ def draw(form: Form, folder: Path, number: int) -> Outcome:
     names = {site.name for site in in_frame}
     warnings = [warning for warning in warnings if warning.values.get("site", "") in {"", *names}]
     pdf, picture = folder / f"map-{number}.pdf", folder / f"map-{number}.jpg"
-    drawn = [site for site in sites if form.drawn(site)]
+    drawn = [form.with_margin(site) for site in sites if form.drawn(site)]
     warnings = warnings + render_map(library.file_path(form.chart), sheet, drawn, settings, page, pdf)
     with _PDFIUM, pypdfium2.PdfDocument(pdf) as document:
         document[0].render(scale=PICTURE_SCALE).to_pil().save(picture, quality=88)

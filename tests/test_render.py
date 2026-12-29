@@ -189,3 +189,27 @@ def test_names_of_close_sites_do_not_hide_each_other(chart: Path, tmp_path: Path
     output = tmp_path / "map.pdf"
     assert not any("name" in w for w in render_map(chart, SHEET, close[:2], GlideSettings(), PAGE, output))
     assert any("no room for its name" in w for w in render_map(chart, SHEET, close, GlideSettings(), PAGE, output))
+
+
+def test_a_site_with_its_own_margin_says_so(chart: Path, tmp_path: Path) -> None:
+    output = tmp_path / "map.pdf"
+    page = replace(PAGE, language="en")
+    render_map(chart, SHEET, [replace(SITE, margin_m=500)], GlideSettings(), page, output)
+    text = drawn_text(output)
+    assert "447 m, margin 500 m" in text
+    assert "Another margin applies" in text
+    # Written only when it says something new.
+    render_map(chart, SHEET, [replace(SITE, margin_m=300)], GlideSettings(), page, output)
+    assert "nother margin" not in drawn_text(output)
+    assert "margin 300" not in drawn_text(output)
+
+
+def test_a_larger_margin_leaves_less_ground_to_a_site(chart: Path, tmp_path: Path) -> None:
+    # 3 km from the other site at the same elevation: 400 m more margin leaves it no ground at all.
+    near = replace(SITE, name="Near", code="", lat=SITE.lat + 0.027)
+    page = replace(PAGE, overlap=False, paper="a4")
+    settings = GlideSettings(radii_km=(5, 60))
+    output = tmp_path / "map.pdf"
+    assert not [w for w in render_map(chart, SHEET, [SITE, near], settings, page, output) if "no circles" in w]
+    warnings = render_map(chart, SHEET, [SITE, replace(near, margin_m=700)], settings, page, output)
+    assert any("Near: no circles" in warning for warning in warnings)
