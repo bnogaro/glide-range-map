@@ -7,7 +7,12 @@ requires-python = ">=3.12"
 license = "GPL-3.0-only"
 license-files = ["LICENSE"]
 authors = [{ name = "Bastien Nogaro" }]
-dependencies = []
+dependencies = [
+    "pyproj>=3.6",
+]
+
+[project.scripts]
+glide-range-map = "glide_range_map.cli:main"
 
 [dependency-groups]
 audit = [
@@ -34,8 +39,10 @@ build-backend = "uv_build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["network: downloads the real site files; left out unless asked for with -m network"]
 addopts = [
     "--strict-markers",
+    "-m not network",
     "--cov=glide_range_map",
     "--cov-report=term-missing",
     "--cov-fail-under=95",
@@ -68,6 +75,9 @@ max-positional-args = 6
     "PLR2004",  # literal expected values are clearer than named constants in tests
     "PLC2701",  # tests exercise private helpers directly
     "INP001",   # tests/ is a pytest rootdir, not a package
+]
+"src/glide_range_map/cli.py" = [
+    "T201",  # a command line tool answers with print
 ]
 
 [tool.ruff.format]
