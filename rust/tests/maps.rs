@@ -1,0 +1,251 @@
+//! Draws the reference scenarios, and compares each text and line with what the Python version drew.
+
+mod common;
+
+use std::path::{Path, PathBuf};
+
+use glide_range_map::form::Form;
+use glide_range_map::library::Library;
+use glide_range_map::preview::{Outcome, draw};
+use lopdf::content::Content;
+use lopdf::{Document, Object};
+use serde_json::{Map, Value, json};
+
+/// In points: 0.02 mm on paper. The last decimal differs, and nothing that a pilot could see.
+const NEAR: f64 = 0.06;
+const LONG_LINE: usize = 6;
+
+fn folder(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join(name)
+}
+
+fn json_file(name: &str) -> Value {
+    serde_json::from_slice(&std::fs::read(folder("expected").join(name)).unwrap()).unwrap()
+}
+
+/// The settings of a scenario, with some of them changed.
+fn form(scenario: &str, changes: &Value) -> Form {
+    let plan = json_file("scenarios.json");
+    let mut fields: Map<String, Value> = plan["base"].as_object().unwrap().clone();
+    for more in [&plan["scenarios"][scenario], changes] {
+        fields.extend(more.as_object().unwrap().clone());
+    }
+    Form::load(&Value::Object(fields)).unwrap()
+}
+
+fn map(form: &Form, output: &Path) -> Outcome {
+    let created = "2026-12-29".parse().unwrap();
+    draw(form, &Library::new(folder("library")), output, 1, created).unwrap()
+}
+
+#[derive(Debug)]
+struct Drawn {
+    texts: Vec<(String, [f64; 3])>,
+    lines: Vec<(usize, [f64; 4])>,
+}
+
+fn drawn(pdf: &Path) -> Drawn {
+    let document = Document::load(pdf).unwrap();
+    let page = document.get_pages()[&1];
+    let content = Content::decode(&document.get_page_content(page)).unwrap();
+    let (mut texts, mut lines) = (Vec::new(), Vec::new());
+    let (mut stack, mut place) = (Vec::new(), [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+    let (mut text_at, mut points) = ((0.0, 0.0), Vec::new());
+    for operation in content.operations {
+        let numbers: Vec<f64> = operation
+            .operands
+            .iter()
+            .filter_map(|operand| match operand {
+                Object::Integer(number) => Some(*number as f64),
+                Object::Real(number) => Some(*number),
+                _ => None,
+            })
+            .collect();
+        let [a, b, c, d, e, f] = place;
+        let moved = |x: f64, y: f64| (a * x + c * y + e, b * x + d * y + f);
+        match operation.operator.as_str() {
+            "q" => stack.push(place),
+            "Q" => place = stack.pop().unwrap(),
+            "cm" => {
+                let (x, y) = moved(numbers[4], numbers[5]);
+                let turned = |x: f64, y: f64| (a * x + c * y, b * x + d * y);
+                let (right, up) = (turned(numbers[0], numbers[1]), turned(numbers[2], numbers[3]));
+                place = [right.0, right.1, up.0, up.1, x, y];
+            }
+            "Td" => text_at = (numbers[0], numbers[1]),
+            "Tj" => {
+                let text = encoding_rs::WINDOWS_1252.decode(operation.operands[0].as_str().unwrap()).0.into_owned();
+                let (x, y) = moved(text_at.0, text_at.1);
+                texts.push((text, [x, y, b.atan2(a).to_degrees()]));
+            }
+            "m" => points = vec![(numbers[0], numbers[1])],
+            "l" => points.push((numbers[0], numbers[1])),
+            "S" | "s" if points.len() >= LONG_LINE => {
+                let (first, last) = (points[0], points[points.len() - 1]);
+                lines.push((points.len(), [first.0, first.1, last.0, last.1]));
+            }
+            _ => {}
+        }
+    }
+    Drawn { texts, lines }
+}
+
+/// Remove the first of the given ones that is the same and at the same place.
+fn take<T: PartialEq + std::fmt::Debug, const N: usize>(given: &mut Vec<(T, [f64; N])>, what: &T, numbers: &[f64]) {
+    let near = |other: &[f64; N]| numbers.iter().zip(other).all(|(one, other)| (one - other).abs() <= NEAR);
+    let found = given.iter().position(|(other, at)| other == what && near(at));
+    let found = found.unwrap_or_else(|| panic!("{what:?} is not at {numbers:?}, among {given:?}"));
+    given.remove(found);
+}
+
+fn numbers(values: &[Value]) -> Vec<f64> {
+    values.iter().map(|value| value.as_f64().unwrap()).collect()
+}
+
+fn check(scenario: &str) {
+    let output = tempfile::tempdir().unwrap();
+    let outcome = map(&form(scenario, &json!({})), output.path());
+    let expected = &json_file("maps.json")[scenario];
+    let drawing = outcome.drawing.unwrap();
+    assert_eq!(json!(drawing.in_frame.len()), expected["sites_in_frame"]);
+    let warnings: Vec<String> = outcome.warnings.iter().map(ToString::to_string).collect();
+    assert_eq!(json!(warnings), expected["warnings"]);
+
+    let mut found = drawn(&drawing.pdf);
+    for text in expected["texts"].as_array().unwrap() {
+        let text = text.as_array().unwrap();
+        take(&mut found.texts, &text[0].as_str().unwrap().to_owned(), &numbers(&text[1..]));
+    }
+    assert!(found.texts.is_empty(), "too many texts: {:?}", found.texts);
+    for line in expected["lines"].as_array().unwrap() {
+        let line = line.as_array().unwrap();
+        take(&mut found.lines, &(line[0].as_u64().unwrap() as usize), &numbers(&line[1..]));
+    }
+    assert!(found.lines.is_empty(), "too many lines: {:?}", found.lines);
+    let picture = std::fs::read(drawing.picture).unwrap();
+    assert!(picture.starts_with(&[0xFF, 0xD8]) && picture.len() > 100_000, "not a JPEG picture of a map");
+}
+
+macro_rules! scenarios {
+    ($($test:ident: $name:literal,)*) => {
+        $(#[test] fn $test() { check($name); })*
+
+        #[test]
+        fn every_scenario_is_checked() {
+            let plan = json_file("scenarios.json");
+            let names: Vec<&String> = plan["scenarios"].as_object().unwrap().keys().collect();
+            assert_eq!(names, [$($name),*]);
+        }
+    };
+}
+
+scenarios! {
+    one_site: "one-site",
+    overlap: "overlap",
+    split: "split",
+    terrain: "terrain",
+    split_terrain: "split-terrain",
+    airspace: "airspace",
+    split_airspace: "split-airspace",
+    split_whole_area: "split-whole-area-a4-portrait",
+    english_feet_three_ratios: "english-feet-three-ratios",
+}
+
+fn problem(changes: &Value) -> String {
+    let output = tempfile::tempdir().unwrap();
+    let created = "2026-12-29".parse().unwrap();
+    let library = Library::new(folder("library"));
+    let refused = draw(&form("overlap", changes), &library, output.path(), 1, created);
+    refused.err().map_or_else(String::new, |error| error.to_string())
+}
+
+#[test]
+fn a_map_is_never_drawn_without_what_was_asked() {
+    for (changes, reason) in [
+        (json!({"terrain": "gone.xcm"}), "gone.xcm: this file is missing, add it again"),
+        (json!({"terrain": "made-up.cup"}), "made-up.cup: no terrain found, choose an XCSoar map file (.xcm)"),
+        (json!({"airspace": "made-up.txt"}), "the airspace needs the terrain too: add an XCSoar map (XCM)"),
+        (
+            json!({"terrain": "made-up.xcm", "airspace": "made-up.cup"}),
+            "made-up.cup: no airspace found, choose a file in the OpenAir format",
+        ),
+        (
+            json!({"terrain": "made-up.xcm", "airspace": "made-up.txt", "qnh_hpa": 900}),
+            "the pressure must be between 940 and 1060 hPa",
+        ),
+        (json!({"terrain": "made-up.xcm", "airspace": "made-up.txt", "qnh_hpa": null}), "the pressure is missing"),
+        (json!({"terrain": "made-up.xcm", "clearance_m": null}), "the clearance above the ground is missing"),
+        (
+            json!({"terrain": "made-up.xcm", "clearance_m": 301}),
+            "the clearance above the ground must be between zero and the margin",
+        ),
+        (json!({"margin_m": null}), "the margin is missing"),
+        (json!({"margin_m": -1}), "the margin cannot be negative"),
+        (json!({"largest_km": 201}), "a circle cannot be larger than 200 km"),
+        (json!({"largest_km": 2}), "the spacing must be above zero and within the largest circle"),
+        (json!({"spacing_km": 0, "radii": ["five"]}), "every radius must be a number"),
+        (json!({"spacing_km": 0}), "at least one circle radius is needed"),
+        (json!({"glide_ratios": [null, null, null]}), "at least one glide ratio is needed"),
+        (json!({"glide_ratios": [0, null, null]}), "every glide ratio must be above zero"),
+    ] {
+        assert_eq!(problem(&changes), reason);
+    }
+}
+
+#[test]
+fn an_unknown_chart_is_refused() {
+    let said = problem(&json!({"chart": "made-up.cup"}));
+    assert!(said.starts_with("made-up.cup: this chart or edition has not been positioned yet"));
+}
+
+#[test]
+fn files_that_are_missing_are_named() {
+    let output = tempfile::tempdir().unwrap();
+    for (changes, warning) in [
+        (json!({"chart": "gone.pdf"}), "gone.pdf: this file is missing, add it again"),
+        (json!({"site_files": ["../gone.cup"]}), "../gone.cup: this file is missing, add it again"),
+    ] {
+        let outcome = map(&form("overlap", &changes), output.path());
+        assert!(outcome.drawing.is_none());
+        assert_eq!(outcome.warnings[0].to_string(), warning);
+    }
+}
+
+#[test]
+fn a_typed_elevation_gives_circles_to_its_site_only() {
+    let output = tempfile::tempdir().unwrap();
+    let changes = json!({"elevations_m": {"Sans altitude (43.3500, 2.0667)": 210, "Nord (43.5200, 2.0350)": 5}});
+    let outcome = map(&form("overlap", &changes), output.path());
+    let elevation = |name: &str| outcome.sites.iter().find(|site| site.name == name).unwrap().elevation_m;
+    assert_eq!((elevation("Sans altitude"), elevation("Nord")), (Some(210.0), Some(190.0)));
+    assert!(!outcome.warnings.iter().any(|warning| warning.to_string().contains("elevation unknown")));
+}
+
+#[test]
+fn the_map_can_be_centred_on_a_site() {
+    let output = tempfile::tempdir().unwrap();
+    let centre = |site: &str| {
+        let changes = json!({"centre_point": [], "centre_site": site});
+        map(&form("one-site", &changes), output.path()).drawing.unwrap().centre.name
+    };
+    assert_eq!(centre("Nord (43.5200, 2.0350)"), "Nord");
+    // The first site on the chart, when the one chosen is not there.
+    assert_eq!(centre("Elsewhere"), "Montagne Noire");
+}
+
+#[test]
+fn a_part_of_the_map_off_the_chart_is_noted() {
+    let output = tempfile::tempdir().unwrap();
+    let outcome = map(&form("one-site", &json!({"centre_point": [1.0, 45.1]})), output.path());
+    assert_eq!(outcome.warnings[0].to_string(), "the chart does not cover the whole map: part of it is blank");
+}
+
+#[test]
+fn a_point_of_the_page_and_its_place_agree_both_ways() {
+    let output = tempfile::tempdir().unwrap();
+    let layout = map(&form("one-site", &json!({})), output.path()).drawing.unwrap().layout;
+    let (x, y) = (layout.left + 40.0, layout.bottom + 90.0);
+    let (lon, lat) = layout.to_geographic(x, y);
+    let (back_x, back_y) = layout.from_geographic(lon, lat);
+    assert!((x - back_x).abs() < 1e-6 && (y - back_y).abs() < 1e-6);
+}

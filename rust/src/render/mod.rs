@@ -1,0 +1,28 @@
+//! Draws circles over a chart, on a PDF at exact scale.
+
+mod labels;
+mod layout;
+mod legend;
+mod lines;
+mod map;
+mod rings;
+
+pub use layout::{Centre, Layout, PageSettings, Paper};
+pub use lines::{LineColours, MarkedPoint, Stretch, marked_points, shared_stretches};
+pub use map::{MapRequest, render_map};
+
+use crate::canvas::{Colour, Opacity};
+use crate::glide::GlideSettings;
+
+/// The chart already uses red, blue, green, orange and brown.
+const CIRCLE_COLOUR: Colour = Colour::new(0xB0_00_9A);
+const RATIO_COLOURS: [Colour; 3] = [Colour::new(0x7A_00_99), Colour::new(0x00_57_5C), Colour::new(0x8A_3B_00)];
+const BLACK: Colour = Colour::new(0x11_11_11);
+const HALO: Colour = Colour::WHITE.with(Opacity::Medium);
+const LABEL_BACKGROUND: Colour = Colour::WHITE.with(Opacity::High);
+
+/// Each glide ratio keeps its colour, also where terrain blocks another one.
+fn ratio_colour(settings: &GlideSettings, ratio: f64) -> Colour {
+    let number = settings.glide_ratios().iter().position(|known| *known == ratio).unwrap_or(0);
+    RATIO_COLOURS[number % RATIO_COLOURS.len()]
+}

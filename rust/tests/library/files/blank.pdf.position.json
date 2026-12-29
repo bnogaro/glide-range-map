@@ -1,0 +1,17 @@
+{
+  "digest": "520b1cc3c0ab3da080d78289c893d44de23dabea5c5554dfc9e903a8a70988ab",
+  "sheet": {
+    "title": "Blank sheet",
+    "valid_from": null,
+    "credit": "",
+    "page": 0,
+    "width_pt": 2863,
+    "height_pt": 1871,
+    "scale": 250000,
+    "crs": "EPSG:2154",
+    "east": 452750.12,
+    "north": 6379263.27,
+    "turn": 0
+  },
+  "points": []
+}

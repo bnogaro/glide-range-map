@@ -1,4 +1,4 @@
-.PHONY: dev lint format test test-network audit build
+.PHONY: dev lint format test test-network audit build rust-lint rust-test rust-audit rust-build
 
 dev:
 	uv sync --extra gui
@@ -28,3 +28,18 @@ audit:
 
 build:
 	uv build
+
+# the Rust version, in rust/
+rust-lint:
+	cd rust && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings
+
+# needs cargo-llvm-cov: cargo install cargo-llvm-cov --locked
+rust-test:
+	cd rust && cargo llvm-cov --locked --fail-under-lines 95
+
+# needs cargo-audit: cargo install cargo-audit --locked
+rust-audit:
+	cargo audit --file rust/Cargo.lock --deny warnings
+
+rust-build:
+	cd rust && cargo build --locked --release

@@ -160,4 +160,6 @@ make test-network  # tests on the real published files
 make audit         # known vulnerabilities in the dependencies
 ```
 
+A trial rewrite of the command in Rust is in [rust/](rust/README.md).
+
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/).

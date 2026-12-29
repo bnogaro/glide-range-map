@@ -1,0 +1,347 @@
+//! What the page asks for, and how it becomes a map.
+
+use jiff::civil::Date;
+use serde_json::{Map, Value, json};
+
+use crate::airspace::{ALLOWED, Airspace, CLASSES};
+use crate::charts::ChartSheet;
+use crate::glide::{GlideSettings, Unit, spaced_radii};
+use crate::library::Library;
+use crate::messages::{Error, Message};
+use crate::render::{Centre, PageSettings, Paper};
+use crate::sites::{LandingSite, SiteKind, add_sites, read_sites};
+use crate::terrain::{CLEARANCE_M, Ground};
+use crate::texts::Language;
+
+pub const SCALES: [f64; 2] = [250_000.0, 500_000.0];
+pub const SPACINGS_KM: [f64; 3] = [2.5, 5.0, 10.0];
+/// Beyond this, a typing mistake would only make the computer draw thousands of circles.
+pub const LARGEST_KM: f64 = 200.0;
+const RATIOS: usize = 3;
+
+/// Restricted and prohibited areas can only be allowed one by one.
+pub fn offered_groups() -> impl Iterator<Item = &'static str> {
+    CLASSES.into_iter().chain(["RMZ", "TMZ", "ASRA", "GSEC", "Q"])
+}
+
+/// The settings of a map, as simple values that can be saved to a file.
+#[derive(Clone, Debug, PartialEq)]
+#[expect(clippy::struct_excessive_bools, reason = "each of these is a switch of the page")]
+pub struct Form {
+    pub language: Language,
+    pub chart: String,
+    pub site_files: Vec<String>,
+    /// An `XCSoar` map file, or nothing to ignore the terrain.
+    pub terrain: String,
+    pub clearance_m: Option<f64>,
+    /// An `OpenAir` file, or nothing to ignore the airspace.
+    pub airspace: String,
+    pub allowed: Vec<String>,
+    pub allowed_zones: Vec<String>,
+    pub qnh_hpa: Option<f64>,
+    /// A site, by its key, or a point clicked on the map: longitude and latitude. Neither means the first site.
+    pub centre_site: String,
+    pub centre_point: Option<[f64; 2]>,
+    pub paper: Paper,
+    pub landscape: bool,
+    pub scale: f64,
+    /// 0 means the radii are typed one by one.
+    pub spacing_km: f64,
+    pub largest_km: Option<f64>,
+    pub radii: Vec<String>,
+    pub glide_ratios: [Option<f64>; RATIOS],
+    pub margin_m: Option<f64>,
+    pub feet: bool,
+    pub overlap: bool,
+    pub whole_area: bool,
+    pub kinds: Vec<SiteKind>,
+    /// Either all sites but the hidden ones are drawn, or only the shown ones, wherever the map moves.
+    pub all_sites: bool,
+    pub hidden: Vec<String>,
+    pub shown: Vec<String>,
+    /// Typed for sites whose file gives no elevation.
+    pub elevations_m: Vec<(String, f64)>,
+}
+
+impl Default for Form {
+    fn default() -> Self {
+        Self {
+            language: Language::French,
+            chart: String::new(),
+            site_files: Vec::new(),
+            terrain: String::new(),
+            clearance_m: Some(CLEARANCE_M),
+            airspace: String::new(),
+            allowed: ALLOWED.map(str::to_owned).to_vec(),
+            allowed_zones: Vec::new(),
+            qnh_hpa: Some(1013.0),
+            centre_site: String::new(),
+            centre_point: None,
+            paper: Paper::A3,
+            landscape: true,
+            scale: 250_000.0,
+            spacing_km: 5.0,
+            largest_km: Some(20.0),
+            radii: Vec::new(),
+            glide_ratios: [Some(10.0), Some(20.0), None],
+            margin_m: Some(300.0),
+            feet: false,
+            overlap: true,
+            whole_area: false,
+            kinds: SiteKind::ALL.to_vec(),
+            all_sites: true,
+            hidden: Vec::new(),
+            shown: Vec::new(),
+            elevations_m: Vec::new(),
+        }
+    }
+}
+
+/// A number as it is saved: whole when it can be.
+fn saved(number: f64) -> Value {
+    if number.fract() == 0.0 && number.abs() < 1e15 { json!(number as i64) } else { json!(number) }
+}
+
+impl Form {
+    pub fn save(&self) -> Value {
+        let optional = |number: Option<f64>| number.map_or(Value::Null, saved);
+        json!({
+            "language": self.language.code(),
+            "chart": self.chart,
+            "site_files": self.site_files,
+            "terrain": self.terrain,
+            "clearance_m": optional(self.clearance_m),
+            "airspace": self.airspace,
+            "allowed": self.allowed,
+            "allowed_zones": self.allowed_zones,
+            "qnh_hpa": optional(self.qnh_hpa),
+            "centre_site": self.centre_site,
+            "centre_point": self.centre_point.map_or(Vec::new(), |point| point.to_vec()),
+            "paper": self.paper.code(),
+            "landscape": self.landscape,
+            "scale": saved(self.scale),
+            "spacing_km": saved(self.spacing_km),
+            "largest_km": optional(self.largest_km),
+            "radii": self.radii,
+            "glide_ratios": self.glide_ratios.map(optional),
+            "margin_m": optional(self.margin_m),
+            "feet": self.feet,
+            "overlap": self.overlap,
+            "whole_area": self.whole_area,
+            "kinds": self.kinds.iter().map(|kind| *kind as i64).collect::<Vec<_>>(),
+            "all_sites": self.all_sites,
+            "hidden": self.hidden,
+            "shown": self.shown,
+            "elevations_m": self.elevations_m.iter().map(|(key, typed)| (key.clone(), saved(*typed))).collect::<Map<_, _>>(),
+        })
+    }
+
+    /// Read saved settings. Anything unexpected is refused, rather than drawn into a wrong map.
+    pub fn load(data: &Value) -> Result<Self, Error> {
+        let mut form = Self::default();
+        let read =
+            data.as_object().is_some_and(|fields| fields.iter().all(|(name, value)| form.set(name, value).is_some()));
+        if read { Ok(form) } else { Err(Error::plain("this is not a settings file")) }
+    }
+
+    /// Set one field. None when there is no such field, or it cannot have this value.
+    fn set(&mut self, name: &str, value: &Value) -> Option<()> {
+        match name {
+            "language" => self.language = Language::from_code(value.as_str()?)?,
+            "chart" => value.as_str()?.clone_into(&mut self.chart),
+            "site_files" => self.site_files = texts(value)?,
+            "terrain" => value.as_str()?.clone_into(&mut self.terrain),
+            "clearance_m" => self.clearance_m = optional(value)?,
+            "airspace" => value.as_str()?.clone_into(&mut self.airspace),
+            "allowed" => {
+                self.allowed = texts(value)?;
+                self.allowed.iter().all(|group| offered_groups().any(|offered| offered == group)).then_some(())?;
+            }
+            "allowed_zones" => self.allowed_zones = texts(value)?,
+            "qnh_hpa" => self.qnh_hpa = optional(value)?,
+            "centre_site" => value.as_str()?.clone_into(&mut self.centre_site),
+            "centre_point" => {
+                self.centre_point = match value.as_array()?.as_slice() {
+                    [] => None,
+                    [lon, lat] => Some([finite(lon)?, finite(lat)?]),
+                    _ => return None,
+                }
+            }
+            "paper" => self.paper = Paper::from_code(value.as_str()?)?,
+            "landscape" => self.landscape = value.as_bool()?,
+            "scale" => self.scale = finite(value).filter(|scale| SCALES.contains(scale))?,
+            "spacing_km" => {
+                self.spacing_km = finite(value).filter(|spacing| *spacing == 0.0 || SPACINGS_KM.contains(spacing))?;
+            }
+            "largest_km" => self.largest_km = optional(value)?,
+            "radii" => self.radii = texts(value)?,
+            "glide_ratios" => {
+                let ratios: Vec<Option<f64>> = value.as_array()?.iter().map(optional).collect::<Option<_>>()?;
+                self.glide_ratios = ratios.try_into().ok()?;
+            }
+            "margin_m" => self.margin_m = optional(value)?,
+            "feet" => self.feet = value.as_bool()?,
+            "overlap" => self.overlap = value.as_bool()?,
+            "whole_area" => self.whole_area = value.as_bool()?,
+            "kinds" => {
+                let kind = |value: &Value| value.as_i64().and_then(SiteKind::from_style);
+                self.kinds = value.as_array()?.iter().map(kind).collect::<Option<_>>()?;
+            }
+            "all_sites" => self.all_sites = value.as_bool()?,
+            "hidden" => self.hidden = texts(value)?,
+            "shown" => self.shown = texts(value)?,
+            "elevations_m" => {
+                let pair = |(key, value): (&String, &Value)| Some((key.clone(), finite(value)?));
+                self.elevations_m = value.as_object()?.iter().map(pair).collect::<Option<_>>()?;
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+
+    pub fn glide_settings(&self) -> Result<GlideSettings, Error> {
+        let radii = if self.spacing_km > 0.0 {
+            let largest = self.largest_km.unwrap_or(0.0);
+            check_largest(largest)?;
+            spaced_radii(self.spacing_km, largest)?
+        } else {
+            let mut typed: Vec<f64> = self.radii.iter().map(|text| radius(text)).collect::<Result<_, _>>()?;
+            typed.sort_by(f64::total_cmp);
+            typed.dedup();
+            check_largest(typed.last().copied().unwrap_or(0.0))?;
+            typed
+        };
+        let margin_m = self.margin_m.ok_or_else(|| Error::plain("the margin is missing"))?;
+        let ratios: Vec<f64> = self.glide_ratios.iter().copied().flatten().collect();
+        GlideSettings::new(&radii, &ratios, margin_m, if self.feet { Unit::Feet } else { Unit::Metres })
+    }
+
+    fn ground(&self, library: &Library) -> Result<Option<Ground>, Error> {
+        if self.terrain.is_empty() {
+            if self.airspace.is_empty() {
+                return Ok(None);
+            }
+            return Err(Error::plain("the airspace needs the terrain too: add an XCSoar map (XCM)"));
+        }
+        let clearance_m = self.clearance_m.ok_or_else(|| Error::plain("the clearance above the ground is missing"))?;
+        let path = kept(library, &self.terrain)?;
+        Ok(Some(Ground { path, clearance_m, airspace: self.airspace(library)? }))
+    }
+
+    fn airspace(&self, library: &Library) -> Result<Option<Airspace>, Error> {
+        if self.airspace.is_empty() {
+            return Ok(None);
+        }
+        let qnh_hpa = self.qnh_hpa.ok_or_else(|| Error::plain("the pressure is missing"))?;
+        let path = kept(library, &self.airspace)?;
+        Ok(Some(Airspace { path, allowed: self.allowed.clone(), allowed_zones: self.allowed_zones.clone(), qnh_hpa }))
+    }
+
+    pub fn page_settings(&self, library: &Library, centre: Centre, created: Date) -> Result<PageSettings, Error> {
+        Ok(PageSettings {
+            centre,
+            created,
+            paper: self.paper,
+            landscape: self.landscape,
+            scale: self.scale,
+            language: self.language,
+            overlap: self.overlap,
+            whole_area: self.whole_area && !self.overlap,
+            ground: self.ground(library)?,
+        })
+    }
+
+    /// Where the map is centred, or None without any site.
+    pub fn centre(&self, sites: &[LandingSite], sheet: &ChartSheet) -> Option<Centre> {
+        if let Some([lon, lat]) = self.centre_point {
+            return Some(Centre { lon, lat, name: String::new() });
+        }
+        let chosen = sites.iter().find(|site| key(site) == self.centre_site);
+        // A file for all of France starts with a site far from the chart.
+        let on_chart = || sites.iter().find(|site| sheet.shows(site.lon, site.lat));
+        chosen.or_else(on_chart).or(sites.first()).map(Centre::from)
+    }
+
+    pub fn draws(&self, site: &LandingSite) -> bool {
+        self.kinds.contains(&site.kind) && self.is_on(&key(site))
+    }
+
+    pub fn is_on(&self, site: &str) -> bool {
+        let is_in = |list: &[String]| list.iter().any(|known| known == site);
+        if self.all_sites { !is_in(&self.hidden) } else { is_in(&self.shown) }
+    }
+}
+
+fn finite(value: &Value) -> Option<f64> {
+    value.as_f64().filter(|number| number.is_finite())
+}
+
+/// A number, or nothing for a field that the user emptied.
+#[expect(clippy::option_option, reason = "an emptied field is not a value of the wrong kind")]
+fn optional(value: &Value) -> Option<Option<f64>> {
+    if value.is_null() { Some(None) } else { finite(value).map(Some) }
+}
+
+fn texts(value: &Value) -> Option<Vec<String>> {
+    value.as_array()?.iter().map(|text| text.as_str().map(str::to_owned)).collect()
+}
+
+fn check_largest(largest_km: f64) -> Result<(), Error> {
+    if largest_km <= LARGEST_KM {
+        return Ok(());
+    }
+    Err(Error::new("a circle cannot be larger than {largest} km", vec![("largest", LARGEST_KM.into())]))
+}
+
+fn radius(text: &str) -> Result<f64, Error> {
+    text.trim().replace(',', ".").parse().map_err(|_| Error::plain("every radius must be a number"))
+}
+
+fn missing(name: &str) -> Message {
+    Message::new("{file}: this file is missing, add it again", vec![("file", name.into())])
+}
+
+/// An added file. Never a map without it: circles that suddenly ignore it would look just as right.
+fn kept(library: &Library, name: &str) -> Result<std::path::PathBuf, Error> {
+    let path = library.file_path(name);
+    if path.exists() { Ok(path) } else { Err(Error::Refused(missing(name))) }
+}
+
+/// Names a site in saved settings. The position is part of it, because names repeat.
+pub fn key(site: &LandingSite) -> String {
+    format!("{} ({:.4}, {:.4})", site.name, site.lat, site.lon)
+}
+
+/// Read and merge the site files. A file that cannot be used becomes a warning, and the others still count.
+pub fn load_sites(form: &Form, library: &Library) -> (Vec<LandingSite>, Vec<Message>) {
+    let mut sites: Vec<LandingSite> = Vec::new();
+    let mut warnings = Vec::new();
+    for name in &form.site_files {
+        let loaded = match read_sites(&library.file_path(name)) {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                warnings.push(if error.is_missing_file() { missing(name) } else { error.message() });
+                continue;
+            }
+        };
+        let file = ("file", name.as_str().into());
+        if loaded.sites.is_empty() {
+            warnings.push(Message::new("{file}: no landing site found", vec![file.clone()]));
+        }
+        if !loaded.skipped.is_empty() {
+            let values = vec![file, ("count", loaded.skipped.len().into())];
+            warnings.push(Message::new("{file}: lines that could not be read: {count}", values));
+        }
+        let (merged, differing) = add_sites(&sites, &loaded.sites);
+        sites = merged;
+        warnings.extend(differing);
+    }
+    if !form.elevations_m.is_empty() {
+        // A typed elevation never replaces one that a file gives.
+        for site in sites.iter_mut().filter(|site| site.elevation_m.is_none()) {
+            let key = key(site);
+            site.elevation_m = form.elevations_m.iter().find(|(known, _)| *known == key).map(|(_, typed)| *typed);
+        }
+    }
+    (sites, warnings)
+}

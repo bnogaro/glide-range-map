@@ -63,15 +63,45 @@ jobs:
       - name: Test with coverage
         run: uv run pytest -q
 
+  rust:
+    name: rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false  # a failure on one system says nothing about the other
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the compiler of rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Format
+        run: cargo fmt --check
+      - name: Lint
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Test
+        if: runner.os == 'Windows'
+        run: cargo test --locked
+      - name: Test with coverage
+        if: runner.os == 'Linux'
+        run: |
+          cargo install cargo-llvm-cov --version 0.9.4 --locked
+          cargo llvm-cov --locked --fail-under-lines 95
+
   # the check main's ruleset requires: one name, whatever the matrix holds. It runs even when a job it needs failed,
   # as a skipped required check would count as passed
   test:
-    needs: [lint, tests]
+    needs: [lint, tests, rust]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Lint and every Python's and system's tests passed
+      - name: Lint, every Python's and system's tests and the Rust version passed
         env:
-          RESULTS: ${{ needs.lint.result }} ${{ needs.tests.result }}
-        run: test "$RESULTS" = "success success"
+          RESULTS: ${{ needs.lint.result }} ${{ needs.tests.result }} ${{ needs.rust.result }}
+        run: test "$RESULTS" = "success success success"

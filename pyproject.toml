@@ -92,6 +92,9 @@ max-positional-args = 6
     "PLC2701",  # tests exercise private helpers directly
     "INP001",   # tests/ is a pytest rootdir, not a package
 ]
+"rust/tests/*.py" = [
+    "INP001",  # one script beside the Rust tests, not a package
+]
 "src/glide_range_map/cli.py" = [
     "T201",  # a command line tool answers with print
 ]

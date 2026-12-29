@@ -1,0 +1,28 @@
+{
+  "about": "Same format as benchmark/scenarios.json. `created` is the date printed on the map.",
+  "created": "2026-12-29",
+  "base": {
+    "language": "fr", "chart": "blank.pdf", "site_files": ["made-up.cup"],
+    "terrain": "", "clearance_m": 50, "airspace": "", "allowed": ["E", "G", "RMZ"],
+    "allowed_zones": [], "qnh_hpa": 1013, "centre_site": "", "centre_point": [1.98917, 43.40638],
+    "paper": "a3", "landscape": true, "scale": 250000, "spacing_km": 5, "largest_km": 20, "radii": [],
+    "glide_ratios": [10, 20, null], "margin_m": 300, "feet": false, "overlap": true, "whole_area": false,
+    "kinds": [2, 3, 4, 5], "all_sites": true, "hidden": [], "shown": [], "elevations_m": {}
+  },
+  "scenarios": {
+    "one-site": {"all_sites": false, "shown": ["Montagne Noire (43.4064, 1.9892)"]},
+    "overlap": {},
+    "split": {"overlap": false},
+    "terrain": {"terrain": "made-up.xcm"},
+    "split-terrain": {"overlap": false, "terrain": "made-up.xcm"},
+    "airspace": {
+      "terrain": "made-up.xcm", "airspace": "made-up.txt", "allowed_zones": ["SECTEUR OUEST"], "qnh_hpa": 1003
+    },
+    "split-airspace": {"overlap": false, "terrain": "made-up.xcm", "airspace": "made-up.txt", "allowed": ["D", "E", "G"]},
+    "split-whole-area-a4-portrait": {"overlap": false, "whole_area": true, "paper": "a4", "landscape": false},
+    "english-feet-three-ratios": {
+      "language": "en", "feet": true, "glide_ratios": [15, 25, 35], "spacing_km": 0, "radii": ["2,5", "10", "30"],
+      "scale": 500000, "overlap": false, "elevations_m": {"Sans altitude (43.3500, 2.0667)": 350}
+    }
+  }
+}

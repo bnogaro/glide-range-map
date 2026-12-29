@@ -16,3 +16,6 @@ out/
 # Claude Code: agents' worktrees and personal settings
 .claude/worktrees/
 .claude/settings.local.json
+
+# Rust
+rust/target/
