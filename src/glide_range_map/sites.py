@@ -10,9 +10,13 @@ from pathlib import Path
 
 from pyproj import Geod
 
+from .messages import Message
+
 WGS84 = Geod(ellps="WGS84")
 METRES_PER_FOOT = 0.3048
 MINUTES_PER_DEGREE = 60
+# Two files that differ by this much about the same field deserve a warning.
+ELEVATION_WARNING_M = 20
 
 # Column order used when a file has no header line.
 _COLUMNS_2018 = ["name", "code", "country", "lat", "lon", "elev", "style", "rwdir", "rwlen", "freq", "desc"]
@@ -109,7 +113,7 @@ def parse_cup(text: str, source: str = "") -> SiteFile:
             if "lat" in header and "lon" in header:
                 missing = _REQUIRED_COLUMNS - set(header)
                 if missing:
-                    msg = f"{source}: missing columns {', '.join(sorted(missing))}"
+                    msg = Message("{file}: missing columns {columns}", file=source, columns=", ".join(sorted(missing)))
                     raise SiteFileError(msg)
                 columns = header
                 continue
@@ -157,6 +161,24 @@ def find_duplicates(
     return pairs
 
 
+def add_sites(known: Sequence[LandingSite], new: Sequence[LandingSite]) -> tuple[list[LandingSite], list[Message]]:
+    """Add the sites of another file, merging those already known. Also returns a warning per differing elevation."""
+    duplicates = find_duplicates(known, new)
+    warnings = [
+        Message(
+            "{site}: elevations differ by {difference:.0f} m, using the higher one",
+            site=duplicate.first.name,
+            difference=difference,
+        )
+        for duplicate in duplicates
+        if (difference := duplicate.elevation_difference_m) is not None and difference >= ELEVATION_WARNING_M
+    ]
+    merged = {d.first: d.merged() for d in duplicates}
+    already_known = {d.second for d in duplicates}
+    sites = [merged.get(s, s) for s in known]
+    return sites + [s for s in new if s not in already_known], warnings
+
+
 def _points_from_cupx(path: Path) -> bytes:
     # A CUPX file is two ZIP archives in a row, pictures then points. A ZIP is
     # read from its end, so opening the file gives the points archive.
@@ -166,9 +188,9 @@ def _points_from_cupx(path: Path) -> bytes:
                 if name.lower() == "points.cup":
                     return archive.read(name)
     except zipfile.BadZipFile as error:
-        msg = f"{path.name}: not a valid CUPX file"
+        msg = Message("{file}: not a valid CUPX file", file=path.name)
         raise SiteFileError(msg) from error
-    msg = f"{path.name}: no POINTS.CUP inside"
+    msg = Message("{file}: no POINTS.CUP inside", file=path.name)
     raise SiteFileError(msg)
 
 

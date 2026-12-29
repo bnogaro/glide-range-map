@@ -8,6 +8,7 @@ from datetime import date
 from pathlib import Path
 
 import pikepdf
+from pyproj.enums import TransformDirection
 from reportlab.lib.colors import Color, HexColor, white
 from reportlab.lib.units import mm
 from reportlab.pdfbase.pdfmetrics import stringWidth
@@ -15,6 +16,7 @@ from reportlab.pdfgen.canvas import Canvas
 
 from .charts import METRES_PER_POINT, ChartSheet
 from .glide import Circle, GlideSettings, circle_outline, circles_for
+from .messages import Message
 from .sites import LandingSite, SiteKind
 from .territories import Contender, Territories, runs
 
@@ -78,8 +80,17 @@ TEXTS = {
 
 
 @dataclass(frozen=True)
+class Place:
+    """Any point of the map, with a name only when it is known by one."""
+
+    lon: float
+    lat: float
+    name: str = ""
+
+
+@dataclass(frozen=True)
 class PageSettings:
-    centre: LandingSite
+    centre: LandingSite | Place
     created: date
     paper: str = "a3"
     landscape: bool = True
@@ -92,10 +103,10 @@ class PageSettings:
 
     def __post_init__(self) -> None:
         if self.paper not in PAPER_SIZES:
-            msg = f"unknown paper size {self.paper!r}"
+            msg = Message("unknown paper size {paper!r}", paper=self.paper)
             raise ValueError(msg)
         if self.scale <= 0:
-            msg = "the scale must be above zero"
+            msg = Message("the scale must be above zero")
             raise ValueError(msg)
 
 
@@ -121,6 +132,15 @@ class Layout:
 
     def from_geographic(self, lon: float, lat: float) -> tuple[float, float]:
         return self.from_projected(*self._transformer.transform(lon, lat))
+
+    def to_geographic(self, x: float, y: float) -> tuple[float, float]:
+        """Longitude and latitude of a point of the page."""
+        lon, lat = self._transformer.transform(
+            self._centre[0] + (x - self.left - self.width / 2) * self.metres_per_point,
+            self._centre[1] + (y - self.bottom - self.height / 2) * self.metres_per_point,
+            direction=TransformDirection.INVERSE,
+        )
+        return lon, lat
 
     def contains(self, point: tuple[float, float], clearance: float = 0) -> bool:
         x, y = point
@@ -222,22 +242,23 @@ def render_map(
     settings: GlideSettings,
     page: PageSettings,
     output: str | Path,
-) -> list[str]:
+) -> list[Message]:
     """Write the map, and return warnings for the user."""
     if len(settings.glide_ratios) > len(RATIO_COLOURS):
-        msg = f"a map shows at most {len(RATIO_COLOURS)} glide ratios"
+        msg = Message("a map shows at most {count} glide ratios", count=len(RATIO_COLOURS))
         raise ValueError(msg)
 
     layout = Layout(page, sheet)
     visible = [s for s in sites if layout.contains(layout.from_geographic(s.lon, s.lat))]
-    warnings = []
+    warnings: list[Message] = []
     if not layout.covered_by(sheet):
-        warnings.append("the chart does not cover the whole map: part of it is blank")
-    warnings += [f"{s.name}: elevation unknown, no circles" for s in visible if s.elevation_m is None]
+        warnings.append(Message("the chart does not cover the whole map: part of it is blank"))
+    unknown = [site for site in visible if site.elevation_m is None]
+    warnings += [Message("{site}: elevation unknown, no circles", site=site.name) for site in unknown]
 
     drawing = io.BytesIO()
     canvas = Canvas(drawing, pagesize=layout.page_size)
-    canvas.setTitle(f"{TEXTS[page.language]['title']} - {page.centre.name}")
+    canvas.setTitle(_title(page))
     warnings += _draw_sites(canvas, layout, visible, settings, page)
     _draw_legend(canvas, layout, sheet, sites, settings, page)
     canvas.save()
@@ -269,7 +290,7 @@ class Ring:
 
 def _draw_sites(
     canvas: Canvas, layout: Layout, sites: Sequence[LandingSite], settings: GlideSettings, page: PageSettings
-) -> list[str]:
+) -> list[Message]:
     frame = canvas.beginPath()
     frame.rect(layout.left, layout.bottom, layout.width, layout.height)
     canvas.saveState()
@@ -294,7 +315,11 @@ def _draw_sites(
     warnings = _draw_marks_and_names(canvas, placer, rings, sites, territories, settings, page)
     # Small circles have the fewest places for a label, so they choose first.
     warnings += [
-        f"{ring.site.name}: no room for the altitudes on the {ring.circle.radius_km:g} km circle"
+        Message(
+            "{site}: no room for the altitudes on the {radius:g} km circle",
+            site=ring.site.name,
+            radius=ring.circle.radius_km,
+        )
         for ring in sorted(rings, key=lambda ring: ring.circle.radius_km)
         if not _draw_circle_labels(canvas, layout, placer, ring)
     ]
@@ -313,24 +338,26 @@ def _draw_marks_and_names(  # noqa: PLR0913, PLR0917  what is on the map has no 
     territories: Territories | None,
     settings: GlideSettings,
     page: PageSettings,
-) -> list[str]:
+) -> list[Message]:
     layout = placer.layout
     for site in sites:
         _draw_site_mark(canvas, layout, site)
         placer.take_mark(*layout.from_geographic(site.lon, site.lat))
-    warnings = []
+    warnings: list[Message] = []
     for site in sites:
         whole_area: list[Sequence[tuple[str, Color]]] = []
         contender = _contender(layout, site)
         if territories is not None and contender is not None:
             extent = territories.extent_km(contender, lambda point: layout.contains(_from_plane(layout, point)))
             if extent is None:
-                warnings.append(f"{site.name}: no circles, because sites nearby need less altitude everywhere")
+                warnings.append(
+                    Message("{site}: no circles, because sites nearby need less altitude everywhere", site=site.name)
+                )
             elif page.whole_area:
                 own = [ring for ring in rings if ring.site == site]
                 whole_area = _whole_area(layout, own, extent, page.language)
         if not _draw_site_name(canvas, layout, placer, site, [_name_row(site, settings), *whole_area]):
-            warnings.append(f"{site.name}: no room for its name, which may cover another label")
+            warnings.append(Message("{site}: no room for its name, which may cover another label", site=site.name))
     return warnings
 
 
@@ -476,6 +503,10 @@ def _label_on(ring: Ring, index: int, rows: Sequence[Sequence[tuple[str, Color]]
     return Label(rows, x, y, (angle + 90) % 180 - 90)
 
 
+def _title(page: PageSettings) -> str:
+    return " - ".join(filter(None, (TEXTS[page.language]["title"], page.centre.name)))
+
+
 def _draw_legend(
     canvas: Canvas,
     layout: Layout,
@@ -490,7 +521,7 @@ def _draw_legend(
 
     canvas.setFillColor(BLACK)
     canvas.setFont(FONT, 11)
-    canvas.drawString(left, top, f"{texts['title']} - {page.centre.name}")
+    canvas.drawString(left, top, _title(page))
     _draw_scale_bar(canvas, layout, page.scale, top)
 
     canvas.setFont(FONT, 8)

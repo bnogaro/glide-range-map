@@ -8,9 +8,7 @@ from datetime import UTC, datetime
 from .charts import identify_chart
 from .glide import GlideSettings, Unit, circles_for, spaced_radii
 from .render import PAPER_SIZES, TEXTS, PageSettings, render_map
-from .sites import LandingSite, SiteFileError, find_duplicates, read_sites
-
-ELEVATION_WARNING_M = 20
+from .sites import LandingSite, SiteFileError, add_sites, read_sites
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -105,15 +103,9 @@ def _load(paths: Sequence[str]) -> list[LandingSite]:
         for skipped in loaded.skipped:
             _note(f"  line {skipped.line_number} skipped: {skipped.reason}")
 
-        duplicates = find_duplicates(sites, loaded.sites)
-        for duplicate in duplicates:
-            difference = duplicate.elevation_difference_m
-            if difference is not None and difference >= ELEVATION_WARNING_M:
-                _note(f"  {duplicate.first.name}: elevations differ by {difference:.0f} m, using the higher one")
-        merged = {d.first: d.merged() for d in duplicates}
-        already_known = {d.second for d in duplicates}
-        sites = [merged.get(s, s) for s in sites]
-        sites += [s for s in loaded.sites if s not in already_known]
+        sites, warnings = add_sites(sites, loaded.sites)
+        for warning in warnings:
+            _note(f"  {warning}")
     return sites
 
 

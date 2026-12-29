@@ -28,7 +28,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           enable-cache: true
-      - run: uv sync --locked
+      - run: uv sync --locked --extra gui  # the interface's code is linted, typed and tested too
       - name: Format
         run: uv run ruff format --check .
       - name: Lint
@@ -59,7 +59,7 @@ jobs:
         with:
           enable-cache: true
           python-version: ${{ matrix.python }}
-      - run: uv sync --locked
+      - run: uv sync --locked --extra gui  # the interface's code is linted, typed and tested too
       - name: Test with coverage
         run: uv run pytest -q
 

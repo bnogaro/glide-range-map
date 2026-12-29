@@ -5,7 +5,7 @@ The development rules follow [gpx2roadbook](https://github.com/bnogaro/gpx2roadb
 ## Commands
 
 ```bash
-make dev           # uv sync + prek hooks
+make dev           # uv sync with the gui extra + prek hooks
 make lint          # ruff format --check, ruff check (every rule), ty check src/ tests/
 make format
 make test          # pytest, branch coverage ≥ 95%
@@ -23,6 +23,8 @@ Python 3.12+ (the dev env is pinned to 3.14 by `.python-version`), uv only (no p
 - `territories.py`: which site needs the least altitude at a point, and the lines where two need the same
 - `render.py`: draws circles, labels and legend, and places the vector chart underneath
 - `cli.py`: the `glide-range-map` command
+- `messages.py`: `Message`, a text that keeps its template so that the page can translate it
+- `gui/`: `glide-range-map-gui`, a NiceGUI page: `form.py` (the settings, saved as JSON), `preview.py` (draws the PDF and its picture), `page.py`, `library.py` (kept files), `words.py` (French, keyed by the English)
 
 ## Conventions and gotchas
 
@@ -31,5 +33,6 @@ Python 3.12+ (the dev env is pinned to 3.14 by `.python-version`), uv only (no p
 - No `# noqa` or ignore without its reason beside it.
 - A new chart edition needs its position measured on the graticule and checked against printed airfield symbols before its hash is added. Charts are not stored here.
 - Tests stay offline, except those marked `network`. Site files carry no licence: download them pinned to a commit, don't store them here.
+- GUI work: read and follow the installed `nicegui/llms.md`. The page is served to this computer only. A new text needs its French in `words.py`, and a test checks it.
 - `uv.lock` is written by uv (`uv add`, `uv lock`), never by hand.
 - GitHub Actions are pinned to a commit SHA, with the version in a comment.

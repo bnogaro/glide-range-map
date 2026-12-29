@@ -10,13 +10,24 @@ current official chart.
 
 ## Status
 
-Maps can be drawn from the command line on one chart: the SIA 1:250 000 sheet
-"Toulouse Région Occitanie", 2nd edition 2026. The browser interface is not
-built yet.
+Maps can be drawn on one chart: the SIA 1:250 000 sheet "Toulouse Région
+Occitanie", 2nd edition 2026.
 
-## Try it
+## Make a map in the browser
 
 With [uv](https://docs.astral.sh/uv/) installed:
+
+```console
+uv run --extra gui glide-range-map-gui
+```
+
+A page opens in your browser, in French or English. Add the chart PDF and one or
+more site files, then choose the area, circles, glide ratios, margin and sites.
+The preview is a picture of the PDF you download. Files and settings stay on
+your computer, and the next start finds them again. "Save the settings" writes
+them to a file, without the chart and site files.
+
+## Use the command line
 
 ```console
 $ uv run glide-range-map guide_aires_securite.cup --site sisteron

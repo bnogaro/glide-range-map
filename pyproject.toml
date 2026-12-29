@@ -15,6 +15,15 @@ dependencies = [
 
 [project.scripts]
 glide-range-map = "glide_range_map.cli:main"
+glide-range-map-gui = "glide_range_map.gui:main"
+
+[project.optional-dependencies]
+# glide-range-map-gui: the page in the browser
+gui = [
+    "nicegui>=4.2",
+    "platformdirs>=4",
+    "pypdfium2>=5.16.1",
+]
 
 [dependency-groups]
 audit = [
@@ -32,6 +41,7 @@ lint = [
 ]
 test = [
     "pytest>=8",
+    "pytest-asyncio>=1.0",  # the interface's tests: NiceGUI's User fixture runs in the app's async context
     "pytest-cov>=7.1.0",
 ]
 
@@ -41,6 +51,8 @@ build-backend = "uv_build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+asyncio_mode = "auto"  # as NiceGUI's User fixture asks
+asyncio_default_fixture_loop_scope = "function"
 markers = ["network: downloads the real site files; left out unless asked for with -m network"]
 addopts = [
     "--strict-markers",
