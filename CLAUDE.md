@@ -19,6 +19,8 @@ Python 3.12+ (the dev env is pinned to 3.14 by `.python-version`), uv only (no p
 
 - `src/glide_range_map/sites.py`: reads CUP and CUPX site files, reports skipped lines, pairs duplicates
 - `glide.py`: the altitude formula, rounding, and circle outlines at true ground distance
+- `charts.py`: the known chart sheets, recognised by file hash, and their position in the projection
+- `render.py`: draws circles, labels and legend, and places the vector chart underneath
 - `cli.py`: the `glide-range-map` command
 
 ## Conventions and gotchas
@@ -26,6 +28,7 @@ Python 3.12+ (the dev env is pinned to 3.14 by `.python-version`), uv only (no p
 - Conventional Commits (commitizen hook). Never rewrite main's history.
 - An altitude printed too low is dangerous: round up, take the higher of two elevations, and give no circles to a site whose elevation is unknown. A change to any of this needs a test.
 - No `# noqa` or ignore without its reason beside it.
+- A new chart edition needs its position measured on the graticule and checked against printed airfield symbols before its hash is added. Charts are not stored here.
 - Tests stay offline, except those marked `network`. Site files carry no licence: download them pinned to a commit, don't store them here.
 - `uv.lock` is written by uv (`uv add`, `uv lock`), never by hand.
 - GitHub Actions are pinned to a commit SHA, with the version in a comment.

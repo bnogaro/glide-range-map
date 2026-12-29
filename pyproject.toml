@@ -8,7 +8,9 @@ license = "GPL-3.0-only"
 license-files = ["LICENSE"]
 authors = [{ name = "Bastien Nogaro" }]
 dependencies = [
+    "pikepdf>=10.20.0",
     "pyproj>=3.6",
+    "reportlab>=5.2.0",
 ]
 
 [project.scripts]
