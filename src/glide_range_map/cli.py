@@ -34,8 +34,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="cut the circles of neighbouring sites where both need the same altitude",
     )
+    chart.add_argument(
+        "--whole-area",
+        action="store_true",
+        help="with --no-overlap, write beside a site the altitude good for all of its ground",
+    )
     chart.add_argument("--language", choices=TEXTS, default="fr", help="language of the legend")
     args = parser.parse_args(argv)
+    if args.whole_area and not args.no_overlap:
+        parser.error("--whole-area only works with --no-overlap")
 
     try:
         settings = GlideSettings(
@@ -73,6 +80,7 @@ def _write_map(args: argparse.Namespace, sites: Sequence[LandingSite], settings:
         scale=sheet.scale if args.scale is None else args.scale,
         language=args.language,
         overlap=not args.no_overlap,
+        whole_area=args.whole_area,
     )
     for warning in render_map(args.chart, sheet, sites, settings, page, args.output):
         _note(f"Warning: {warning}")

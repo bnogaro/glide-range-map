@@ -36,8 +36,6 @@ MARK_RADIUS = 2.8
 # Space between a site and its name.
 NAME_GAP = 8
 
-LABELS_PER_ARC = 3
-LABEL_SPREAD_DEGREES = 90
 # Where labels are tried: around a whole circle, or outwards from the middle of an arc.
 CIRCLE_LABEL_STEP_DEGREES = 15
 ARC_LABEL_STEP_DEGREES = 5
@@ -56,6 +54,7 @@ TEXTS = {
         "between": "Entre deux cercles, lire le cercle extérieur.",
         "line": "Tirets : même altitude pour les deux terrains (finesse {ratio:g}).",
         "whole": "toute la zone",
+        "beyond": "Au-delà du dernier cercle visible, il faut plus haut.",
         "margin": "Marge de {margin:g} m au-dessus du terrain. Cercles à {radii} km.",
         "warning": "Les cercles ignorent le relief, le vent et les espaces aériens. "
         "Ne remplace pas la carte officielle en vigueur.",
@@ -69,6 +68,7 @@ TEXTS = {
         "between": "Between two circles, read the outer one.",
         "line": "Dashes: both fields need the same altitude (glide ratio {ratio:g}).",
         "whole": "whole area",
+        "beyond": "Beyond the last visible circle, more altitude is needed.",
         "margin": "Margin of {margin:g} m above the field. Circles at {radii} km.",
         "warning": "Circles ignore terrain, wind and airspace. This map does not replace the current official chart.",
         "chart": "Chart: {credit}, {title}, in force from {date:%Y-%m-%d}.",
@@ -87,6 +87,8 @@ class PageSettings:
     language: str = "fr"
     # Whether every site keeps its full circles, or only the ground where it needs the least altitude.
     overlap: bool = True
+    # Without overlap, whether to write beside each name the altitude good for all of that site's ground.
+    whole_area: bool = False
 
     def __post_init__(self) -> None:
         if self.paper not in PAPER_SIZES:
@@ -288,23 +290,8 @@ def _draw_sites(
             _draw_line(canvas, [_from_plane(layout, point) for point in line])
         canvas.setDash([])
 
-    warnings = []
     placer = LabelPlacer(layout)
-    for site in sites:
-        _draw_site_mark(canvas, layout, site)
-        placer.take_mark(*layout.from_geographic(site.lon, site.lat))
-    for site in sites:
-        whole_area: list[Sequence[tuple[str, Color]]] = []
-        contender = _contender(layout, site)
-        if territories is not None and contender is not None:
-            extent = territories.extent_km(contender, lambda point: layout.contains(_from_plane(layout, point)))
-            if extent is None:
-                warnings.append(f"{site.name}: no circles, because sites nearby need less altitude everywhere")
-            else:
-                own = [ring for ring in rings if ring.site == site]
-                whole_area = _whole_area(layout, own, extent, page.language)
-        if not _draw_site_name(canvas, layout, placer, site, [_name_row(site, settings), *whole_area]):
-            warnings.append(f"{site.name}: no room for its name, which may cover another label")
+    warnings = _draw_marks_and_names(canvas, placer, rings, sites, territories, settings, page)
     # Small circles have the fewest places for a label, so they choose first.
     warnings += [
         f"{ring.site.name}: no room for the altitudes on the {ring.circle.radius_km:g} km circle"
@@ -315,6 +302,35 @@ def _draw_sites(
     canvas.setStrokeColor(BLACK)
     canvas.setLineWidth(0.8)
     canvas.rect(layout.left, layout.bottom, layout.width, layout.height)
+    return warnings
+
+
+def _draw_marks_and_names(  # noqa: PLR0913, PLR0917  what is on the map has no common owner
+    canvas: Canvas,
+    placer: LabelPlacer,
+    rings: Sequence[Ring],
+    sites: Sequence[LandingSite],
+    territories: Territories | None,
+    settings: GlideSettings,
+    page: PageSettings,
+) -> list[str]:
+    layout = placer.layout
+    for site in sites:
+        _draw_site_mark(canvas, layout, site)
+        placer.take_mark(*layout.from_geographic(site.lon, site.lat))
+    warnings = []
+    for site in sites:
+        whole_area: list[Sequence[tuple[str, Color]]] = []
+        contender = _contender(layout, site)
+        if territories is not None and contender is not None:
+            extent = territories.extent_km(contender, lambda point: layout.contains(_from_plane(layout, point)))
+            if extent is None:
+                warnings.append(f"{site.name}: no circles, because sites nearby need less altitude everywhere")
+            elif page.whole_area:
+                own = [ring for ring in rings if ring.site == site]
+                whole_area = _whole_area(layout, own, extent, page.language)
+        if not _draw_site_name(canvas, layout, placer, site, [_name_row(site, settings), *whole_area]):
+            warnings.append(f"{site.name}: no room for its name, which may cover another label")
     return warnings
 
 
@@ -415,34 +431,31 @@ def _draw_site_name(
 
 
 def _draw_circle_labels(canvas: Canvas, layout: Layout, placer: LabelPlacer, ring: Ring) -> bool:
-    """Write the altitudes at a few places along each arc. False when an arc that needs them has no room."""
+    """Write the altitudes once on the circle. False when a circle that needs them has no room."""
     parts = _altitudes(ring.circle)
     # A label longer than the radius would leave the circle at both ends:
     # put the altitudes above each other instead.
     rows = [parts] if _row_width(parts) <= ring.radius else [[part] for part in parts]
     width = max(_row_width(row) for row in rows)
-    complete = True
-    for arc in ring.arcs:
-        placed = 0
-        if width <= ring.radius:
-            half_label = math.ceil(math.degrees(math.asin(width / 2 / ring.radius)) * POINTS_PER_DEGREE)
-            used: list[int] = []
+
+    def points_shown(arc: Sequence[int]) -> int:
+        return sum(layout.contains(ring.points[index]) for index in arc)
+
+    # The longest arc is the easiest to find.
+    arcs = sorted(ring.arcs, key=points_shown, reverse=True)
+    if width <= ring.radius:
+        half_label = math.ceil(math.degrees(math.asin(width / 2 / ring.radius)) * POINTS_PER_DEGREE)
+        for arc in arcs:
             for position in _label_positions(ring, arc, half_label):
-                if any(_degrees_apart(position, other) < LABEL_SPREAD_DEGREES for other in used):
-                    continue
                 label = _label_on(ring, arc[position], rows)
                 if placer.fits(label):
                     label.draw(canvas)
                     placer.take(label)
-                    used.append(position)
-                if len(used) == LABELS_PER_ARC:
-                    break
-            placed = len(used)
-        shown = sum(layout.contains(ring.points[index]) for index in arc)
-        length = shown * math.tau * ring.radius / len(ring.points)
-        if not placed and shown and (ring.is_whole(arc) or length > SHORT_ARC_LABELS * width):
-            complete = False
-    return complete
+                    return True
+    longest = points_shown(arcs[0]) if arcs else 0
+    length = longest * math.tau * ring.radius / len(ring.points)
+    needed = longest and (ring.is_whole(arcs[0]) or length > SHORT_ARC_LABELS * width)
+    return not needed
 
 
 def _label_positions(ring: Ring, arc: Sequence[int], half_label: int) -> Sequence[int]:
@@ -454,11 +467,6 @@ def _label_positions(ring: Ring, arc: Sequence[int], half_label: int) -> Sequenc
     room = range(half_label, len(arc) - half_label)
     offsets = range(0, middle + 1, step)
     return [p for offset in offsets for p in dict.fromkeys((middle - offset, middle + offset)) if p in room]
-
-
-def _degrees_apart(one: int, other: int) -> float:
-    steps = abs(one - other)
-    return min(steps, CIRCLE_POINTS - steps) / POINTS_PER_DEGREE
 
 
 def _label_on(ring: Ring, index: int, rows: Sequence[Sequence[tuple[str, Color]]]) -> Label:
@@ -501,6 +509,9 @@ def _draw_legend(
     margin = texts["margin"].format(margin=settings.margin_m, radii=radii)
     reading = [margin, texts["between"]]
     if not page.overlap:
+        # Ground can be left outside the last circle that shows, and its altitude is too low there.
+        if not page.whole_area:
+            reading.append(texts["beyond"])
         reading.append(texts["line"].format(ratio=min(settings.glide_ratios)))
     sources = ", ".join(sorted({site.source for site in sites if site.source}))
     for number, (font, text) in enumerate(

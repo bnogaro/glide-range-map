@@ -144,10 +144,27 @@ def test_split_map_gives_the_altitude_for_ground_outside_the_last_circle(chart: 
     around = [replace(SITE, name=f"N{n}", code="", lat=lat, lon=lon) for n, (lon, lat) in enumerate(outline)]
     output = tmp_path / "map.pdf"
     page = replace(PAGE, language="en", overlap=False)
-    render_map(chart, SHEET, [SITE, *around], GlideSettings(), page, output)
+    render_map(chart, SHEET, [SITE, *around], GlideSettings(), replace(page, whole_area=True), output)
     text = drawn_text(output)
     assert "whole area" in text
     assert "10: 1250" in text
+    assert "Beyond the last" not in text
+
+    render_map(chart, SHEET, [SITE, *around], GlideSettings(), page, output)
+    text = drawn_text(output)
+    assert "whole area" not in text
+    assert "Beyond the last" in text
+
+
+def test_altitudes_are_written_once_on_each_circle(chart: Path, tmp_path: Path) -> None:
+    output = tmp_path / "map.pdf"
+    # Two sites 12 km apart cut each other's circles, but no circle gets a second label.
+    neighbour = replace(SITE, name="Neighbour", code="", lat=SITE.lat + 0.108, elevation_m=200)
+    for overlap in (True, False):
+        render_map(chart, SHEET, [SITE, neighbour], GlideSettings(), replace(PAGE, overlap=overlap), output)
+        text = drawn_text(output)
+        for altitude in ("1250", "1750", "2250", "2750", "1000", "1500", "2000", "2500"):
+            assert text.count(f"10: {altitude}") == 1
 
 
 def test_split_map_notes_a_site_without_ground(chart: Path, tmp_path: Path) -> None:

@@ -82,3 +82,9 @@ def test_writes_a_map(chart: str, tmp_path: Path, capsys: pytest.CaptureFixture[
 def test_unknown_centre(chart: str, capsys: pytest.CaptureFixture[str]) -> None:
     assert main([SAMPLE, "--chart", chart, "--centre", "nowhere"]) == 1
     assert "no site to put at the centre" in capsys.readouterr().err
+
+
+def test_whole_area_needs_the_split_display(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        main([SAMPLE, "--whole-area"])
+    assert "only works with --no-overlap" in capsys.readouterr().err

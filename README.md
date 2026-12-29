@@ -46,9 +46,10 @@ wrong. Leaving out `--site` draws every site of the file on the map.
 With several sites, add `--no-overlap` to keep the map readable. Each place
 then belongs to the site that needs the least altitude there, and dashed lines
 show where two sites need the same altitude. Those lines depend on the glide
-ratio, so they are drawn for the lowest one you print. When the circle around
-the ground left to a site does not show, "whole area" beside its name
-gives the altitude good for all of that ground. A site beyond the largest
+ratio, so they are drawn for the lowest one you print. Beyond the last
+visible circle of a site, more altitude is needed than that circle says: add
+`--whole-area` to write beside its name the altitude good for all of the
+ground left to it. A site beyond the largest
 circle does not compete, and neither does one outside the map or without a
 known elevation.
 
