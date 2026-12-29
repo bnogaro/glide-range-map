@@ -4,6 +4,7 @@ import math
 import threading
 from dataclasses import dataclass
 from functools import lru_cache
+from io import BytesIO
 from pathlib import Path
 
 import pypdfium2
@@ -11,6 +12,7 @@ from PIL.Image import Image
 
 from glide_range_map.charts import ChartSheet, UnknownChartError, identify_chart
 from glide_range_map.messages import Message
+from glide_range_map.placement import extract_page
 from glide_range_map.render import Layout, Place, render_map
 from glide_range_map.sites import LandingSite
 
@@ -95,7 +97,10 @@ def _identify(path: Path, _modified: int, _size: int) -> ChartSheet:
 
 def render_page(path: Path, number: int) -> Image:
     """A page of a chart, large enough to find the middle of a printed symbol."""
-    with _PDFIUM, pypdfium2.PdfDocument(path) as document:
-        page = document[number]
+    # Drawn as it will be kept: with the margins that a printer cuts off, each click would be a little off.
+    content = BytesIO()
+    extract_page(path, number, content)
+    with _PDFIUM, pypdfium2.PdfDocument(content) as document:
+        page = document[0]
         width, height = page.get_size()
         return page.render(scale=min(PICTURE_SCALE, math.sqrt(LARGEST_PICTURE / (width * height)))).to_pil()

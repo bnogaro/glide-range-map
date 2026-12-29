@@ -5,6 +5,7 @@ import math
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
 
 import pikepdf
@@ -142,7 +143,7 @@ def page_sizes(path: str | Path) -> list[tuple[float, float]]:
         raise ChartError(Message("{file}: not a PDF file", file=Path(path).name)) from error
 
 
-def extract_page(path: str | Path, number: int, output: str | Path) -> None:
+def extract_page(path: str | Path, number: int, output: str | Path | BytesIO) -> None:
     """Write one page on its own, upright and with its corner at 0, so that everyone measures it the same way."""
     with pikepdf.open(path) as source, pikepdf.new() as result:
         page = source.pages[number]

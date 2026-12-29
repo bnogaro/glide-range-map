@@ -9,6 +9,7 @@ from pyproj import Transformer
 
 from glide_range_map.charts import KNOWN_SHEETS, ChartError, ChartSheet
 from glide_range_map.glide import GlideSettings
+from glide_range_map.gui.preview import render_page
 from glide_range_map.placement import ControlPoint, extract_page, page_sizes, parse_degrees, place
 from glide_range_map.render import Layout, PageSettings, Place, render_map
 from glide_range_map.sites import LandingSite, SiteKind
@@ -156,6 +157,23 @@ def test_the_chosen_page_is_kept_upright(tmp_path: Path) -> None:
     assert page_sizes(source) == [(100, 100), (180, 280)]
     extract_page(source, 1, output)
     assert page_sizes(output) == [(180, 280)]
+
+
+def test_the_picture_to_click_on_leaves_out_what_the_printer_cuts_off(tmp_path: Path) -> None:
+    path = tmp_path / "chart.pdf"
+    with pikepdf.new() as pdf:
+        pdf.add_blank_page(page_size=(300, 200))
+        # A black square whose middle is 60 points from the left of the trimmed page and 50 from its top.
+        pdf.pages[0].obj.Contents = pdf.make_stream(b"65 125 10 10 re f")
+        pdf.pages[0].obj.TrimBox = pikepdf.Array([10, 20, 290, 180])
+        pdf.save(path)
+    picture = render_page(path, 0).convert("L")
+    scale = picture.width / page_sizes(path)[0][0]
+    assert picture.size == (pytest.approx(280 * scale, abs=1), pytest.approx(160 * scale, abs=1))
+    black = picture.point(lambda grey: 255 if grey < 128 else 0).getbbox()
+    assert black
+    left, top, right, bottom = black
+    assert ((left + right) / 2 / scale, (top + bottom) / 2 / scale) == pytest.approx((60, 50), abs=0.5)
 
 
 def test_files_that_cannot_be_opened(tmp_path: Path) -> None:
