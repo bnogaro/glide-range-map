@@ -152,6 +152,30 @@ async def test_changed_settings_draw_the_map_again(user: User, ready: Form) -> N
     assert not saved().elevations_m
 
 
+async def test_one_site_takes_two_clicks(user: User, ready: Form) -> None:
+    library.write_last(ready.save())
+    await user.open("/")
+    await user.should_see("3 of 3 sites on the map are drawn", retries=100)
+    user.find(marker="select-none").click()
+    await user.should_see("0 of 3 sites on the map are drawn")
+    assert not element(user, "site-Revel").value
+    element(user, "site-Revel").value = True
+    await user.should_see("1 of 3 sites on the map are drawn")
+    await until(lambda: [name.split(" (")[0] for name in saved().shown] == ["Revel"])
+    user.find(marker="select-all").click()
+    await user.should_see("3 of 3 sites on the map are drawn")
+    assert element(user, "site-Revel").value
+
+
+def test_after_none_sites_elsewhere_stay_off_too(ready: Form, tmp_path: Path) -> None:
+    ready.switch_all(on=False)
+    ready.centre_site = next(key(s) for s in load_sites(ready.site_files, {})[0] if s.name == "Far away")
+    outcome = draw(ready, tmp_path, 1)
+    assert outcome.drawing is not None
+    assert [site.name for site in outcome.drawing.in_frame] == ["Far away"]
+    assert not any(ready.drawn(site) for site in outcome.sites)
+
+
 async def test_a_wrong_setting_blocks_the_download(user: User, ready: Form) -> None:
     library.write_last(ready.save())
     await user.open("/")

@@ -286,6 +286,10 @@ class Window:
                 total=len(sites),
             ),
         )
+        with ui.row().classes("items-center gap-1"):
+            for label, on in (("Select all", True), ("Select none", False)):
+                every = ui.button(self.say(label), on_click=lambda on=on: self.switch_all(on=on))
+                every.props("outline dense no-caps size=sm").classes("px-2").mark("select-all" if on else "select-none")
         with ui.scroll_area().classes("w-full h-64 border"), ui.column().classes("w-full gap-1"):
             for site in sorted(sites, key=lambda site: site.name):
                 self._site_row(site)
@@ -295,8 +299,8 @@ class Window:
         with ui.row().classes("w-full items-center no-wrap gap-2"):
             box = ui.checkbox(
                 site.name,
-                value=name not in form.hidden,
-                on_change=lambda e: _switch(form.hidden, name, on=not e.value),
+                value=form.is_on(name),
+                on_change=lambda e: form.switch(name, on=e.value),
             )
             box.props("dense").classes("grow").mark(f"site-{site.name}")
             box.bind_enabled_from(form, "kinds", backward=lambda kinds: site.kind in kinds)
@@ -306,6 +310,10 @@ class Window:
                     value=form.elevations_m.get(name),
                     on_change=lambda e: self.set_elevation(name, e.value),
                 ).props("dense").classes("w-28").mark(f"elevation-{site.name}")
+
+    def switch_all(self, *, on: bool) -> None:
+        self.form.switch_all(on=on)
+        self.sites_list.refresh()
 
     def set_elevation(self, site: str, elevation_m: float | None) -> None:
         if elevation_m is None:

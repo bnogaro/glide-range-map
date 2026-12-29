@@ -42,7 +42,10 @@ class Form:
     overlap: bool = True
     whole_area: bool = False
     kinds: list[int] = field(default_factory=lambda: [kind.value for kind in SiteKind])
+    # Either all sites but the hidden ones are drawn, or only the shown ones, wherever the map moves.
+    all_sites: bool = True
     hidden: list[str] = field(default_factory=list)
+    shown: list[str] = field(default_factory=list)
     # Typed for sites whose file gives no elevation.
     elevations_m: dict[str, float] = field(default_factory=dict)
 
@@ -77,7 +80,7 @@ class Form:
             and all(n is None or (_is_number(n) and math.isfinite(n)) for n in numbers)
             and None not in {*self.centre_point, *self.elevations_m.values()}
             and all(kind in list(SiteKind) for kind in self.kinds)
-            and all(isinstance(text, str) for text in (*self.site_files, *self.radii, *self.hidden))
+            and all(isinstance(text, str) for text in (*self.site_files, *self.radii, *self.hidden, *self.shown))
         )
 
     def glide_settings(self) -> GlideSettings:
@@ -115,7 +118,20 @@ class Form:
         return chosen or next((site for site in sites if sheet.shows(site.lon, site.lat)), sites[0])
 
     def drawn(self, site: LandingSite) -> bool:
-        return site.kind in self.kinds and key(site) not in self.hidden
+        return site.kind in self.kinds and self.is_on(key(site))
+
+    def is_on(self, site: str) -> bool:
+        return site not in self.hidden if self.all_sites else site in self.shown
+
+    def switch(self, site: str, *, on: bool) -> None:
+        listed, listing = (self.hidden, not on) if self.all_sites else (self.shown, on)
+        if listing and site not in listed:
+            listed.append(site)
+        elif not listing and site in listed:
+            listed.remove(site)
+
+    def switch_all(self, *, on: bool) -> None:
+        self.all_sites, self.hidden, self.shown = on, [], []
 
 
 def key(site: LandingSite) -> str:
