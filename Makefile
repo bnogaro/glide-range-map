@@ -1,4 +1,4 @@
-.PHONY: dev lint format test audit build
+.PHONY: dev lint format test test-network audit build
 
 dev:
 	uv sync
@@ -15,6 +15,10 @@ format:
 
 test:
 	uv run pytest
+
+# the tests CI leaves out: they download the published site files
+test-network:
+	uv run pytest -m network --no-cov
 
 # audits the locked dependencies; the project itself is the local editable install, not a PyPI release, so skip it
 audit:

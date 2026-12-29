@@ -1,0 +1,10 @@
+name,code,country,lat,lon,elev,style,rwdir,rwlen,rwwidth,freq,desc,userdata,pics
+"version=",1.0,,,,,,,,,,"made-up test data",,
+"Test Airfield",TST1,FR,4417.250N,00555.783E,540.0m,5,170,1170.0m,,120.055,"Hard runway, 170/350",,
+"Test Field",TST2,FR,4430.000N,00600.000E,2000ft,3,090,300.0m,,,"Outlanding",,
+"No Elevation",TST3,FR,4431.000N,00601.000E,,3,,,,,,,
+"Zero Elevation",TST4,FR,4432.000N,00602.000E,0m,2,,,,,,,
+"Some Castle",,FR,4433.000N,00603.000E,800m,16,,,,,,,
+"Bad Minutes",,FR,4475.000N,00603.000E,800m,3,,,,,,,
+-----Related Tasks-----
+"Task","Test Airfield","Test Field"
