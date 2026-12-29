@@ -20,7 +20,7 @@ def altitude(site: Contender, point: Point, glide_ratio: float) -> float:
 @pytest.mark.parametrize(("glide_ratio", "from_sisteron", "needed"), [(10, 8.2, 1660), (20, 8.85, 1290)])
 def test_line_between_sisteron_and_nossage(glide_ratio: float, from_sisteron: float, needed: float) -> None:
     (line,) = Territories([SISTERON, NOSSAGE], glide_ratio, 20).lines()
-    x, y = min(line, key=lambda point: abs(point[1]))
+    x, y = min(line.points, key=lambda point: abs(point[1]))
     assert (x, y) == pytest.approx((from_sisteron, 0), abs=0.01)
     # The spec adds the 300 m margin and rounds up.
     assert math.ceil((altitude(SISTERON, (x, y), glide_ratio) + 300) / 10) * 10 == needed
@@ -29,7 +29,7 @@ def test_line_between_sisteron_and_nossage(glide_ratio: float, from_sisteron: fl
 @pytest.mark.parametrize("sites", [[SISTERON, NOSSAGE], [NOSSAGE, SISTERON], [SISTERON, Contender(15.1, 0, 540)]])
 def test_both_sites_need_the_same_altitude_along_the_line(sites: list[Contender]) -> None:
     (line,) = Territories(sites, 10, 20).lines()
-    for point in line:
+    for point in line.points:
         assert altitude(sites[0], point, 10) == pytest.approx(altitude(sites[1], point, 10))
         assert max(site.distance(point) for site in sites) <= 20 + 1e-6
 
@@ -39,7 +39,7 @@ def test_line_stops_where_a_third_site_needs_less() -> None:
     lines = list(Territories([SISTERON, NOSSAGE, third], 10, 20).lines())
     assert lines
     for line in lines:
-        for point in line:
+        for point in line.points:
             needed = sorted(altitude(site, point, 10) for site in (SISTERON, NOSSAGE, third))
             assert needed[0] == pytest.approx(needed[1])
 
@@ -47,7 +47,7 @@ def test_line_stops_where_a_third_site_needs_less() -> None:
 def test_third_site_can_split_a_line_in_two() -> None:
     sites = [Contender(-8, 0, 500), Contender(8, 0, 500), Contender(0, 0, 900)]
     lines = list(Territories(sites, 10, 20).lines())
-    straight = [line for line in lines if all(abs(x) < 1e-6 for x, _ in line)]
+    straight = [line for line in lines if all(abs(x) < 1e-6 for x, _ in line.points)]
     assert len(straight) == 2
 
 
@@ -67,6 +67,14 @@ def test_no_ground_is_lost_beyond_the_reach_of_the_other_site() -> None:
 
 def test_sites_far_apart_share_no_line() -> None:
     assert not list(Territories([SISTERON, Contender(41, 0, 540)], 10, 20).lines())
+
+
+def test_altitude_to_reach_either_site_at_another_glide_ratio() -> None:
+    (line,) = Territories([SISTERON, NOSSAGE], 10, 20).lines()
+    middle = (8.2, 0)
+    # Sisteron needs 950 m there and Nossage 1015 m.
+    assert line.needed_m(middle, 20) == pytest.approx(1015)
+    assert line.needed_m(middle, 10) == pytest.approx(1360)
 
 
 def test_site_high_above_its_neighbour() -> None:
@@ -97,3 +105,11 @@ def test_extent_covers_all_the_ground() -> None:
 )
 def test_runs_go_around_the_ring(kept: list[bool], expected: list[list[int]]) -> None:
     assert runs(kept) == expected
+
+
+def test_lines_that_meet_end_at_the_same_place() -> None:
+    lines = list(Territories([Contender(0, 0, 200), Contender(12, 0, 400), Contender(6, 10, 300)], 10, 20).lines())
+    assert len(lines) == 3
+    ends = [point for line in lines for point in (line.points[0], line.points[-1])]
+    # One end of each of the three lines.
+    assert any(sum(math.dist(one, other) < 0.01 for other in ends) == 3 for one in ends)

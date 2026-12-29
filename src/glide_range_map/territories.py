@@ -7,6 +7,8 @@ from dataclasses import dataclass
 Point = tuple[float, float]
 
 BEARING_STEP_DEGREES = 0.5
+# Finds the end of a line to a thousandth of a step.
+END_HALVINGS = 10
 # Grid used to find how far a site's ground goes.
 DISTANCE_STEP_KM = 0.5
 GROUND_BEARINGS = 180
@@ -25,6 +27,25 @@ class Contender:
     def distance(self, point: Point) -> float:
         return math.hypot(point[0] - self.x, point[1] - self.y)
 
+    def needed_m(self, point: Point, glide_ratio: float) -> float:
+        """Altitude to reach the site from a point, before the margin."""
+        return self.elevation_m + 1000 * self.distance(point) / glide_ratio
+
+
+@dataclass(frozen=True)
+class SharedLine:
+    """A line where two sites need the same altitude."""
+
+    sites: tuple[Contender, Contender]
+    points: Sequence[Point]
+
+    def needed_m(self, point: Point, glide_ratio: float) -> float:
+        """Altitude to reach either site from a point, before the margin.
+
+        At the glide ratio of the line both need the same. At another one, this is the higher of the two.
+        """
+        return max(site.needed_m(point, glide_ratio) for site in self.sites)
+
 
 @dataclass(frozen=True)
 class Territories:
@@ -35,9 +56,9 @@ class Territories:
 
     def owns(self, site: Contender, point: Point) -> bool:
         """Whether no other site needs less altitude than this one."""
-        needed = self._needed(site, point) - TOLERANCE_M
+        needed = site.needed_m(point, self.glide_ratio) - TOLERANCE_M
         return all(
-            needed <= self._needed(other, point)
+            needed <= other.needed_m(point, self.glide_ratio)
             for other in self.contenders
             if other != site and other.distance(point) <= self.reach_km
         )
@@ -57,17 +78,14 @@ class Territories:
                     return min(distance + DISTANCE_STEP_KM, self.reach_km)
         return None
 
-    def lines(self) -> Iterator[list[Point]]:
+    def lines(self) -> Iterator[SharedLine]:
         """Lines where two sites need the same altitude, and no other site needs less."""
         for number, one in enumerate(self.contenders):
             for other in self.contenders[number + 1 :]:
                 low, high = sorted((one, other), key=lambda site: site.elevation_m)
-                yield from self._shared_lines(low, high)
+                yield from (SharedLine((low, high), points) for points in self._shared_points(low, high))
 
-    def _needed(self, site: Contender, point: Point) -> float:
-        return site.elevation_m + 1000 * site.distance(point) / self.glide_ratio
-
-    def _shared_lines(self, low: Contender, high: Contender) -> Iterator[list[Point]]:
+    def _shared_points(self, low: Contender, high: Contender) -> Iterator[list[Point]]:
         """Walk around the higher site. The line is a hyperbola, bent around that site."""
         apart = low.distance((high.x, high.y))
         # How much further the glider can be from the lower site at the same altitude.
@@ -75,25 +93,49 @@ class Territories:
         if lead >= apart or apart >= 2 * self.reach_km:
             return
         towards_low = math.atan2(low.y - high.y, low.x - high.x)
+
+        def point_at(degrees: float) -> Point | None:
+            """The point of the line in this direction, if it is there that the two sites meet."""
+            angle = math.radians(degrees)
+            closing = apart * math.cos(angle) + lead
+            distance = (apart**2 - lead**2) / (2 * closing) if closing > 0 else math.inf
+            if distance + lead > self.reach_km:
+                return None
+            point = (
+                high.x + distance * math.cos(towards_low + angle),
+                high.y + distance * math.sin(towards_low + angle),
+            )
+            return point if self.owns(high, point) else None
+
         line: list[Point] = []
         steps = round(180 / BEARING_STEP_DEGREES)
         for step in range(-steps, steps + 1):
-            angle = math.radians(step * BEARING_STEP_DEGREES)
-            closing = apart * math.cos(angle) + lead
-            distance = (apart**2 - lead**2) / (2 * closing) if closing > 0 else math.inf
-            if distance + lead <= self.reach_km:
-                point = (
-                    high.x + distance * math.cos(towards_low + angle),
-                    high.y + distance * math.sin(towards_low + angle),
-                )
-                if self.owns(high, point):
-                    line.append(point)
-                    continue
-            if len(line) > 1:
+            degrees = step * BEARING_STEP_DEGREES
+            point = point_at(degrees)
+            if point:
+                if not line:
+                    line += _last_point(point_at, degrees, degrees - BEARING_STEP_DEGREES)
+                line.append(point)
+                continue
+            if line:
+                line += _last_point(point_at, degrees - BEARING_STEP_DEGREES, degrees)
                 yield line
             line = []
-        if len(line) > 1:
+        if line:
             yield line
+
+
+def _last_point(point_at: Callable[[float], Point | None], inside: float, outside: float) -> list[Point]:
+    """Where a line stops between two directions: a whole step can be several millimetres on paper."""
+    found: list[Point] = []
+    for _ in range(END_HALVINGS):
+        middle = (inside + outside) / 2
+        point = point_at(middle)
+        if point:
+            inside, found = middle, [point]
+        else:
+            outside = middle
+    return found
 
 
 def runs(kept: Sequence[bool]) -> list[list[int]]:

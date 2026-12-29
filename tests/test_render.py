@@ -1,3 +1,5 @@
+import math
+import re
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
@@ -8,9 +10,22 @@ from reportlab.lib.units import mm
 from reportlab.pdfgen.canvas import Canvas
 
 from glide_range_map.charts import ChartSheet
-from glide_range_map.glide import GlideSettings, Unit, circle_outline
-from glide_range_map.render import BLACK, Label, LabelPlacer, Layout, PageSettings, render_map
+from glide_range_map.glide import GlideSettings, Unit, circle_outline, printed_altitude
+from glide_range_map.render import (
+    BLACK,
+    LINE_COLOURS,
+    Label,
+    LabelPlacer,
+    Layout,
+    LineColours,
+    PageSettings,
+    Stretch,
+    marked_points,
+    render_map,
+    shared_stretches,
+)
 from glide_range_map.sites import LandingSite, SiteKind
+from glide_range_map.territories import Contender, Point, Territories
 
 SITE = LandingSite("Montagne Noire", "LFMG", 43.40638, 1.98917, 447, SiteKind.PAVED_AIRFIELD, source="test.cup")
 SHEET = ChartSheet(
@@ -134,9 +149,9 @@ def test_split_map_explains_its_lines(chart: Path, tmp_path: Path) -> None:
         output = tmp_path / f"{overlap}.pdf"
         render_map(chart, SHEET, [SITE, neighbour], GlideSettings(), replace(page, overlap=overlap), output)
         texts[overlap] = drawn_text(output)
-    assert "Dashes" in texts[False]
+    assert "Coloured line" in texts[False]
     assert "glide ratio 10" in texts[False]
-    assert "Dashes" not in texts[True]
+    assert "Coloured line" not in texts[True]
 
 
 def test_split_map_gives_the_altitude_for_ground_outside_the_last_circle(chart: Path, tmp_path: Path) -> None:
@@ -164,7 +179,8 @@ def test_altitudes_are_written_once_on_each_circle(chart: Path, tmp_path: Path) 
     for overlap in (True, False):
         render_map(chart, SHEET, [SITE, neighbour], GlideSettings(), replace(PAGE, overlap=overlap), output)
         text = drawn_text(output)
-        for altitude in ("1250", "1750", "2250", "2750", "1000", "1500", "2000", "2500"):
+        # Without overlap, the line between the two sites also ends at 2500 m, 20 km from the lower one.
+        for altitude in ("1250", "1750", "2250", "2750", "1000", "1500", "2000", *(["2500"] if overlap else [])):
             assert text.count(f"10: {altitude}") == 1
 
 
@@ -189,3 +205,102 @@ def test_names_of_close_sites_do_not_hide_each_other(chart: Path, tmp_path: Path
     output = tmp_path / "map.pdf"
     assert not any("name" in w for w in render_map(chart, SHEET, close[:2], GlideSettings(), PAGE, output))
     assert any("no room for its name" in w for w in render_map(chart, SHEET, close, GlideSettings(), PAGE, output))
+
+
+def on_plane(layout: Layout, x: float, y: float) -> Point:
+    return x * layout.metres_per_point / 1000, y * layout.metres_per_point / 1000
+
+
+@pytest.fixture
+def meeting() -> tuple[Layout, list[Stretch], list[Contender]]:
+    """Three sites around a place where their lines meet."""
+    sites = [Contender(35, 25, 200), Contender(47, 25, 400), Contender(41, 35, 300)]
+    layout = Layout(PAGE, SHEET)
+    return layout, shared_stretches(layout, Territories(sites, 10, 20), GlideSettings()), sites
+
+
+def test_marked_altitudes_reach_all_the_sites_that_meet_there(
+    meeting: tuple[Layout, list[Stretch], list[Contender]],
+) -> None:
+    layout, stretches, sites = meeting
+    settings = GlideSettings()
+    points = marked_points(layout, stretches, settings)
+    for marked in points:
+        place = on_plane(layout, marked.x, marked.y)
+        needed = sorted(site.needed_m(place, 10) + settings.margin_m for site in sites)
+        assert marked.altitudes_m[10] >= needed[1] - 1e-6
+        # Rounding to whole millimetres of paper may add a little, never much.
+        assert marked.altitudes_m[10] <= needed[1] + 60
+        # At the other glide ratio, the site that is reached last decides.
+        nearest = sorted(sites, key=lambda site: site.needed_m(place, 10))[:2]
+        assert marked.altitudes_m[20] >= max(site.needed_m(place, 20) for site in nearest) + settings.margin_m - 1e-6
+    # The three lines share one dot where they meet.
+    centre = [
+        marked
+        for marked in points
+        if max(site.needed_m(on_plane(layout, marked.x, marked.y), 10) for site in sites)
+        - min(site.needed_m(on_plane(layout, marked.x, marked.y), 10) for site in sites)
+        < 60
+    ]
+    assert len(centre) == 1
+
+
+def test_a_shared_line_is_marked_where_it_is_lowest_and_at_its_ends() -> None:
+    layout = Layout(PAGE, SHEET)
+    settings = GlideSettings()
+    low, high = Contender(35, 25, 200), Contender(47, 25, 400)
+    stretches = shared_stretches(layout, Territories([low, high], 10, 20), settings)
+    (stretch,) = stretches
+    marks = marked_points(layout, stretches, settings)
+    assert len(marks) == 3
+    altitudes = [marked.altitudes_m[10] for marked in marks]
+    assert altitudes[0] == pytest.approx(min(stretch.altitudes))
+    assert sorted(altitudes[1:]) == pytest.approx(sorted((stretch.altitudes[0], stretch.altitudes[-1])))
+    # Between the lowest point and an end, the altitude only grows.
+    bottom = stretch.altitudes.index(min(stretch.altitudes))
+    assert list(stretch.altitudes[bottom:]) == sorted(stretch.altitudes[bottom:])
+    assert list(stretch.altitudes[: bottom + 1]) == sorted(stretch.altitudes[: bottom + 1], reverse=True)
+
+
+def test_dots_do_not_crowd_each_other(meeting: tuple[Layout, list[Stretch], list[Contender]]) -> None:
+    layout, stretches, _ = meeting
+    points = marked_points(layout, stretches, GlideSettings())
+    for number, one in enumerate(points):
+        assert all(math.dist((one.x, one.y), (other.x, other.y)) >= 11.9 * mm for other in points[number + 1 :])
+
+
+@pytest.mark.parametrize("unit", list(Unit))
+@pytest.mark.parametrize(("lowest", "highest"), [(580, 2430), (900, 900), (747, 1210), (300, 9000), (1000, 1200)])
+def test_the_colour_of_a_line_never_says_too_little(unit: Unit, lowest: float, highest: float) -> None:
+    colours = LineColours.covering([highest, lowest], unit)
+    shown = colours.shown()
+    assert 1 <= len(shown) <= len(LINE_COLOURS)
+    assert len({colour.hexval() for _, colour in shown}) == len(shown)
+    tops = {colour.hexval(): top for top, colour in shown}
+    for part in range(11):
+        altitude = printed_altitude(lowest + (highest - lowest) * part / 10, unit)
+        top = tops[colours.colour_of(altitude).hexval()]
+        assert top >= altitude
+        # And it is the lowest band that is enough.
+        assert not any(altitude <= other < top for other in tops.values())
+
+
+def test_no_line_needs_no_colour() -> None:
+    assert LineColours.covering([], Unit.METRES).shown() == []
+
+
+def test_shared_lines_say_the_altitude_to_change_site(chart: Path, tmp_path: Path) -> None:
+    neighbour = replace(SITE, name="Neighbour", code="", lat=SITE.lat + 0.1)
+    texts = {}
+    for overlap in (True, False):
+        output = tmp_path / f"{overlap}.pdf"
+        render_map(
+            chart, SHEET, [SITE, neighbour], GlideSettings(), replace(PAGE, language="en", overlap=overlap), output
+        )
+        texts[overlap] = drawn_text(output)
+    assert "Black dots" in texts[False]
+    assert "Black dots" not in texts[True]
+    # The circles have 1250, 1750, 2250 and 2750 m, so any other altitude is on the line.
+    on_line = {int(m) for m in re.findall(r"10: (\d+)", texts[False])} - {1250, 1750, 2250, 2750}
+    # 5.6 km from both, 447 m high, with a 300 m margin.
+    assert on_line == {1310}

@@ -73,9 +73,21 @@ positioned yet is refused here, because misplaced circles would look right and
 be wrong: place it in the browser instead. Leaving out `--site` draws every site of the file on the map.
 
 With several sites, add `--no-overlap` to keep the map readable. Each place
-then belongs to the site that needs the least altitude there, and dashed lines
-show where two sites need the same altitude. Those lines depend on the glide
-ratio, so they are drawn for the lowest one you print. Beyond the last
+then belongs to the site that needs the least altitude there, and coloured lines
+show where two sites need the same altitude: from there, it is enough to reach
+either of them, so you can change your mind. The altitude grows along the line,
+away from the two sites:
+
+- The colour gives it everywhere on the line, rounded up to the number in the
+  legend.
+- Black dots give it exactly where they are, at the lowest point of the line and
+  at its ends. A dot without room for its altitudes is left out.
+
+The lines depend on the glide ratio, so they and their colours are for the lowest
+one you print. For the others, the two sites do not need the same altitude on the
+line, and the dots give the higher one.
+
+Beyond the last
 visible circle of a site, more altitude is needed than that circle says: add
 `--whole-area` to write beside its name the altitude good for all of the
 ground left to it. A site beyond the largest

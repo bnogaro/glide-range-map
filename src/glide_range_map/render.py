@@ -4,9 +4,11 @@ import cmath
 import io
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
+from itertools import groupby, pairwise
 from pathlib import Path
+from typing import Self
 
 import pikepdf
 from pyproj import Proj
@@ -17,14 +19,15 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen.canvas import Canvas
 
 from .charts import METRES_PER_POINT, ChartSheet
-from .glide import Circle, GlideSettings, circle_outline, circles_for
+from .glide import Circle, GlideSettings, Unit, circle_outline, circles_for, printed_altitude
 from .messages import Message
 from .sites import LandingSite, SiteKind
-from .territories import Contender, Territories, runs
+from .territories import Contender, Point, SharedLine, Territories, runs
 
 PAPER_SIZES = {"a4": (210 * mm, 297 * mm), "a3": (297 * mm, 420 * mm)}
 PAGE_MARGIN = 8 * mm
 LEGEND_HEIGHT = 27 * mm
+LEGEND_ROW = 3.6 * mm
 
 # The chart already uses red, blue, green, orange and brown.
 CIRCLE_COLOUR = HexColor("#B0009A")
@@ -46,6 +49,20 @@ ARC_LABEL_STEP_DEGREES = 5
 # An arc shorter than this many labels may go without one.
 SHORT_ARC_LABELS = 2
 
+# Along a line shared by two sites, from the lowest altitude to the highest. Each is darker than the one before,
+# so that the order also shows without colours.
+LINE_COLOURS = tuple(HexColor(code) for code in ("#FFF3A0", "#FFC928", "#F98A1B", "#D14A12", "#8C2207", "#3F0D02"))
+LINE_WIDTH = 2.3
+SCALE_STEPS = (10, 20, 50, 100, 200, 300, 400, 500, 1000, 2000, 3000, 5000)
+# Lines that meet do not end at the very same point, because each is measured in whole millimetres.
+SAME_PLACE_MM = 3
+# Two points closer than this say nearly the same, and crowd the map.
+POINT_SPACING_MM = 12
+# The end of a line is written only when it says more than the lowest point does.
+LEAST_RISE_M = 30
+POINT_RADIUS = 2.6
+POINT_GAP = 5
+
 # Circles are cut at one of their points, so these are close together: 0.35 mm for 20 km at 1:250 000.
 POINTS_PER_DEGREE = 4
 CIRCLE_POINTS = 360 * POINTS_PER_DEGREE
@@ -56,7 +73,9 @@ TEXTS = {
         "ratio": "finesse",
         "altitude": "Altitude minimale sur chaque cercle, en {unit} (QNH) :",
         "between": "Entre deux cercles, lire le cercle extérieur.",
-        "line": "Tirets : même altitude pour les deux terrains (finesse {ratio:g}).",
+        "line": "Pour changer de terrain, altitude en {unit} sur la ligne (finesse {ratio:g}), jusqu'à :",
+        "switch": "Ligne colorée : à cet endroit, l'altitude de la couleur permet de rejoindre l'un ou l'autre "
+        "des deux terrains. Points noirs : l'altitude à ce point précis, au plus bas et aux bouts de la ligne.",
         "whole": "toute la zone",
         "beyond": "Au-delà du dernier cercle visible, il faut plus haut.",
         "margin": "Marge de {margin:g} m au-dessus du terrain. Cercles à {radii} km.",
@@ -71,7 +90,9 @@ TEXTS = {
         "ratio": "glide ratio",
         "altitude": "Lowest altitude on each circle, in {unit} (QNH):",
         "between": "Between two circles, read the outer one.",
-        "line": "Dashes: both fields need the same altitude (glide ratio {ratio:g}).",
+        "line": "To change field, altitude in {unit} on the line (glide ratio {ratio:g}), up to:",
+        "switch": "Coloured line: from there, the altitude of the colour is enough to reach either field. "
+        "Black dots: the altitude at that very dot, at the lowest point and the ends of the line.",
         "whole": "whole area",
         "beyond": "Beyond the last visible circle, more altitude is needed.",
         "margin": "Margin of {margin:g} m above the field. Circles at {radii} km.",
@@ -121,7 +142,8 @@ class Layout:
         short, long = PAPER_SIZES[page.paper]
         self.page_size = (long, short) if page.landscape else (short, long)
         self.left = self.bottom_of_legend = PAGE_MARGIN
-        self.bottom = PAGE_MARGIN + LEGEND_HEIGHT
+        # The colours of the lines take one more row.
+        self.bottom = PAGE_MARGIN + LEGEND_HEIGHT + (0 if page.overlap else LEGEND_ROW)
         self.width = self.page_size[0] - 2 * PAGE_MARGIN
         self.height = self.page_size[1] - self.bottom - PAGE_MARGIN
         self.metres_per_point = page.scale * METRES_PER_POINT
@@ -171,6 +193,7 @@ class Label:
     x: float
     y: float
     angle: float = 0
+    framed: bool = False
 
     @property
     def width(self) -> float:
@@ -188,18 +211,27 @@ class Label:
         offsets = [self.width * (n / (count - 1) - 0.5) for n in range(count)]
         return [(self.x + offset * cos, self.y + offset * sin, radius) for offset in offsets]
 
+    def hides(self, point: tuple[float, float]) -> bool:
+        """Whether a level label covers a point."""
+        return (
+            abs(point[0] - self.x) <= self.width / 2 + LABEL_PADDING
+            and abs(point[1] - self.y) <= self.height / 2 + LABEL_PADDING
+        )
+
     def draw(self, canvas: Canvas) -> None:
         canvas.saveState()
         canvas.translate(self.x, self.y)
         canvas.rotate(self.angle)
         canvas.setFillColor(LABEL_BACKGROUND)
+        canvas.setStrokeColor(BLACK)
+        canvas.setLineWidth(0.8)
         canvas.roundRect(
             -self.width / 2 - LABEL_PADDING,
             -self.height / 2 - LABEL_PADDING / 2,
             self.width + 2 * LABEL_PADDING,
             self.height + LABEL_PADDING,
             2,
-            stroke=0,
+            stroke=int(self.framed),
             fill=1,
         )
         canvas.setFont(FONT, LABEL_SIZE)
@@ -264,8 +296,11 @@ def render_map(
     drawing = io.BytesIO()
     canvas = Canvas(drawing, pagesize=layout.page_size)
     canvas.setTitle(_title(page))
-    warnings += _draw_sites(canvas, layout, visible, settings, page)
-    _draw_legend(canvas, layout, sheet, sites, settings, page)
+    territories = None if page.overlap else _share_ground(layout, visible, settings)
+    stretches = [] if territories is None else shared_stretches(layout, territories, settings)
+    colours = LineColours.covering([altitude for stretch in stretches for altitude in stretch.altitudes], settings.unit)
+    warnings += _draw_sites(canvas, layout, visible, settings, page, territories, stretches, colours)
+    _draw_legend(canvas, layout, sheet, sites, settings, page, colours)
     canvas.save()
 
     _place_over_chart(drawing, Path(chart), sheet, layout, Path(output))
@@ -293,31 +328,83 @@ class Ring:
         return any(layout.contains(self.points[index]) for arc in self.arcs for index in arc)
 
 
-def _draw_sites(
-    canvas: Canvas, layout: Layout, sites: Sequence[LandingSite], settings: GlideSettings, page: PageSettings
+@dataclass(frozen=True)
+class Stretch:
+    """A part of a shared line that shows on the map, as one point per millimetre of paper."""
+
+    line: SharedLine
+    points: Sequence[Point]
+    # At the glide ratio of the line, with the margin, in metres.
+    altitudes: Sequence[float]
+
+
+@dataclass(frozen=True)
+class LineColours:
+    """One colour for each band of altitudes. A band is named by its top, which is enough in all of it."""
+
+    tops: Sequence[int]
+
+    @classmethod
+    def covering(cls, altitudes_m: Sequence[float], unit: Unit) -> Self:
+        if not altitudes_m:
+            return cls(())
+        lowest, highest = (printed_altitude(altitude, unit) for altitude in (min(altitudes_m), max(altitudes_m)))
+        for step in SCALE_STEPS:
+            first, last = math.ceil(lowest / step), math.ceil(highest / step)
+            if last - first < len(LINE_COLOURS):
+                break
+        return cls([step * number for number in range(first, last + 1)])
+
+    def shown(self) -> list[tuple[int, Color]]:
+        # A short scale uses colours far apart.
+        last = max(len(self.tops) - 1, 1)
+        return [
+            (top, LINE_COLOURS[round(number * (len(LINE_COLOURS) - 1) / last)]) for number, top in enumerate(self.tops)
+        ]
+
+    def colour_of(self, altitude: int) -> Color:
+        return next(colour for top, colour in self.shown() if altitude <= top)
+
+
+@dataclass(frozen=True)
+class MarkedPoint:
+    """A place on shared lines where the altitudes are written."""
+
+    x: float
+    y: float
+    altitudes_m: dict[float, float]
+
+
+def _draw_sites(  # noqa: PLR0913, PLR0917  what is on the map has no common owner
+    canvas: Canvas,
+    layout: Layout,
+    sites: Sequence[LandingSite],
+    settings: GlideSettings,
+    page: PageSettings,
+    territories: Territories | None,
+    stretches: Sequence[Stretch],
+    colours: LineColours,
 ) -> list[Message]:
     frame = canvas.beginPath()
     frame.rect(layout.left, layout.bottom, layout.width, layout.height)
     canvas.saveState()
     canvas.clipPath(frame, stroke=0)
 
-    territories = None if page.overlap else _share_ground(layout, sites, settings)
-    lines = [] if territories is None else list(territories.lines())
     rings = [_ring(layout, site, circle, territories) for site in sites for circle in circles_for(site, settings)]
-    for colour, line_colour, width in ((HALO, HALO, 3.2), (CIRCLE_COLOUR, BLACK, 1.3)):
+    for colour, width in ((HALO, 3.2), (CIRCLE_COLOUR, 1.3)):
         canvas.setLineWidth(width)
         canvas.setStrokeColor(colour)
         for ring in rings:
             for arc in ring.arcs:
                 _draw_line(canvas, [ring.points[index] for index in arc], closed=ring.is_whole(arc))
-        canvas.setStrokeColor(line_colour)
-        canvas.setDash([] if line_colour is HALO else [5, 3])
-        for line in lines:
-            _draw_line(canvas, [_from_plane(layout, point) for point in line])
-        canvas.setDash([])
+    _draw_shared_lines(canvas, layout, stretches, colours, settings.unit)
 
     placer = LabelPlacer(layout)
     warnings = _draw_marks_and_names(canvas, placer, rings, sites, territories, settings, page)
+    marked = marked_points(layout, stretches, settings)
+    # A circle has many places for its label, and these points only one.
+    for point in marked:
+        placer.take_mark(point.x, point.y)
     # Small circles have the fewest places for a label, so they choose first.
     warnings += [
         Message(
@@ -328,6 +415,8 @@ def _draw_sites(
         for ring in sorted(rings, key=lambda ring: ring.circle.radius_km)
         if not _draw_circle_labels(canvas, layout, placer, ring)
     ]
+    # Last, because the circles are needed on every map.
+    _draw_marked_points(canvas, placer, marked, stretches, settings)
     canvas.restoreState()
     canvas.setStrokeColor(BLACK)
     canvas.setLineWidth(0.8)
@@ -449,17 +538,20 @@ def _draw_site_name(
 ) -> bool:
     """Write the name beside its site, where it hides no other name. False when there is no such place."""
     x, y = layout.from_geographic(site.lon, site.lat)
-    size = Label(rows, x, y)
-    aside = NAME_GAP + size.width / 2
-    above = NAME_GAP + size.height / 2
-    places: list[tuple[float, float]] = [(aside, 0), (-aside, 0), (0, above), (0, -above)]
-    places += [(side, level) for level in (above, -above) for side in (aside, -aside)]
-    labels = [Label(rows, x + right, y + up) for right, up in places]
+    labels = _labels_beside(Label(rows, x, y), NAME_GAP)
     free = next((label for label in labels if placer.fits(label, own_mark=(x, y))), None)
     label = free or labels[0]
     label.draw(canvas)
     placer.take(label)
     return free is not None
+
+
+def _labels_beside(label: Label, gap: float) -> list[Label]:
+    """The label moved to each side of its point, best first."""
+    aside, above = gap + label.width / 2, gap + label.height / 2
+    places: list[tuple[float, float]] = [(aside, 0), (-aside, 0), (0, above), (0, -above)]
+    places += [(side, level) for level in (above, -above) for side in (aside, -aside)]
+    return [replace(label, x=label.x + right, y=label.y + up) for right, up in places]
 
 
 def _draw_circle_labels(canvas: Canvas, layout: Layout, placer: LabelPlacer, ring: Ring) -> bool:
@@ -508,21 +600,143 @@ def _label_on(ring: Ring, index: int, rows: Sequence[Sequence[tuple[str, Color]]
     return Label(rows, x, y, (angle + 90) % 180 - 90)
 
 
+def shared_stretches(layout: Layout, territories: Territories, settings: GlideSettings) -> list[Stretch]:
+    return [
+        Stretch(line, path, [settings.margin_m + line.needed_m(point, territories.glide_ratio) for point in path])
+        for line in territories.lines()
+        for path in paths_on_map(layout, line)
+        if len(path) > 1
+    ]
+
+
+def _draw_shared_lines(
+    canvas: Canvas, layout: Layout, stretches: Sequence[Stretch], colours: LineColours, unit: Unit
+) -> None:
+    """Colour each line by the altitude needed along it, on a dark edge that keeps it apart from the chart."""
+    paths = [[_from_plane(layout, point) for point in stretch.points] for stretch in stretches]
+    canvas.setLineJoin(1)
+    for colour, width in ((HALO, LINE_WIDTH + 3), (BLACK, LINE_WIDTH + 1.2)):
+        canvas.setStrokeColor(colour)
+        canvas.setLineWidth(width)
+        for path in paths:
+            _draw_line(canvas, path)
+    canvas.setLineWidth(LINE_WIDTH)
+    for stretch, path in zip(stretches, paths, strict=True):
+        # Each piece has the colour of its higher end.
+        pieces = [colours.colour_of(printed_altitude(max(ends), unit)) for ends in pairwise(stretch.altitudes)]
+        for colour, group in groupby(range(len(pieces)), key=pieces.__getitem__):
+            piece = list(group)
+            canvas.setStrokeColor(colour)
+            _draw_line(canvas, path[piece[0] : piece[-1] + 2])
+    canvas.setLineJoin(0)
+
+
+def marked_points(layout: Layout, stretches: Sequence[Stretch], settings: GlideSettings) -> list[MarkedPoint]:
+    """The lowest point of each line, and its ends, where it is highest. Lines that meet share one point."""
+    millimetre = mm * layout.metres_per_point / 1000
+    lowest: list[tuple[Stretch, int]] = []
+    ends: list[tuple[Stretch, int]] = []
+    for stretch in stretches:
+        last = len(stretch.points) - 1
+        low = stretch.altitudes.index(min(stretch.altitudes))
+        # A line that only rises has its lowest point at the place where it meets others: that one is an end.
+        if POINT_SPACING_MM <= low <= last - POINT_SPACING_MM:
+            lowest.append((stretch, low))
+            ends += [
+                (stretch, end) for end in (0, last) if stretch.altitudes[end] - stretch.altitudes[low] >= LEAST_RISE_M
+            ]
+        else:
+            ends += [(stretch, 0), (stretch, last)]
+    ends.sort(key=lambda spot: spot[0].altitudes[spot[1]], reverse=True)
+    groups: list[list[tuple[Stretch, int]]] = []
+    for stretch, index in lowest + ends:
+        place = stretch.points[index]
+        apart = [math.dist(group[0][0].points[group[0][1]], place) / millimetre for group in groups]
+        nearest = min(range(len(groups)), key=apart.__getitem__, default=None)
+        if nearest is None or apart[nearest] >= POINT_SPACING_MM:
+            groups.append([(stretch, index)])
+        elif apart[nearest] <= SAME_PLACE_MM:
+            groups[nearest].append((stretch, index))
+    return [_marked_point(layout, group, settings) for group in groups]
+
+
+def _marked_point(layout: Layout, group: Sequence[tuple[Stretch, int]], settings: GlideSettings) -> MarkedPoint:
+    """One point for lines that meet, with altitudes good for all their sites and from all their ends."""
+    places = [stretch.points[index] for stretch, index in group]
+    return MarkedPoint(
+        *_from_plane(layout, places[0]),
+        {
+            ratio: settings.margin_m
+            + max(stretch.line.needed_m(place, ratio) for stretch, _ in group for place in places)
+            for ratio in settings.glide_ratios
+        },
+    )
+
+
+def _draw_marked_points(
+    canvas: Canvas,
+    placer: LabelPlacer,
+    points: Sequence[MarkedPoint],
+    stretches: Sequence[Stretch],
+    settings: GlideSettings,
+) -> None:
+    layout = placer.layout
+    along = [_from_plane(layout, point) for stretch in stretches for point in stretch.points]
+    for point in points:
+        rows = [
+            [(f"{ratio:g}: {printed_altitude(altitude, settings.unit)}", colour)]
+            for (ratio, altitude), colour in zip(point.altitudes_m.items(), RATIO_COLOURS, strict=False)
+        ]
+        label = Label(rows, point.x, point.y, framed=True)
+        free = [place for place in _labels_beside(label, POINT_GAP) if placer.fits(place, own_mark=(point.x, point.y))]
+        # Without its altitudes, the dot would mean nothing.
+        if not free:
+            continue
+        best = min(free, key=lambda place: sum(place.hides(other) for other in along))
+        best.draw(canvas)
+        placer.take(best)
+        canvas.setStrokeColor(white)
+        canvas.setFillColor(BLACK)
+        canvas.setLineWidth(0.8)
+        canvas.circle(point.x, point.y, POINT_RADIUS, fill=1)
+
+
+def paths_on_map(layout: Layout, line: SharedLine) -> list[list[Point]]:
+    """The stretches of a line that the map shows, as one point per millimetre of paper."""
+    step_km = mm * layout.metres_per_point / 1000
+    path: list[Point] = [line.points[0]]
+    for start, end in pairwise(line.points):
+        count = math.ceil(math.dist(start, end) / step_km)
+        path += [
+            (start[0] + (end[0] - start[0]) * n / count, start[1] + (end[1] - start[1]) * n / count)
+            for n in range(1, count + 1)
+        ]
+    # The first of these points are closer together than 1 mm where the line bends.
+    even = [path[0]]
+    for point in path:
+        if math.dist(even[-1], point) >= step_km * (1 - 1e-6):
+            even.append(point)
+    shown = [layout.contains(_from_plane(layout, point)) for point in even]
+    stretches = [list(group) for on, group in groupby(range(len(even)), key=shown.__getitem__) if on]
+    return [[even[index] for index in stretch] for stretch in stretches]
+
+
 def _title(page: PageSettings) -> str:
     return " - ".join(filter(None, (TEXTS[page.language]["title"], page.centre.name)))
 
 
-def _draw_legend(
+def _draw_legend(  # noqa: PLR0913, PLR0917  the legend explains everything on the map
     canvas: Canvas,
     layout: Layout,
     sheet: ChartSheet,
     sites: Sequence[LandingSite],
     settings: GlideSettings,
     page: PageSettings,
+    colours: LineColours,
 ) -> None:
     texts = TEXTS[page.language]
     left, top = layout.left, layout.bottom - 5 * mm
-    line = 4 * mm
+    line = LEGEND_ROW
 
     canvas.setFillColor(BLACK)
     canvas.setFont(FONT, 11)
@@ -544,11 +758,14 @@ def _draw_legend(
     radii = ", ".join(f"{radius:g}" for radius in sorted(settings.radii_km))
     margin = texts["margin"].format(margin=settings.margin_m, radii=radii)
     reading = [margin, texts["between"]]
+    shared = ""
     if not page.overlap:
         # Ground can be left outside the last circle that shows, and its altitude is too low there.
         if not page.whole_area:
             reading.append(texts["beyond"])
-        reading.append(texts["line"].format(ratio=min(settings.glide_ratios)))
+        shared = texts["switch"]
+        title = texts["line"].format(unit=settings.unit.symbol, ratio=min(settings.glide_ratios))
+        _draw_line_colours(canvas, left, top - 2 * line, title, colours)
     chart = texts["chart" if sheet.valid_from else "placed"].format(
         credit=sheet.credit, title=sheet.title, date=sheet.valid_from
     )
@@ -556,15 +773,31 @@ def _draw_legend(
     for number, (font, text) in enumerate(
         (
             ("Helvetica", " ".join(reading)),
+            *([("Helvetica", shared)] if shared else []),
             (FONT, texts["warning"]),
             ("Helvetica", chart),
             ("Helvetica", texts["sites"].format(sources=sources, date=page.created)),
         ),
-        start=2,
+        start=2 if page.overlap else 3,
     ):
         size = 8 * min(1, layout.width / stringWidth(text, font, 8))
         canvas.setFont(font, size)
         canvas.drawString(left, top - number * line, text)
+
+
+def _draw_line_colours(canvas: Canvas, x: float, y: float, title: str, colours: LineColours) -> None:
+    canvas.setFont(FONT, 8)
+    canvas.drawString(x, y, title)
+    x += stringWidth(title, FONT, 8) + 6
+    canvas.setStrokeColor(BLACK)
+    canvas.setLineWidth(0.6)
+    for top, colour in colours.shown():
+        canvas.setFillColor(colour)
+        canvas.rect(x, y - 0.5, 16, LINE_WIDTH * 2.4, fill=1)
+        canvas.setFillColor(BLACK)
+        text = str(top)
+        canvas.drawString(x + 19, y, text)
+        x += 19 + stringWidth(text, FONT, 8) + 8
 
 
 def _draw_scale_bar(canvas: Canvas, layout: Layout, scale: int, y: float) -> None:
