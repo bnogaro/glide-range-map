@@ -22,12 +22,13 @@ from reportlab.pdfgen.canvas import Canvas
 
 import glide_range_map.gui
 import glide_range_map.gui.app
-from glide_range_map.charts import KNOWN_SHEETS
+from glide_range_map.charts import KNOWN_SHEETS, UnknownChartError
 from glide_range_map.glide import Unit
 from glide_range_map.gui import library
 from glide_range_map.gui.form import Form, key, load_sites
 from glide_range_map.gui.page import page
-from glide_range_map.gui.preview import PICTURE_SCALE, draw
+from glide_range_map.gui.placing import DETAIL_PIXELS, OVERVIEW_PIXELS
+from glide_range_map.gui.preview import PICTURE_SCALE, draw, known_chart
 from glide_range_map.gui.words import FRENCH, translate
 from glide_range_map.messages import Message
 from glide_range_map.sites import read_sites
@@ -212,8 +213,8 @@ async def test_language(user: User) -> None:
 
 async def test_refused_files(user: User) -> None:
     await user.open("/")
-    await upload(user, "chart", "other.pdf", b"%PDF-1.4")
-    await user.should_see("cette carte ou cette édition n'est pas encore positionnée", retries=30)
+    await upload(user, "chart", "other.pdf", b"hello")
+    await user.should_see("ce n'est pas un fichier PDF", retries=30)
     await upload(user, "sites", "notes.txt", b"hello")
     await user.should_see("ce n'est pas un fichier CUP ou CUPX", retries=30)
     await upload(user, "sites", "empty.cup", CUP.splitlines()[0].encode())
@@ -414,3 +415,156 @@ def test_a_missing_extra_is_explained(monkeypatch: pytest.MonkeyPatch, capsys: p
     with pytest.raises(SystemExit):
         glide_range_map.gui.main()
     assert "uv sync --extra gui" in capsys.readouterr().err
+
+
+# An unknown chart, placed by clicking
+
+PLACES = """name,code,country,lat,lon,elev,style,rwdir,rwlen,freq,desc
+LFBA Agen,LFBA,FR,4410.483N,00035.433E,62m,5,,,,
+LFCR Rodez,LFCR,FR,4424.450N,00229.000E,589m,5,,,,
+LFDJ Pamiers,LFDJ,FR,4305.433N,00141.750E,340m,5,,,,
+LFMZ Lezignan,LFMZ,FR,4310.500N,00243.967E,63m,5,,,,
+LFMG Montagne Noire,LFMG,FR,4324.383N,00159.350E,447m,4,,,,
+LFAB Dieppe,LFAB,FR,4952.950N,00105.117E,105m,5,,,,
+"""
+
+
+@pytest.fixture
+def unknown(tmp_path: Path) -> bytes:
+    """A blank stand-in for a chart that nobody has positioned, after a cover page."""
+    sheet = next(iter(KNOWN_SHEETS.values()))
+    path = tmp_path / "unknown.pdf"
+    canvas = Canvas(str(path), pagesize=(200, 300))
+    canvas.showPage()
+    canvas.setPageSize((sheet.width_pt, sheet.height_pt))
+    canvas.showPage()
+    canvas.save()
+    return path.read_bytes()
+
+
+def at_symbol(code: str) -> tuple[str, float, float]:
+    """The key of a site, and where the Toulouse chart has it."""
+    sheet = next(iter(KNOWN_SHEETS.values()))
+    site = next(site for site in load_sites(["places.cup"], {})[0] if site.code == code)
+    return key(site), *sheet.to_page(*sheet.transformer().transform(site.lon, site.lat))
+
+
+def click(user: User, marker: str, x: float, y: float) -> None:
+    user.find(marker=marker).trigger("mouse", {"mouse_event_type": "click", "image_x": x, "image_y": y})
+
+
+async def show_site(user: User, code: str, off_px: float = 0) -> None:
+    """Choose a site, click on it on the chart, then in the enlarged picture, `off_px` away from its middle."""
+    chosen, x, y = at_symbol(code)
+    element(user, "place-site").set_value(chosen)
+    await asyncio.sleep(0.05)
+    opened = [dialog for dialog in user.find(ui.dialog).elements if dialog.value] if has(user, "place-detail") else []
+    if not opened:
+        scale = OVERVIEW_PIXELS / next(iter(KNOWN_SHEETS.values())).width_pt
+        click(user, "place-chart", x * scale, y * scale)
+    await user.should_see(marker="place-detail", retries=20)
+    click(user, "place-detail", DETAIL_PIXELS / 2 + off_px, DETAIL_PIXELS / 2)
+    await user.should_see(marker=f"place-remove-{code}", retries=20)
+
+
+def has(user: User, marker: str) -> bool:
+    try:
+        return bool(user.find(marker=marker).elements)
+    except AssertionError:
+        return False
+
+
+@pytest.fixture
+async def placing(user: User, unknown: bytes, folder: Path) -> User:
+    """The page once an unknown chart has been added."""
+    (folder / "files").mkdir(parents=True)
+    (folder / "files" / "places.cup").write_text(PLACES, encoding="utf-8")
+    library.write_last(Form(language="en", site_files=["places.cup"]).save())
+    await user.open("/")
+    await upload(user, "chart", "mine.pdf", unknown)
+    await user.should_see(marker="place-chart", retries=100)
+    await until(lambda: element(user, "place-site").options)
+    return user
+
+
+async def test_an_unknown_chart_is_placed_then_used(placing: User) -> None:
+    await placing.should_see("points still needed: 4")
+    for code in ("LFBA", "LFCR", "LFDJ", "LFMZ"):
+        await placing.should_not_see(marker="place-use")
+        await show_site(placing, code)
+    await placing.should_see("Scale found: 1:2", retries=5)
+    placing.find(marker="place-title").clear().type("My chart, 2026")
+    placing.find(marker="place-use").click()
+    await placing.should_see("Chart: mine.pdf", retries=100)
+    await placing.should_see(marker="picture", retries=100)
+    sheet = known_chart("mine.pdf")
+    assert sheet.title == "My chart, 2026"
+    assert sheet.scale == pytest.approx(250_000, rel=0.001)
+    # The position is for this file only.
+    (library.folder() / "files" / "mine.pdf").write_bytes(b"another file")
+    assert library.read_placed(library.file_path("mine.pdf")) is None
+
+
+async def test_a_wrong_click_is_pointed_out_and_can_be_removed(placing: User) -> None:
+    for code in ("LFBA", "LFCR", "LFDJ", "LFMZ"):
+        await show_site(placing, code)
+    # 60 pixels of the enlarged picture are 3.5 mm on paper.
+    await show_site(placing, "LFMG", 60)
+    await placing.should_see("a point is more than 1 mm from where the others put it")
+    await placing.should_not_see(marker="place-use")
+    placing.find(marker="place-remove-LFMG").click()
+    await placing.should_see(marker="place-use", retries=5)
+
+
+async def test_points_of_the_grid(placing: User) -> None:
+    placing.find(marker="latitude").type("44 north")
+    placing.find(marker="longitude").type("1")
+    placing.find(marker="place-grid").click()
+    await placing.should_see("44 north: not a position")
+    click(placing, "place-chart", 100, 100)
+    await placing.should_see("Choose a site first")
+    placing.find(marker="latitude").clear().type("44°00'")
+    placing.find(marker="place-grid").click()
+    await placing.should_see("Now click near 44°00' 1 on the chart.")
+
+
+async def test_a_site_off_the_chart_is_not_offered_and_a_far_point_is_refused(placing: User) -> None:
+    assert len(element(placing, "place-site").options) == 6
+    await show_site(placing, "LFBA")
+    await show_site(placing, "LFMZ")
+    # Without the two already shown and Dieppe, which is off the chart.
+    assert len(element(placing, "place-site").options) == 3
+    placing.find(marker="latitude").type("49")
+    placing.find(marker="longitude").type("1")
+    placing.find(marker="place-grid").click()
+    await placing.should_see("49 1 should be outside this chart")
+
+
+async def test_another_page_starts_again(placing: User) -> None:
+    await show_site(placing, "LFBA")
+    element(placing, "place-page").set_value(0)
+    await placing.should_not_see(marker="place-remove-LFBA", retries=20)
+    await placing.should_see(marker="place-chart", retries=100)
+
+
+async def test_placing_can_be_cancelled(placing: User) -> None:
+    placing.find(marker="place-cancel").click()
+    await placing.should_see(marker="download", retries=20)
+    assert saved().chart == ""
+
+
+async def test_sites_added_while_placing_can_be_chosen(user: User, unknown: bytes) -> None:
+    library.write_last(Form(language="en").save())
+    await user.open("/")
+    await upload(user, "chart", "mine.pdf", unknown)
+    await user.should_see("Add a site file to choose places by name.", retries=50)
+    await upload(user, "sites", "places.cup", PLACES.encode())
+    await until(lambda: element(user, "place-site").options)
+
+
+def test_a_damaged_position_is_not_used(folder: Path) -> None:
+    (folder / "files").mkdir(parents=True)
+    (folder / "files" / "mine.pdf").write_bytes(b"chart")
+    (folder / "files" / "mine.pdf.position.json").write_text('{"digest": "x"}', encoding="utf-8")
+    with pytest.raises(UnknownChartError):
+        known_chart("mine.pdf")

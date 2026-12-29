@@ -1,5 +1,6 @@
 """Chart sheets that the software knows how to place on the map."""
 
+import cmath
 import hashlib
 from dataclasses import dataclass
 from datetime import date
@@ -17,6 +18,10 @@ class ChartError(ValueError):
     """The chart file cannot be used."""
 
 
+class UnknownChartError(ChartError):
+    """The chart may be fine, but nobody has said yet where it lies."""
+
+
 @cache
 def _transformer(crs: str) -> Transformer:
     return Transformer.from_crs("EPSG:4326", crs, always_xy=True)
@@ -24,39 +29,50 @@ def _transformer(crs: str) -> Transformer:
 
 @dataclass(frozen=True)
 class ChartSheet:
-    """A chart page and its position in a map projection, north up and to exact scale."""
+    """A chart page and its position in a map projection, to exact scale."""
 
     title: str
-    valid_from: date
+    # None for a chart that the user placed: only its title is known.
+    valid_from: date | None
     credit: str
     # Page of the PDF, counted from 0, and its size in points.
     page: int
     width_pt: float
     height_pt: float
-    scale: int
+    scale: float
     crs: str
     # Projected coordinates of the top left corner of the page, in metres.
     east: float
     north: float
+    # Counterclockwise angle of the page, in radians. The charts we measured have north up.
+    turn: float = 0
 
     @property
     def metres_per_point(self) -> float:
+        """In projected metres, which web maps stretch."""
         return self.scale * METRES_PER_POINT
 
     @property
-    def bounds(self) -> tuple[float, float, float, float]:
-        """West, south, east and north edges, in projected metres."""
-        return (
-            self.east,
-            self.north - self.height_pt * self.metres_per_point,
-            self.east + self.width_pt * self.metres_per_point,
-            self.north,
-        )
+    def corners(self) -> tuple[tuple[float, float], ...]:
+        """Projected position of the bottom left, bottom right, top right and top left corners."""
+        w, h = self.width_pt, self.height_pt
+        return tuple(self.to_projected(x, y) for x, y in ((0, h), (w, h), (w, 0), (0, 0)))
+
+    def to_projected(self, x: float, y: float) -> tuple[float, float]:
+        """Projected position of a point of the page, given from its top left corner with y downwards."""
+        point = complex(self.east, self.north) + cmath.rect(self.metres_per_point, self.turn) * complex(x, -y)
+        return point.real, point.imag
+
+    def to_page(self, east: float, north: float) -> tuple[float, float]:
+        point = complex(east - self.east, north - self.north) / cmath.rect(self.metres_per_point, self.turn)
+        return point.real, -point.imag
+
+    def holds(self, east: float, north: float) -> bool:
+        x, y = self.to_page(east, north)
+        return 0 <= x <= self.width_pt and 0 <= y <= self.height_pt
 
     def shows(self, lon: float, lat: float) -> bool:
-        west, south, east, north = self.bounds
-        x, y = self.transformer().transform(lon, lat)
-        return west <= x <= east and south <= y <= north
+        return self.holds(*self.transformer().transform(lon, lat))
 
     def transformer(self) -> Transformer:
         return _transformer(self.crs)
@@ -87,16 +103,19 @@ KNOWN_SHEETS = {
 }
 
 
+def file_digest(path: str | Path) -> str:
+    with Path(path).open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
 def identify_chart(path: str | Path) -> ChartSheet:
     """Find which known sheet a PDF file is."""
     path = Path(path)
-    with path.open("rb") as file:
-        digest = hashlib.file_digest(file, "sha256").hexdigest()
     try:
-        return KNOWN_SHEETS[digest]
+        return KNOWN_SHEETS[file_digest(path)]
     except KeyError:
         known = "; ".join(sheet.title for sheet in KNOWN_SHEETS.values())
         msg = Message(
             "{file}: this chart or edition has not been positioned yet (known: {known})", file=path.name, known=known
         )
-        raise ChartError(msg) from None
+        raise UnknownChartError(msg) from None

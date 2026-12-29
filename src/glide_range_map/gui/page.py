@@ -18,14 +18,15 @@ from typing import TYPE_CHECKING
 
 from nicegui import run, ui
 
-from glide_range_map.charts import identify_chart
+from glide_range_map.charts import UnknownChartError, identify_chart
 from glide_range_map.messages import Message
 from glide_range_map.render import PAPER_SIZES, TEXTS, Place
 from glide_range_map.sites import LandingSite, SiteKind, read_sites
 
 from . import library
 from .form import LARGEST_KM, SCALES, SPACINGS_KM, Form, key, problem
-from .preview import Outcome, draw
+from .placing import Placing
+from .preview import Outcome, draw, known_chart
 from .words import translate
 
 if TYPE_CHECKING:
@@ -61,6 +62,7 @@ class Window:
         self.form = form
         self.outcome = Outcome([], [])
         self.error: Message | None = None
+        self.placing: Placing | None = None
         self.busy = False
         self.drawings = 0
         # The settings last looked at and since when, and those the map was drawn with.
@@ -97,7 +99,7 @@ class Window:
                 with self._card("Sites"):
                     self.sites_list()
             with ui.column().classes("w-full min-w-0 gap-2 lg:sticky lg:top-2"):
-                self._result()
+                self.right()
 
     def speak(self, language: str) -> None:
         self.form.language = language
@@ -142,10 +144,37 @@ class Window:
         upload.props(f'accept="{accept}" flat bordered').classes("w-full").mark(marker)
 
     async def add_chart(self, e: UploadEventArguments) -> None:
-        name = await self._keep(e, identify_chart)
+        arrived = await self._arrive(e)
+        try:
+            await run.io_bound(identify_chart, arrived)
+        except UnknownChartError:
+            await self.start_placing(arrived)
+            return
+        self.use_chart(await self._store(arrived))
+
+    async def start_placing(self, chart: Path) -> None:
+        try:
+            self.placing = await run.io_bound(
+                Placing, chart, self.folder, lambda: self.outcome.sites, self.say, self.use_chart
+            )
+        except ValueError as error:
+            ui.notify(self.say(problem(error)), type="negative", multi_line=True)
+            return
+        self.right.refresh()
+
+    def use_chart(self, name: str | None) -> None:
+        """Draw on this chart from now on, or go on with the one before when there is no name."""
+        self.placing = None
         if name:
             self.form.chart = name
+            self.drawn = ""  # the same name may hold another chart
+            sheet = known_chart(name)
+            chosen = next((site for site in self.outcome.sites if key(site) == self.form.centre_site), None)
+            point = self.form.centre_point or ([chosen.lon, chosen.lat] if chosen else [])
+            if point and not sheet.shows(*point):
+                self.form.centre_site, self.form.centre_point = "", []
             self.files_list.refresh()
+        self.right.refresh()
 
     async def add_sites(self, e: UploadEventArguments) -> None:
         name = await self._keep(e, _read_landing_sites)
@@ -157,14 +186,22 @@ class Window:
 
     async def _keep(self, e: UploadEventArguments, check: Callable[[Path], object]) -> str | None:
         """Keep an added file for next time, once it has proved usable."""
-        target = library.file_path(e.file.name)
-        arrived = self.folder / "added" / target.name
-        await e.file.save(arrived)
+        arrived = await self._arrive(e)
         try:
             await run.io_bound(check, arrived)
         except ValueError as error:
             ui.notify(self.say(problem(error)), type="negative", multi_line=True)
             return None
+        return await self._store(arrived)
+
+    async def _arrive(self, e: UploadEventArguments) -> Path:
+        arrived = self.folder / "added" / library.file_path(e.file.name).name
+        await e.file.save(arrived)
+        return arrived
+
+    @staticmethod
+    async def _store(arrived: Path) -> str:
+        target = library.file_path(arrived.name)
         target.parent.mkdir(parents=True, exist_ok=True)
         await run.io_bound(shutil.move, arrived, target)
         return target.name
@@ -323,6 +360,13 @@ class Window:
 
     # The map
 
+    @ui.refreshable_method
+    def right(self) -> None:
+        if self.placing:
+            self.placing.build()
+        else:
+            self._result()
+
     def _result(self) -> None:
         with ui.row().classes("w-full items-center"):
             download = ui.button(self.say("Download the PDF"), icon="picture_as_pdf", on_click=self.download)
@@ -393,6 +437,8 @@ class Window:
             self.centre_select.refresh()
         if _rows(before) != _rows(self.outcome):
             self.sites_list.refresh()
+        if self.placing and before.sites != self.outcome.sites:
+            self.placing.choice.refresh()
         self.picture.refresh()
         if before.drawing:
             before.drawing.pdf.unlink(missing_ok=True)

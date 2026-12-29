@@ -45,7 +45,47 @@ FRENCH = {
     "Open settings": "Ouvrir des réglages",
     "Drawing the map…": "Dessin de la carte…",
     "Add a chart and a site file to see the map.": "Ajoutez une carte et un fichier de terrains pour voir le résultat.",
+    # Placing a chart
+    "Place the chart": "Placer la carte",
+    "Cancel": "Annuler",
+    "This chart is new here. Show at least {count} places on it, far from each other.": (
+        "Cette carte n'est pas encore connue. Montrez-y au moins {count} lieux, éloignés les uns des autres."
+    ),
+    "Choose a site, click near it on the chart, then click exactly on its symbol.": (
+        "Choisissez un terrain, cliquez près de lui sur la carte, puis exactement sur son symbole."
+    ),
+    "Name of the chart, with its edition": "Nom de la carte, avec son édition",
+    "Page {number}": "Page {number}",
+    "Add a site file to choose places by name.": "Ajoutez un fichier de terrains pour choisir les lieux par leur nom.",
+    "Site to find on the chart": "Terrain à trouver sur la carte",
+    "or a point of the grid:": "ou un point du quadrillage :",
+    "Latitude": "Latitude",
+    "Longitude": "Longitude",
+    "Use this point": "Utiliser ce point",
+    "Now click near {name} on the chart.": "Cliquez maintenant près de {name} sur la carte.",
+    "{name} should be outside this chart": "{name} devrait être en dehors de cette carte",
+    "Reading the chart…": "Lecture de la carte…",
+    "Choose a site first": "Choisissez d'abord un terrain",
+    "Click exactly on the middle of the symbol of {name}.": "Cliquez exactement au milieu du symbole de {name}.",
+    "It is not here": "Il n'est pas ici",
+    "{error} mm off": "écart de {error} mm",
+    "Scale found: 1:{scale}. Compare it with the one printed on the chart.": (
+        "Échelle trouvée : 1:{scale}. Comparez-la avec celle imprimée sur la carte."
+    ),
+    "Use this chart": "Utiliser cette carte",
+    "points still needed: {count}": "points encore nécessaires : {count}",
+    "a point is more than {limit} mm from where the others put it: check them, or add more": (
+        "un point est à plus de {limit} mm de l'endroit indiqué par les autres : vérifiez-les ou ajoutez-en"
+    ),
+    "the points are too close together: add one near another corner of the chart": (
+        "les points sont trop proches les uns des autres : ajoutez-en un vers un autre coin de la carte"
+    ),
+    "{text}: not a position, write for example 43°30' or 43.5": (
+        "{text} : ce n'est pas une position, écrivez par exemple 43°30' ou 43,5"
+    ),
     # Problems
+    "{file}: this PDF is protected by a password": "{file} : ce PDF est protégé par un mot de passe",
+    "{file}: not a PDF file": "{file} : ce n'est pas un fichier PDF",
     "{file}: lines that could not be read: {count}": "{file} : lignes illisibles : {count}",
     "{file}: no landing site found": "{file} : aucun terrain trouvé",
     "{file}: not a CUP or CUPX file": "{file} : ce n'est pas un fichier CUP ou CUPX",
