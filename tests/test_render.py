@@ -117,3 +117,74 @@ def test_labels_do_not_overlap() -> None:
     placer.take(Label([row], 500, 400))
     assert not placer.fits(Label([row], 510, 400, angle=90))
     assert placer.fits(Label([row], 500, 430))
+
+
+def drawn_text(path: Path) -> str:
+    with pikepdf.open(path) as pdf:
+        streams = [item for item in pdf.objects if isinstance(item, pikepdf.Stream)]
+        return b"".join(stream.read_bytes() for stream in streams).decode("latin-1")
+
+
+def test_split_map_explains_its_lines(chart: Path, tmp_path: Path) -> None:
+    neighbour = replace(SITE, name="Neighbour", code="", lat=43.5, elevation_m=200)
+    page = replace(PAGE, language="en")
+    texts = {}
+    for overlap in (True, False):
+        output = tmp_path / f"{overlap}.pdf"
+        render_map(chart, SHEET, [SITE, neighbour], GlideSettings(), replace(page, overlap=overlap), output)
+        texts[overlap] = drawn_text(output)
+    assert "Dashes" in texts[False]
+    assert "glide ratio 10" in texts[False]
+    assert "Dashes" not in texts[True]
+
+
+def test_split_map_gives_the_altitude_for_ground_outside_the_last_circle(chart: Path, tmp_path: Path) -> None:
+    # Six neighbours, 8 km away at the same elevation: the ground ends 4 to 4.6 km out, inside the 5 km circle.
+    outline = circle_outline(SITE, 8, 6)[:-1]
+    around = [replace(SITE, name=f"N{n}", code="", lat=lat, lon=lon) for n, (lon, lat) in enumerate(outline)]
+    output = tmp_path / "map.pdf"
+    page = replace(PAGE, language="en", overlap=False)
+    render_map(chart, SHEET, [SITE, *around], GlideSettings(), replace(page, whole_area=True), output)
+    text = drawn_text(output)
+    assert "whole area" in text
+    assert "10: 1250" in text
+    assert "Beyond the last" not in text
+
+    render_map(chart, SHEET, [SITE, *around], GlideSettings(), page, output)
+    text = drawn_text(output)
+    assert "whole area" not in text
+    assert "Beyond the last" in text
+
+
+def test_altitudes_are_written_once_on_each_circle(chart: Path, tmp_path: Path) -> None:
+    output = tmp_path / "map.pdf"
+    # Two sites 12 km apart cut each other's circles, but no circle gets a second label.
+    neighbour = replace(SITE, name="Neighbour", code="", lat=SITE.lat + 0.108, elevation_m=200)
+    for overlap in (True, False):
+        render_map(chart, SHEET, [SITE, neighbour], GlideSettings(), replace(PAGE, overlap=overlap), output)
+        text = drawn_text(output)
+        for altitude in ("1250", "1750", "2250", "2750", "1000", "1500", "2000", "2500"):
+            assert text.count(f"10: {altitude}") == 1
+
+
+def test_split_map_notes_a_site_without_ground(chart: Path, tmp_path: Path) -> None:
+    # 3 km from the other site and 400 m higher.
+    high = replace(SITE, name="High", code="", lat=SITE.lat + 0.027, elevation_m=847)
+    page = replace(PAGE, overlap=False, paper="a4")
+    settings = GlideSettings(radii_km=(5, 60))
+    warnings = render_map(chart, SHEET, [SITE, high], settings, page, tmp_path / "map.pdf")
+    assert any(warning.startswith("High: no circles") for warning in warnings)
+
+
+def test_split_map_with_an_unknown_elevation(chart: Path, tmp_path: Path) -> None:
+    unknown = replace(SITE, name="Unknown", code="", lat=43.45, elevation_m=None)
+    render_map(chart, SHEET, [SITE, unknown], GlideSettings(), replace(PAGE, overlap=False), tmp_path / "map.pdf")
+    assert (tmp_path / "map.pdf").exists()
+
+
+def test_names_of_close_sites_do_not_hide_each_other(chart: Path, tmp_path: Path) -> None:
+    # 500 m apart, 2 mm on the map: the two names fit side by side, but nine do not.
+    close = [replace(SITE, name=f"Close {n}", code="", lat=SITE.lat + 0.0045 * n) for n in range(9)]
+    output = tmp_path / "map.pdf"
+    assert not any("name" in w for w in render_map(chart, SHEET, close[:2], GlideSettings(), PAGE, output))
+    assert any("no room for its name" in w for w in render_map(chart, SHEET, close, GlideSettings(), PAGE, output))

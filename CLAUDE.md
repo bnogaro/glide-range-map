@@ -20,6 +20,7 @@ Python 3.12+ (the dev env is pinned to 3.14 by `.python-version`), uv only (no p
 - `src/glide_range_map/sites.py`: reads CUP and CUPX site files, reports skipped lines, pairs duplicates
 - `glide.py`: the altitude formula, rounding, and circle outlines at true ground distance
 - `charts.py`: the known chart sheets, recognised by file hash, and their position in the projection
+- `territories.py`: which site needs the least altitude at a point, and the lines where two need the same
 - `render.py`: draws circles, labels and legend, and places the vector chart underneath
 - `cli.py`: the `glide-range-map` command
 
