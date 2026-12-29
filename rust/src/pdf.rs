@@ -51,16 +51,9 @@ impl ChartForm {
     }
 
     fn load(path: &Path, page: usize) -> Result<Self, Error> {
-        let data = std::fs::read(path).map_err(Error::on(path))?;
-        let file = || vec![("file", file_name(path).into())];
-        let not_a_pdf = || Error::new("{file}: not a PDF file", file());
-        let mut document = Document::load_mem(&data).map_err(|_| not_a_pdf())?;
-        drop(data);
-        if document.is_encrypted() || document.trailer.has(b"Encrypt") {
-            return Err(Error::new("{file}: this PDF is protected by a password", file()));
-        }
-        let page = *document.get_pages().get(&(page as u32 + 1)).ok_or_else(not_a_pdf)?;
-        let form = as_form(&document, page).ok_or_else(not_a_pdf)?;
+        let mut document = open(path)?;
+        let page = *document.get_pages().get(&(page as u32 + 1)).ok_or_else(|| not_a_pdf(path))?;
+        let form = as_form(&document, page, Way::AsWritten).ok_or_else(|| not_a_pdf(path))?;
         let form = document.add_object(form);
         Ok(Self::write(&document, form))
     }
@@ -88,6 +81,85 @@ impl ChartForm {
     }
 }
 
+fn not_a_pdf(path: &Path) -> Error {
+    Error::new("{file}: not a PDF file", vec![("file", file_name(path).into())])
+}
+
+fn open(path: &Path) -> Result<Document, Error> {
+    let data = std::fs::read(path).map_err(Error::on(path))?;
+    let document = Document::load_mem(&data).map_err(|_| not_a_pdf(path))?;
+    if document.is_encrypted() || document.trailer.has(b"Encrypt") {
+        let file = vec![("file", file_name(path).into())];
+        return Err(Error::new("{file}: this PDF is protected by a password", file));
+    }
+    Ok(document)
+}
+
+/// The pages of a chart that nobody has placed yet.
+pub struct Pages {
+    document: Document,
+    ids: Vec<ObjectId>,
+    /// Width and height in points of each page, as it is read.
+    pub sizes: Vec<(f64, f64)>,
+}
+
+impl Pages {
+    pub fn open(path: &Path) -> Result<Self, Error> {
+        let document = open(path)?;
+        let ids: Vec<ObjectId> = document.get_pages().into_values().collect();
+        let sizes: Option<Vec<_>> = ids.iter().map(|page| Some(upright(&document, *page)?.0)).collect();
+        match sizes {
+            Some(sizes) if !sizes.is_empty() => Ok(Self { document, ids, sizes }),
+            _ => Err(not_a_pdf(path)),
+        }
+    }
+
+    /// One page on its own, upright and with its corner at 0, so that everyone measures it the same way.
+    pub fn extract(&mut self, number: usize, title: &str) -> Option<Vec<u8>> {
+        let form = as_form(&self.document, *self.ids.get(number)?, Way::Upright)?;
+        let id = self.document.add_object(form);
+        let form = ChartForm::write(&self.document, id);
+        self.document.objects.remove(&id);
+        Some(write_page(&form, &Sheet { title, size: self.sizes[number], under: "/Chart Do", drawing: b"" }))
+    }
+}
+
+/// How a page is turned into a form.
+#[derive(Clone, Copy)]
+enum Way {
+    /// Only moved, because positions of known charts were measured so.
+    AsWritten,
+    /// As a reader shows it.
+    Upright,
+}
+
+/// The size of a page as it is read, and the matrix that brings its box there.
+fn upright(document: &Document, page: ObjectId) -> Option<((f64, f64), [f64; 6])> {
+    let [x0, y0, x1, y1] = page_box(document, page)?;
+    let unit = document.get_dictionary(page).ok()?.get(b"UserUnit").ok();
+    let unit = unit.and_then(number_in).filter(|unit| *unit > 0.0).unwrap_or(1.0);
+    let (width, height) = ((x1 - x0) * unit, (y1 - y0) * unit);
+    if !(width > 0.0 && height > 0.0) {
+        return None;
+    }
+    let turn = inherited(document, page, b"Rotate").and_then(number_in).unwrap_or(0.0);
+    let (x, y) = (x0 * unit, y0 * unit);
+    Some(match (turn / 90.0).round().rem_euclid(4.0) as u8 {
+        1 => ((height, width), [0.0, -unit, unit, 0.0, -y, width + x]),
+        2 => ((width, height), [-unit, 0.0, 0.0, -unit, width + x, height + y]),
+        3 => ((height, width), [0.0, unit, -unit, 0.0, height + y, -x]),
+        _ => ((width, height), [unit, 0.0, 0.0, unit, -x, -y]),
+    })
+}
+
+fn number_in(object: &Object) -> Option<f64> {
+    match object {
+        Object::Integer(number) => Some(*number as f64),
+        Object::Real(number) => Some(*number),
+        _ => None,
+    }
+}
+
 /// A value of a page, which may be written on one of the nodes above it.
 fn inherited<'a>(document: &'a Document, page: ObjectId, key: &[u8]) -> Option<&'a Object> {
     // Deeper than any real file, and an end for one that goes around in circles.
@@ -109,17 +181,13 @@ fn page_box(document: &Document, page: ObjectId) -> Option<[f64; 4]> {
         .as_array()
         .ok()?
         .iter()
-        .map(|side| match document.dereference(side).ok()?.1 {
-            Object::Integer(side) => Some(*side as f64),
-            Object::Real(side) => Some(*side),
-            _ => None,
-        })
+        .map(|side| number_in(document.dereference(side).ok()?.1))
         .collect::<Option<_>>()?;
     let [x0, y0, x1, y1] = sides[..] else { return None };
     Some([x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)])
 }
 
-fn as_form(document: &Document, page: ObjectId) -> Option<Stream> {
+fn as_form(document: &Document, page: ObjectId, way: Way) -> Option<Stream> {
     let sides = page_box(document, page)?;
     let dictionary = document.get_dictionary(page).ok()?;
     let parts = document.get_page_contents(page);
@@ -141,7 +209,10 @@ fn as_form(document: &Document, page: ObjectId) -> Option<Stream> {
     form.set("Subtype", Object::Name(b"Form".to_vec()));
     form.set("BBox", Object::Array(sides.into_iter().map(Object::Real).collect()));
     // The bottom left corner of the page is where the map expects it.
-    let moves = [1.0, 0.0, 0.0, 1.0, -sides[0], -sides[1]];
+    let moves = match way {
+        Way::AsWritten => [1.0, 0.0, 0.0, 1.0, -sides[0], -sides[1]],
+        Way::Upright => upright(document, page)?.1,
+    };
     form.set("Matrix", Object::Array(moves.into_iter().map(Object::Real).collect()));
     form.set("Resources", inherited(document, page, b"Resources")?.clone());
     if let Ok(group) = dictionary.get(b"Group") {

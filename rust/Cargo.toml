@@ -12,6 +12,7 @@ default-run = "glide-range-map"
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
 dirs = "6"
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "wayland", "x11"] }
 encoding_rs = "0.8"
 flate2 = "1"
 geographiclib-rs = "0.2"
@@ -22,6 +23,7 @@ jpeg-encoder = { version = "0.7", features = ["simd"] }
 lopdf = { version = "0.48", default-features = false, features = ["rayon"] }
 rayon = "1"
 regex = "1"
+rfd = "0.18"
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.11"
 # Only to turn on drawing with several threads in the version that hayro uses.
@@ -29,6 +31,7 @@ vello_cpu = { version = "0.4", features = ["multithreading"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
+egui_kittest = "0.38"
 tempfile = "3"
 
 [lints.rust]

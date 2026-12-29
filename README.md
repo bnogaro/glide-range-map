@@ -160,6 +160,7 @@ make test-network  # tests on the real published files
 make audit         # known vulnerabilities in the dependencies
 ```
 
-A trial rewrite of the command in Rust is in [rust/](rust/README.md).
+A faster version in Rust, meant to replace this one, is in [rust/](rust/README.md). It has the command, and a window
+instead of the page in the browser.
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/).

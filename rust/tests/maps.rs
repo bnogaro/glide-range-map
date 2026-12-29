@@ -33,9 +33,8 @@ fn form(scenario: &str, changes: &Value) -> Form {
     Form::load(&Value::Object(fields)).unwrap()
 }
 
-fn map(form: &Form, output: &Path) -> Outcome {
-    let created = "2026-12-29".parse().unwrap();
-    draw(form, &Library::new(folder("library")), output, 1, created).unwrap()
+fn map(form: &Form) -> Outcome {
+    draw(form, &Library::new(folder("library")), "2026-12-29".parse().unwrap()).unwrap()
 }
 
 #[derive(Debug)]
@@ -44,8 +43,8 @@ struct Drawn {
     lines: Vec<(usize, [f64; 4])>,
 }
 
-fn drawn(pdf: &Path) -> Drawn {
-    let document = Document::load(pdf).unwrap();
+fn drawn(pdf: &[u8]) -> Drawn {
+    let document = Document::load_mem(pdf).unwrap();
     let page = document.get_pages()[&1];
     let content = Content::decode(&document.get_page_content(page)).unwrap();
     let (mut texts, mut lines) = (Vec::new(), Vec::new());
@@ -103,8 +102,7 @@ fn numbers(values: &[Value]) -> Vec<f64> {
 }
 
 fn check(scenario: &str) {
-    let output = tempfile::tempdir().unwrap();
-    let outcome = map(&form(scenario, &json!({})), output.path());
+    let outcome = map(&form(scenario, &json!({})));
     let expected = &json_file("maps.json")[scenario];
     let drawing = outcome.drawing.unwrap();
     assert_eq!(json!(drawing.in_frame.len()), expected["sites_in_frame"]);
@@ -122,8 +120,8 @@ fn check(scenario: &str) {
         take(&mut found.lines, &(line[0].as_u64().unwrap() as usize), &numbers(&line[1..]));
     }
     assert!(found.lines.is_empty(), "too many lines: {:?}", found.lines);
-    let picture = std::fs::read(drawing.picture).unwrap();
-    assert!(picture.starts_with(&[0xFF, 0xD8]) && picture.len() > 100_000, "not a JPEG picture of a map");
+    assert_eq!(drawing.picture.rgba.len(), drawing.picture.width * drawing.picture.height * 4);
+    assert!(drawing.picture.rgba.iter().any(|value| *value < 100), "an empty picture");
 }
 
 macro_rules! scenarios {
@@ -152,10 +150,9 @@ scenarios! {
 }
 
 fn problem(changes: &Value) -> String {
-    let output = tempfile::tempdir().unwrap();
     let created = "2026-12-29".parse().unwrap();
     let library = Library::new(folder("library"));
-    let refused = draw(&form("overlap", changes), &library, output.path(), 1, created);
+    let refused = draw(&form("overlap", changes), &library, created);
     refused.err().map_or_else(String::new, |error| error.to_string())
 }
 
@@ -200,12 +197,11 @@ fn an_unknown_chart_is_refused() {
 
 #[test]
 fn files_that_are_missing_are_named() {
-    let output = tempfile::tempdir().unwrap();
     for (changes, warning) in [
         (json!({"chart": "gone.pdf"}), "gone.pdf: this file is missing, add it again"),
         (json!({"site_files": ["../gone.cup"]}), "../gone.cup: this file is missing, add it again"),
     ] {
-        let outcome = map(&form("overlap", &changes), output.path());
+        let outcome = map(&form("overlap", &changes));
         assert!(outcome.drawing.is_none());
         assert_eq!(outcome.warnings[0].to_string(), warning);
     }
@@ -213,9 +209,8 @@ fn files_that_are_missing_are_named() {
 
 #[test]
 fn a_typed_elevation_gives_circles_to_its_site_only() {
-    let output = tempfile::tempdir().unwrap();
     let changes = json!({"elevations_m": {"Sans altitude (43.3500, 2.0667)": 210, "Nord (43.5200, 2.0350)": 5}});
-    let outcome = map(&form("overlap", &changes), output.path());
+    let outcome = map(&form("overlap", &changes));
     let elevation = |name: &str| outcome.sites.iter().find(|site| site.name == name).unwrap().elevation_m;
     assert_eq!((elevation("Sans altitude"), elevation("Nord")), (Some(210.0), Some(190.0)));
     assert!(!outcome.warnings.iter().any(|warning| warning.to_string().contains("elevation unknown")));
@@ -223,10 +218,9 @@ fn a_typed_elevation_gives_circles_to_its_site_only() {
 
 #[test]
 fn the_map_can_be_centred_on_a_site() {
-    let output = tempfile::tempdir().unwrap();
     let centre = |site: &str| {
         let changes = json!({"centre_point": [], "centre_site": site});
-        map(&form("one-site", &changes), output.path()).drawing.unwrap().centre.name
+        map(&form("one-site", &changes)).drawing.unwrap().centre.name
     };
     assert_eq!(centre("Nord (43.5200, 2.0350)"), "Nord");
     // The first site on the chart, when the one chosen is not there.
@@ -235,15 +229,13 @@ fn the_map_can_be_centred_on_a_site() {
 
 #[test]
 fn a_part_of_the_map_off_the_chart_is_noted() {
-    let output = tempfile::tempdir().unwrap();
-    let outcome = map(&form("one-site", &json!({"centre_point": [1.0, 45.1]})), output.path());
+    let outcome = map(&form("one-site", &json!({"centre_point": [1.0, 45.1]})));
     assert_eq!(outcome.warnings[0].to_string(), "the chart does not cover the whole map: part of it is blank");
 }
 
 #[test]
 fn a_point_of_the_page_and_its_place_agree_both_ways() {
-    let output = tempfile::tempdir().unwrap();
-    let layout = map(&form("one-site", &json!({})), output.path()).drawing.unwrap().layout;
+    let layout = map(&form("one-site", &json!({}))).drawing.unwrap().layout;
     let (x, y) = (layout.left + 40.0, layout.bottom + 90.0);
     let (lon, lat) = layout.to_geographic(x, y);
     let (back_x, back_y) = layout.from_geographic(lon, lat);

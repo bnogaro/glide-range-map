@@ -7,6 +7,7 @@ use std::time::{Instant, SystemTime};
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_interpret::util::TransformExt;
 use hayro::hayro_syntax::Pdf;
+use hayro::hayro_syntax::page::Page;
 use hayro::kurbo::Affine;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::vello_cpu::{Pixmap, RasterizerSettings, RenderContext, Resources, TargetInit};
@@ -26,12 +27,22 @@ pub const PICTURE_SCALE: f64 = 2.0;
 const PICTURE_QUALITY: u8 = 88;
 
 pub struct Drawing {
-    pub pdf: PathBuf,
-    pub picture: PathBuf,
+    /// The whole file.
+    pub pdf: Arc<Vec<u8>>,
+    /// Of that same file: what is seen is what prints.
+    pub picture: Picture,
     pub layout: Layout,
     pub centre: Centre,
     /// Every site in the frame, also those that are switched off.
     pub in_frame: Vec<LandingSite>,
+}
+
+impl Drawing {
+    /// Longitude and latitude of a pixel of the picture, or None outside the map.
+    pub fn point_at(&self, x: f64, y: f64) -> Option<(f64, f64)> {
+        let point = (x / PICTURE_SCALE, self.layout.page_size.1 - y / PICTURE_SCALE);
+        self.layout.contains(point).then(|| self.layout.to_geographic(point.0, point.1))
+    }
 }
 
 pub struct Outcome {
@@ -43,8 +54,7 @@ pub struct Outcome {
     pub stages: Vec<(&'static str, f64)>,
 }
 
-/// Draw the map into the folder. Each one has its own number, so that the browser never shows an older picture.
-pub fn draw(form: &Form, library: &Library, folder: &Path, number: usize, created: Date) -> Result<Outcome, Error> {
+pub fn draw(form: &Form, library: &Library, created: Date) -> Result<Outcome, Error> {
     let mut stages = Vec::new();
     let mut start = Instant::now();
     let mut stage = |name| {
@@ -79,10 +89,9 @@ pub fn draw(form: &Form, library: &Library, folder: &Path, number: usize, create
     let request = MapRequest { chart: &chart, sheet: &sheet, sites: &drawn, settings: &settings, page: &page };
     let (file, more_warnings) = render_map(&request)?;
     warnings.extend(more_warnings);
-    let (pdf, picture) = (folder.join(format!("map-{number}.pdf")), folder.join(format!("map-{number}.jpg")));
-    std::fs::write(&pdf, &file).map_err(Error::on(&pdf))?;
     stage("write_pdf");
-    write_picture(file, &picture)?;
+    let pdf = Arc::new(file);
+    let picture = Paper::open(Arc::clone(&pdf))?.picture()?;
     stage("make_picture");
     Ok(Outcome { sites, warnings, drawing: Some(Drawing { pdf, picture, layout, centre, in_frame }), stages })
 }
@@ -97,7 +106,7 @@ struct Known {
 static LAST: Mutex<Option<Known>> = Mutex::new(None);
 
 /// The position of a chart. Its whole file must be read to know it, so this is done only when the file changes.
-fn known_chart(path: &Path) -> Result<Arc<ChartSheet>, Error> {
+pub fn known_chart(path: &Path) -> Result<Arc<ChartSheet>, Error> {
     let status = std::fs::metadata(path).map_err(Error::on(path))?;
     let (modified, size) = (status.modified().ok(), status.len());
     let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -112,24 +121,75 @@ fn known_chart(path: &Path) -> Result<Arc<ChartSheet>, Error> {
     Ok(sheet)
 }
 
-fn write_picture(pdf: Vec<u8>, picture: &Path) -> Result<(), Error> {
-    let failed = || Error::plain("the picture of the map could not be drawn");
-    let pdf = Pdf::new(pdf).map_err(|_| failed())?;
-    let page = pdf.pages().first().ok_or_else(failed)?;
-    let (width, height) = page.render_dimensions();
-    let pixels = |side: f32| (f64::from(side) * PICTURE_SCALE).ceil() as u16;
-    // One thread reads the page while others draw it. Drawing it in bands, each from the start, is not faster.
-    let mut context = RenderContext::new(pixels(width), pixels(height));
-    let transform = Affine::scale(PICTURE_SCALE) * page.initial_transform(true).to_kurbo();
-    let cache = RenderCache::new();
-    let (interpreter, settings) = (InterpreterSettings::default(), RenderSettings::default());
-    render_into(page, &cache, &interpreter, &settings, &mut context, transform);
-    context.flush();
-    let mut pixmap = Pixmap::new(context.width(), context.height());
-    let onto_white = RasterizerSettings { target_init: TargetInit::Clear(WHITE), ..RasterizerSettings::default() };
-    context.render_with(&mut pixmap, &mut Resources::default(), onto_white);
+/// Pixels with red, green, blue and an opacity that is always full.
+pub struct Picture {
+    pub width: usize,
+    pub height: usize,
+    pub rgba: Vec<u8>,
+}
 
-    let mut encoder = Encoder::new_file(picture, PICTURE_QUALITY).map_err(|_| failed())?;
-    encoder.set_sampling_factor(SamplingFactor::F_2_2);
-    encoder.encode(pixmap.data_as_u8_slice(), pixmap.width(), pixmap.height(), ColorType::Rgba).map_err(|_| failed())
+impl Picture {
+    pub fn write_jpeg(&self, path: &Path) -> Result<(), Error> {
+        let mut encoder = Encoder::new_file(path, PICTURE_QUALITY).map_err(|_| not_drawn())?;
+        encoder.set_sampling_factor(SamplingFactor::F_2_2);
+        encoder.encode(&self.rgba, self.width as u16, self.height as u16, ColorType::Rgba).map_err(|_| not_drawn())
+    }
+}
+
+fn not_drawn() -> Error {
+    Error::plain("the picture of the map could not be drawn")
+}
+
+/// The first page of a file, ready to be drawn at any size.
+pub struct Paper(Pdf);
+
+impl Paper {
+    pub fn open(pdf: Arc<Vec<u8>>) -> Result<Self, Error> {
+        let pdf = Pdf::new(pdf).map_err(|_| not_drawn())?;
+        if pdf.pages().is_empty() { Err(not_drawn()) } else { Ok(Self(pdf)) }
+    }
+
+    fn page(&self) -> &Page<'_> {
+        &self.0.pages()[0]
+    }
+
+    /// The whole page, as the user sees it next to the settings.
+    fn picture(&self) -> Result<Picture, Error> {
+        self.whole(PICTURE_SCALE)
+    }
+
+    /// The whole page, with this many pixels on its longest side.
+    pub fn overview(&self, pixels: f64) -> Result<Picture, Error> {
+        let (width, height) = self.page().render_dimensions();
+        self.whole(pixels / f64::from(width.max(height)))
+    }
+
+    fn whole(&self, scale: f64) -> Result<Picture, Error> {
+        let (width, height) = self.page().render_dimensions();
+        let pixels = |side: f32| (f64::from(side) * scale).ceil();
+        self.part((0.0, 0.0), (pixels(width), pixels(height)), scale)
+    }
+
+    /// A part of the page: its corner in points from the top left, its size in pixels, and pixels per point.
+    pub fn part(&self, (left, top): (f64, f64), (width, height): (f64, f64), scale: f64) -> Result<Picture, Error> {
+        let fits = |side: f64| (1.0..=f64::from(u16::MAX)).contains(&side);
+        if !fits(width) || !fits(height) {
+            return Err(not_drawn());
+        }
+        // One thread reads the page while others draw it. Drawing it in bands, each from the start, is not faster.
+        let mut context = RenderContext::new(width as u16, height as u16);
+        let page = self.page();
+        let transform = Affine::translate((-left * scale, -top * scale))
+            * Affine::scale(scale)
+            * page.initial_transform(true).to_kurbo();
+        let cache = RenderCache::new();
+        let (interpreter, settings) = (InterpreterSettings::default(), RenderSettings::default());
+        render_into(page, &cache, &interpreter, &settings, &mut context, transform);
+        context.flush();
+        let mut pixmap = Pixmap::new(context.width(), context.height());
+        let onto_white = RasterizerSettings { target_init: TargetInit::Clear(WHITE), ..RasterizerSettings::default() };
+        context.render_with(&mut pixmap, &mut Resources::default(), onto_white);
+        let (width, height) = (usize::from(pixmap.width()), usize::from(pixmap.height()));
+        Ok(Picture { width, height, rgba: pixmap.data_as_u8_slice().to_vec() })
+    }
 }

@@ -266,6 +266,20 @@ impl Form {
         self.kinds.contains(&site.kind) && self.is_on(&key(site))
     }
 
+    pub fn switch(&mut self, site: &str, on: bool) {
+        let (list, is_listed) = if self.all_sites { (&mut self.hidden, !on) } else { (&mut self.shown, on) };
+        list.retain(|known| known != site);
+        if is_listed {
+            list.push(site.to_owned());
+        }
+    }
+
+    pub fn switch_all(&mut self, on: bool) {
+        self.all_sites = on;
+        self.hidden.clear();
+        self.shown.clear();
+    }
+
     pub fn is_on(&self, site: &str) -> bool {
         let is_in = |list: &[String]| list.iter().any(|known| known == site);
         if self.all_sites { !is_in(&self.hidden) } else { is_in(&self.shown) }

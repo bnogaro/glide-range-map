@@ -20,14 +20,23 @@ fn answer(line: &str, library: &Library, folder: &std::path::Path, number: usize
         Some(date) if !date.is_empty() => date.parse().map_err(|_| not_a_request())?,
         _ => jiff::ZonedDateTime::now().date(),
     };
-    let outcome = draw(&form, library, folder, number, created)?;
-    let drawing = outcome.drawing.as_ref();
+    let outcome = draw(&form, library, created)?;
+    let mut stages = outcome.stages;
+    let start = std::time::Instant::now();
+    let (mut pdf, mut picture, mut in_frame) = (None, None, 0);
+    if let Some(drawing) = &outcome.drawing {
+        let paths = (folder.join(format!("map-{number}.pdf")), folder.join(format!("map-{number}.jpg")));
+        std::fs::write(&paths.0, &*drawing.pdf).map_err(Error::on(&paths.0))?;
+        drawing.picture.write_jpeg(&paths.1)?;
+        (pdf, picture, in_frame) = (Some(paths.0), Some(paths.1), drawing.in_frame.len());
+    }
+    stages.push(("write_files", start.elapsed().as_secs_f64()));
     Ok(json!({
-        "pdf": drawing.map(|drawing| drawing.pdf.to_string_lossy()),
-        "picture": drawing.map(|drawing| drawing.picture.to_string_lossy()),
-        "sites_in_frame": drawing.map_or(0, |drawing| drawing.in_frame.len()),
+        "pdf": pdf,
+        "picture": picture,
+        "sites_in_frame": in_frame,
         "warnings": outcome.warnings.iter().map(ToString::to_string).collect::<Vec<_>>(),
-        "stages_s": outcome.stages.iter().map(|(name, spent)| ((*name).to_owned(), json!(spent))).collect::<Map<_, _>>(),
+        "stages_s": stages.iter().map(|(name, spent)| ((*name).to_owned(), json!(spent))).collect::<Map<_, _>>(),
     }))
 }
 

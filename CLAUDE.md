@@ -28,7 +28,7 @@ Python 3.12+ (the dev env is pinned to 3.14 by `.python-version`), uv only (no p
 - `cli.py`: the `glide-range-map` command
 - `messages.py`: `Message`, a text that keeps its template so that the page can translate it
 - `gui/`: `glide-range-map-gui`, a NiceGUI page: `form.py` (the settings, saved as JSON), `preview.py` (draws the PDF and its picture), `page.py`, `placing.py` (the steps to place an unknown chart), `library.py` (kept files, with the position of placed charts), `words.py` (French, keyed by the English)
-- `rust/`: a trial rewrite of the command in Rust, one file per Python module. The Python version stays the reference; see its README
+- `rust/`: the version in Rust, meant to replace the Python one, one file per Python module. Until then the Python version stays the reference, and a change to what is drawn goes into both. `rust/src/window/` is its window (egui) instead of `gui/`: `mod.rs` (redrawing), `settings.rs`, `placing.rs`, `files.rs`, `widgets.rs`, `words.rs` (French). See its README
 
 ## Conventions and gotchas
 

@@ -38,8 +38,10 @@ rust-test:
 	cd rust && cargo llvm-cov --locked --fail-under-lines 95
 
 # needs cargo-audit: cargo install cargo-audit --locked
+# RUSTSEC-2026-0370, -0371 and -0372: three crates merged into zbus 6, with no known flaw. Only the window's support for
+# screen readers on Linux still uses them. Remove the exceptions, here and in audit.yml, once egui has moved on
 rust-audit:
-	cargo audit --file rust/Cargo.lock --deny warnings
+	cargo audit --file rust/Cargo.lock --deny warnings --ignore RUSTSEC-2026-0370 --ignore RUSTSEC-2026-0371 --ignore RUSTSEC-2026-0372
 
 rust-build:
 	cd rust && cargo build --locked --release

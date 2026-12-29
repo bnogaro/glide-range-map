@@ -3,10 +3,14 @@
 use std::path::{Path, PathBuf};
 
 use jiff::civil::Date;
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use crate::charts::ChartSheet;
+use crate::charts::{ChartSheet, digest};
+use crate::form::Form;
 use crate::geo::Projection;
+use crate::messages::Error;
+use crate::placement::ControlPoint;
+use crate::sites::file_name;
 
 /// Where files are kept: in the user's data folder, or elsewhere for tests.
 #[derive(Clone, Debug)]
@@ -30,13 +34,95 @@ impl Library {
         let last = if matches!(last, "" | "." | "..") { "unnamed" } else { last };
         self.folder.join("files").join(last)
     }
+
+    /// Copy a file here, for the next start. The name it is kept under.
+    pub fn keep(&self, source: &Path) -> Result<String, Error> {
+        let target = self.file_path(&file_name(source));
+        let is_there = source.canonicalize().is_ok_and(|source| target.canonicalize().is_ok_and(|kept| kept == source));
+        if !is_there {
+            replace(&target, |partial| std::fs::copy(source, partial).map(|_| ()))?;
+        }
+        Ok(file_name(&target))
+    }
+
+    /// The settings of the last map, or None when there are none that can be read.
+    pub fn read_last(&self) -> Option<Form> {
+        Form::load(&serde_json::from_slice(&std::fs::read(self.last()).ok()?).ok()?).ok()
+    }
+
+    pub fn write_last(&self, form: &Form) -> Result<(), Error> {
+        write_json(&self.last(), &form.save())
+    }
+
+    fn last(&self) -> PathBuf {
+        self.folder.join("last.json")
+    }
+}
+
+/// Keep a chart that the user placed, with its position beside it.
+pub fn keep_placed(library: &Library, page: &[u8], name: &str, placed: &Placed<'_>) -> Result<(), Error> {
+    let target = library.file_path(name);
+    let sheet = &placed.sheet;
+    // The points are kept too: they show how a placement was made.
+    let points: Vec<Value> = placed
+        .points
+        .iter()
+        .map(|point| json!({"name": point.name, "lon": point.lon, "lat": point.lat, "x": point.x, "y": point.y}))
+        .collect();
+    let position = json!({
+        "digest": digest(page),
+        "sheet": {
+            "title": sheet.title, "valid_from": null, "credit": sheet.credit, "page": sheet.page,
+            "width_pt": sheet.width_pt, "height_pt": sheet.height_pt, "scale": sheet.scale, "crs": placed.crs,
+            "east": sheet.east, "north": sheet.north, "turn": sheet.turn,
+        },
+        "points": points,
+    });
+    write_whole(&target, page)?;
+    write_json(&position_path(&target), &position)
+}
+
+/// Where a chart lies, and how that was found.
+pub struct Placed<'a> {
+    pub sheet: ChartSheet,
+    pub crs: &'a str,
+    pub points: &'a [ControlPoint],
+}
+
+fn position_path(chart: &Path) -> PathBuf {
+    let mut name = chart.file_name().unwrap_or_default().to_owned();
+    name.push(".position.json");
+    chart.with_file_name(name)
+}
+
+fn write_json(path: &Path, data: &Value) -> Result<(), Error> {
+    write_whole(path, format!("{data:#}").as_bytes())
+}
+
+/// Replaced whole, so that a crash never leaves half a file.
+pub fn write_whole(path: &Path, data: &[u8]) -> Result<(), Error> {
+    replace(path, |partial| std::fs::write(partial, data))
+}
+
+fn replace(path: &Path, write: impl FnOnce(&Path) -> std::io::Result<()>) -> Result<(), Error> {
+    let mut name = path.file_name().unwrap_or_default().to_owned();
+    name.push(".part");
+    let partial = path.with_file_name(name);
+    let done = path
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| write(&partial))
+        .and_then(|()| std::fs::rename(&partial, path));
+    done.map_err(|error| {
+        // Whatever was written is of no use, and may be large.
+        let _ = std::fs::remove_file(&partial);
+        Error::on(path)(error)
+    })
 }
 
 /// The position the user gave to exactly this file, or None. A position for another file would mislead.
 pub fn read_placed(chart: &Path, digest: &str) -> Option<ChartSheet> {
-    let mut name = chart.file_name()?.to_owned();
-    name.push(".position.json");
-    let data: Value = serde_json::from_slice(&std::fs::read(chart.with_file_name(name)).ok()?).ok()?;
+    let data: Value = serde_json::from_slice(&std::fs::read(position_path(chart)).ok()?).ok()?;
     let sheet = data.get("sheet")?;
     let number = |key: &str| sheet.get(key)?.as_f64().filter(|value| value.is_finite());
     let text = |key: &str| sheet.get(key)?.as_str();
