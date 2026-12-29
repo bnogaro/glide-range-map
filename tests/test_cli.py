@@ -1,7 +1,10 @@
+import hashlib
 from pathlib import Path
 
 import pytest
+from reportlab.pdfgen.canvas import Canvas
 
+from glide_range_map.charts import KNOWN_SHEETS
 from glide_range_map.cli import main
 
 SAMPLE = str(Path(__file__).parent / "data" / "sample.cup")
@@ -10,6 +13,14 @@ SAMPLE = str(Path(__file__).parent / "data" / "sample.cup")
 def test_prints_altitudes(capsys: pytest.CaptureFixture[str]) -> None:
     assert main([SAMPLE, "--site", "airfield"]) == 0
     assert "10 km   glide 10: 1840 m   glide 20: 1340 m" in capsys.readouterr().out
+
+
+def test_several_sites(capsys: pytest.CaptureFixture[str]) -> None:
+    main([SAMPLE, "--site", "airfield", "tst2"])
+    printed = capsys.readouterr().out
+    assert "Test Airfield" in printed
+    assert "Test Field" in printed
+    assert "Zero Elevation" not in printed
 
 
 def test_says_when_the_elevation_is_unknown(capsys: pytest.CaptureFixture[str]) -> None:
@@ -44,3 +55,30 @@ def test_differing_elevations_are_noted(tmp_path: Path, capsys: pytest.CaptureFi
     printed = capsys.readouterr()
     assert "Nossage: elevations differ by 80 m, using the higher one" in printed.err
     assert "Nossage (750 m)" in printed.out
+
+
+@pytest.fixture
+def chart(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    """A blank stand-in for the Toulouse chart, which has no airfield of the sample file."""
+    path = tmp_path / "chart.pdf"
+    sheet = next(iter(KNOWN_SHEETS.values()))
+    canvas = Canvas(str(path), pagesize=(sheet.width_pt, sheet.height_pt))
+    for _ in range(sheet.page + 1):
+        canvas.showPage()
+    canvas.save()
+    monkeypatch.setitem(KNOWN_SHEETS, hashlib.sha256(path.read_bytes()).hexdigest(), sheet)
+    return str(path)
+
+
+def test_writes_a_map(chart: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    output = tmp_path / "out.pdf"
+    assert main([SAMPLE, "--chart", chart, "--output", str(output), "--centre", "tst1"]) == 0
+    printed = capsys.readouterr()
+    assert output.exists()
+    assert "print it at 100%" in printed.out
+    assert "does not cover the whole map" in printed.err
+
+
+def test_unknown_centre(chart: str, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main([SAMPLE, "--chart", chart, "--centre", "nowhere"]) == 1
+    assert "no site to put at the centre" in capsys.readouterr().err

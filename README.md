@@ -10,8 +10,9 @@ current official chart.
 
 ## Status
 
-Site files can be read and altitudes calculated. The chart, the PDF and the
-browser interface are not built yet.
+Maps can be drawn from the command line on one chart: the SIA 1:250 000 sheet
+"Toulouse Région Occitanie", 2nd edition 2026. The browser interface is not
+built yet.
 
 ## Try it
 
@@ -31,7 +32,19 @@ Site files use the SeeYou CUP or CUPX format, for example the
 files to combine them: sites within 1 km of each other are merged, and the
 higher elevation is kept. An elevation of 0 is treated as unknown.
 
-Run `uv run glide-range-map --help` for the margin, spacing and unit options.
+Add a chart to draw a map instead:
+
+```console
+$ uv run glide-range-map sites.cup --site LFMG --chart carte_toulouse_edition_02_2026.pdf --output map.pdf
+```
+
+Print the PDF at 100%, without fitting it to the page, or the scale is wrong.
+The chart itself is not included here. A chart or edition that has not been
+positioned yet is refused, because misplaced circles would look right and be
+wrong. Leaving out `--site` draws every site of the file on the map.
+
+Run `uv run glide-range-map --help` for the margin, spacing, unit,
+paper and scale options.
 
 ## Development
 

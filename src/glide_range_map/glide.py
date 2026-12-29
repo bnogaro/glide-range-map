@@ -18,6 +18,9 @@ class Unit(Enum):
         self.symbol = symbol
         self.step = step
 
+    def convert(self, metres: float) -> float:
+        return metres if self is Unit.METRES else metres / METRES_PER_FOOT
+
 
 @dataclass(frozen=True)
 class GlideSettings:
@@ -65,7 +68,7 @@ def required_altitude_m(elevation_m: float, distance_km: float, glide_ratio: flo
 
 def printed_altitude(altitude_m: float, unit: Unit) -> int:
     """Convert to the printed unit, always rounding up."""
-    value = altitude_m if unit is Unit.METRES else altitude_m / METRES_PER_FOOT
+    value = unit.convert(altitude_m)
     # Drop floating point noise first, so that an exact 1340 stays 1340.
     return math.ceil(round(value / unit.step, 9)) * unit.step
 
