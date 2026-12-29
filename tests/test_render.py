@@ -64,7 +64,8 @@ def test_chart_lines_up_with_the_circles(chart: Path, tmp_path: Path) -> None:
             if str(instruction.operator) == "cm"
         )
     east, north = SHEET.transformer().transform(SITE.lon, SITE.lat)
-    on_chart = (east - SHEET.bounds[0]) / SHEET.metres_per_point, (north - SHEET.bounds[1]) / SHEET.metres_per_point
+    x, y = SHEET.to_page(east, north)
+    on_chart = x, SHEET.height_pt - y
     on_page = matrix[0] * on_chart[0] + matrix[4], matrix[3] * on_chart[1] + matrix[5]
     assert on_page == pytest.approx(Layout(page, SHEET).from_geographic(SITE.lon, SITE.lat), abs=0.01)
 

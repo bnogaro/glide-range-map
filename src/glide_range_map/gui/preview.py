@@ -1,13 +1,15 @@
 """Draw the map of a form, as the PDF to print and as a picture of that same PDF to show."""
 
+import math
 import threading
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
 import pypdfium2
+from PIL.Image import Image
 
-from glide_range_map.charts import ChartSheet, identify_chart
+from glide_range_map.charts import ChartSheet, UnknownChartError, identify_chart
 from glide_range_map.messages import Message
 from glide_range_map.render import Layout, Place, render_map
 from glide_range_map.sites import LandingSite
@@ -17,6 +19,8 @@ from .form import Form, load_sites
 
 # Pixels per point: the chart's small print stays readable when zoomed in.
 PICTURE_SCALE = 2
+# Pixels: more would need several hundred megabytes of memory.
+LARGEST_PICTURE = 40_000_000
 # PDFium cannot work for two threads at once.
 _PDFIUM = threading.Lock()
 
@@ -80,4 +84,18 @@ def known_chart(name: str) -> ChartSheet:
 @lru_cache(maxsize=8)
 def _identify(path: Path, _modified: int, _size: int) -> ChartSheet:
     """Reading the whole chart takes a second, so do it only when the file changes."""
-    return identify_chart(path)
+    try:
+        return identify_chart(path)
+    except UnknownChartError:
+        placed = library.read_placed(path)
+        if placed is None:
+            raise
+        return placed
+
+
+def render_page(path: Path, number: int) -> Image:
+    """A page of a chart, large enough to find the middle of a printed symbol."""
+    with _PDFIUM, pypdfium2.PdfDocument(path) as document:
+        page = document[number]
+        width, height = page.get_size()
+        return page.render(scale=min(PICTURE_SCALE, math.sqrt(LARGEST_PICTURE / (width * height)))).to_pil()

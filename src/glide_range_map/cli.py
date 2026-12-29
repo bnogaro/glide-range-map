@@ -75,7 +75,7 @@ def _write_map(args: argparse.Namespace, sites: Sequence[LandingSite], settings:
         created=datetime.now(UTC).astimezone().date(),
         paper=args.paper,
         landscape=not args.portrait,
-        scale=sheet.scale if args.scale is None else args.scale,
+        scale=round(sheet.scale) if args.scale is None else args.scale,
         language=args.language,
         overlap=not args.no_overlap,
         whole_area=args.whole_area,

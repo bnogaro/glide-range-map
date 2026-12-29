@@ -20,11 +20,12 @@ Python 3.12+ (the dev env is pinned to 3.14 by `.python-version`), uv only (no p
 - `src/glide_range_map/sites.py`: reads CUP and CUPX site files, reports skipped lines, pairs duplicates
 - `glide.py`: the altitude formula, rounding, and circle outlines at true ground distance
 - `charts.py`: the known chart sheets, recognised by file hash, and their position in the projection
+- `placement.py`: works out the position of an unknown chart from clicked points, and refuses a poor fit
 - `territories.py`: which site needs the least altitude at a point, and the lines where two need the same
 - `render.py`: draws circles, labels and legend, and places the vector chart underneath
 - `cli.py`: the `glide-range-map` command
 - `messages.py`: `Message`, a text that keeps its template so that the page can translate it
-- `gui/`: `glide-range-map-gui`, a NiceGUI page: `form.py` (the settings, saved as JSON), `preview.py` (draws the PDF and its picture), `page.py`, `library.py` (kept files), `words.py` (French, keyed by the English)
+- `gui/`: `glide-range-map-gui`, a NiceGUI page: `form.py` (the settings, saved as JSON), `preview.py` (draws the PDF and its picture), `page.py`, `placing.py` (the steps to place an unknown chart), `library.py` (kept files, with the position of placed charts), `words.py` (French, keyed by the English)
 
 ## Conventions and gotchas
 

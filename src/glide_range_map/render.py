@@ -1,5 +1,6 @@
 """Draw circles over a chart, on a PDF at exact scale."""
 
+import cmath
 import io
 import math
 from collections.abc import Sequence
@@ -8,6 +9,7 @@ from datetime import date
 from pathlib import Path
 
 import pikepdf
+from pyproj import Proj
 from pyproj.enums import TransformDirection
 from reportlab.lib.colors import Color, HexColor, white
 from reportlab.lib.units import mm
@@ -61,6 +63,7 @@ TEXTS = {
         "warning": "Les cercles ignorent le relief, le vent et les espaces aériens. "
         "Ne remplace pas la carte officielle en vigueur.",
         "chart": "Fond : {credit}, {title}, en vigueur le {date:%d/%m/%Y}.",
+        "placed": "Fond : {title}, positionné à la main. Vérifiez les cercles sur les terrains imprimés.",
         "sites": "Terrains : {sources}. Carte créée le {date:%d/%m/%Y}.",
     },
     "en": {
@@ -74,6 +77,7 @@ TEXTS = {
         "margin": "Margin of {margin:g} m above the field. Circles at {radii} km.",
         "warning": "Circles ignore terrain, wind and airspace. This map does not replace the current official chart.",
         "chart": "Chart: {credit}, {title}, in force from {date:%Y-%m-%d}.",
+        "placed": "Chart: {title}, placed by hand. Check the circles against the printed airfields.",
         "sites": "Sites: {sources}. Map created on {date:%Y-%m-%d}.",
     },
 }
@@ -123,23 +127,28 @@ class Layout:
         self.metres_per_point = page.scale * METRES_PER_POINT
         self._transformer = sheet.transformer()
         self._centre = self._transformer.transform(page.centre.lon, page.centre.lat)
+        # A projection stretches distances, web maps by 1.4 in France: without this, the scale would be wrong.
+        stretch = Proj(sheet.crs).get_factors(page.centre.lon, page.centre.lat).meridional_scale
+        self.projected_per_point = self.metres_per_point * stretch
 
     def from_projected(self, east: float, north: float) -> tuple[float, float]:
         return (
-            self.left + self.width / 2 + (east - self._centre[0]) / self.metres_per_point,
-            self.bottom + self.height / 2 + (north - self._centre[1]) / self.metres_per_point,
+            self.left + self.width / 2 + (east - self._centre[0]) / self.projected_per_point,
+            self.bottom + self.height / 2 + (north - self._centre[1]) / self.projected_per_point,
         )
 
     def from_geographic(self, lon: float, lat: float) -> tuple[float, float]:
         return self.from_projected(*self._transformer.transform(lon, lat))
 
+    def to_projected(self, x: float, y: float) -> tuple[float, float]:
+        return (
+            self._centre[0] + (x - self.left - self.width / 2) * self.projected_per_point,
+            self._centre[1] + (y - self.bottom - self.height / 2) * self.projected_per_point,
+        )
+
     def to_geographic(self, x: float, y: float) -> tuple[float, float]:
         """Longitude and latitude of a point of the page."""
-        lon, lat = self._transformer.transform(
-            self._centre[0] + (x - self.left - self.width / 2) * self.metres_per_point,
-            self._centre[1] + (y - self.bottom - self.height / 2) * self.metres_per_point,
-            direction=TransformDirection.INVERSE,
-        )
+        lon, lat = self._transformer.transform(*self.to_projected(x, y), direction=TransformDirection.INVERSE)
         return lon, lat
 
     def contains(self, point: tuple[float, float], clearance: float = 0) -> bool:
@@ -150,12 +159,8 @@ class Layout:
         )
 
     def covered_by(self, sheet: ChartSheet) -> bool:
-        west, south, east, north = sheet.bounds
-        x0, y0 = self.from_projected(west, south)
-        x1, y1 = self.from_projected(east, north)
-        return (
-            x0 <= self.left and y0 <= self.bottom and x1 >= self.left + self.width and y1 >= self.bottom + self.height
-        )
+        corners = ((x, y) for x in (0, self.width) for y in (0, self.height))
+        return all(sheet.holds(*self.to_projected(self.left + x, self.bottom + y)) for x, y in corners)
 
 
 @dataclass(frozen=True)
@@ -544,12 +549,15 @@ def _draw_legend(
         if not page.whole_area:
             reading.append(texts["beyond"])
         reading.append(texts["line"].format(ratio=min(settings.glide_ratios)))
+    chart = texts["chart" if sheet.valid_from else "placed"].format(
+        credit=sheet.credit, title=sheet.title, date=sheet.valid_from
+    )
     sources = ", ".join(sorted({site.source for site in sites if site.source}))
     for number, (font, text) in enumerate(
         (
             ("Helvetica", " ".join(reading)),
             (FONT, texts["warning"]),
-            ("Helvetica", texts["chart"].format(credit=sheet.credit, title=sheet.title, date=sheet.valid_from)),
+            ("Helvetica", chart),
             ("Helvetica", texts["sites"].format(sources=sources, date=page.created)),
         ),
         start=2,
@@ -574,11 +582,11 @@ def _draw_scale_bar(canvas: Canvas, layout: Layout, scale: int, y: float) -> Non
 
 def _place_over_chart(drawing: io.BytesIO, chart: Path, sheet: ChartSheet, layout: Layout, output: Path) -> None:
     """Put the chart under the drawing. It stays vector, so it prints as sharp as the original."""
-    zoom = sheet.metres_per_point / layout.metres_per_point
-    x, y = layout.from_projected(*sheet.bounds[:2])
+    zoom = cmath.rect(sheet.metres_per_point / layout.projected_per_point, sheet.turn)
+    x, y = layout.from_projected(*sheet.corners[0])
     content = (
         f"q {layout.left:.4f} {layout.bottom:.4f} {layout.width:.4f} {layout.height:.4f} re W n "
-        f"{zoom:.8f} 0 0 {zoom:.8f} {x:.4f} {y:.4f} cm /Chart Do Q\n"
+        f"{zoom.real:.8f} {zoom.imag:.8f} {-zoom.imag:.8f} {zoom.real:.8f} {x:.4f} {y:.4f} cm /Chart Do Q\n"
     )
     with pikepdf.open(drawing) as result, pikepdf.open(chart) as source:
         form = result.copy_foreign(source.pages[sheet.page].as_form_xobject())

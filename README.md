@@ -10,8 +10,9 @@ current official chart.
 
 ## Status
 
-Maps can be drawn on one chart: the SIA 1:250 000 sheet "Toulouse Région
-Occitanie", 2nd edition 2026.
+One chart is recognised by itself: the SIA 1:250 000 sheet "Toulouse Région
+Occitanie", 2nd edition 2026. Any other chart in PDF can be placed by hand in
+the browser, as explained below.
 
 ## Make a map in the browser
 
@@ -26,6 +27,23 @@ more site files, then choose the area, circles, glide ratios, margin and sites.
 The preview is a picture of the PDF you download. Files and settings stay on
 your computer, and the next start finds them again. "Save the settings" writes
 them to a file, without the chart and site files.
+
+### Use another chart
+
+When you add a chart that the software does not know, the page asks where it
+lies. Add a site file first, then for at least four places far from each other:
+
+1. Choose a site, or type the latitude and longitude of a crossing of the
+   printed grid.
+2. Click near it on the chart, then exactly on it in the enlarged picture. From
+   the third place on, the enlarged picture opens by itself.
+
+The page shows how far each place is from where the others put it, and the scale
+it found: compare it with the printed one. The chart can be used once every
+place agrees within 1 mm on paper and they are spread widely enough. Its
+position is kept with it on your computer. The legend of the map says that the
+chart was placed by hand: check the circles against the printed airfields before
+you rely on them.
 
 ## Use the command line
 
@@ -51,8 +69,8 @@ $ uv run glide-range-map sites.cup --site LFMG --chart carte_toulouse_edition_02
 
 Print the PDF at 100%, without fitting it to the page, or the scale is wrong.
 The chart itself is not included here. A chart or edition that has not been
-positioned yet is refused, because misplaced circles would look right and be
-wrong. Leaving out `--site` draws every site of the file on the map.
+positioned yet is refused here, because misplaced circles would look right and
+be wrong: place it in the browser instead. Leaving out `--site` draws every site of the file on the map.
 
 With several sites, add `--no-overlap` to keep the map readable. Each place
 then belongs to the site that needs the least altitude there, and dashed lines
