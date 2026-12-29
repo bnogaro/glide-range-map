@@ -5,7 +5,8 @@ airfields and known outlanding fields.
 
 Each circle shows the lowest altitude from which a glider reaches the field at
 the chosen glide ratio, with a fixed margin left for the landing pattern.
-Circles ignore terrain, wind and airspace. This tool does not replace the
+Circles ignore wind and airspace, and terrain too unless you add a terrain
+file. This tool does not replace the
 current official chart.
 
 ## Status
@@ -27,6 +28,31 @@ more site files, then choose the area, circles, glide ratios, margin and sites.
 The preview is a picture of the PDF you download. Files and settings stay on
 your computer, and the next start finds them again. "Save the settings" writes
 them to a file, without the chart and site files.
+
+### Take the terrain into account
+
+Add an XCSoar map file (`.xcm`), ready-made from
+[XCSoar's download site](https://download.xcsoar.org/source/map/region/FRA_FULL_HighRes.xcm)
+(this one covers France) or from the [XCSoar map generator](https://mapgen.xcsoar.org/).
+Prefer the `HighRes` files: in the Alps, the others can be more than 100 m too low
+on sharp ridges.
+
+A circle is then cut wherever a straight glide to the site, from the altitude
+written on that circle, would pass too close to the ground. The clearance is 50 m
+unless you change it, and cannot be more than the margin.
+
+- Dotted parts are good only for the glide ratios written on them, usually the
+  lowest, which starts higher. The same goes for the dots on the coloured lines.
+- A cut means "not from this altitude": from higher up, or around the ridge, the
+  site may still be in reach.
+- Without overlap, the ground behind a ridge goes to the next site that can be
+  reached from there.
+- Ground that the file does not cover counts as blocked, with a warning.
+- The heights are averages over cells of about 100 m (300 m without `HighRes`),
+  without trees, masts or cables. The highest of the cells around the path is used,
+  but a sharp summit can still be higher.
+
+With the command line, use `--terrain map.xcm` and `--clearance`.
 
 ### Use another chart
 

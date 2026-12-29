@@ -3,7 +3,7 @@
 import cmath
 import io
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 from itertools import groupby, pairwise
@@ -22,6 +22,7 @@ from .charts import METRES_PER_POINT, ChartSheet
 from .glide import Circle, GlideSettings, Unit, circle_outline, circles_for, printed_altitude
 from .messages import Message
 from .sites import LandingSite, SiteKind
+from .terrain import Ground, Reach
 from .territories import Contender, Point, SharedLine, Territories, runs
 
 PAPER_SIZES = {"a4": (210 * mm, 297 * mm), "a3": (297 * mm, 420 * mm)}
@@ -48,6 +49,8 @@ CIRCLE_LABEL_STEP_DEGREES = 15
 ARC_LABEL_STEP_DEGREES = 5
 # An arc shorter than this many labels may go without one.
 SHORT_ARC_LABELS = 2
+# Terrain can leave crumbs of a circle that nobody could read.
+SHORTEST_ARC_MM = 2
 
 # Along a line shared by two sites, from the lowest altitude to the highest. Each is darker than the one before,
 # so that the order also shows without colours.
@@ -81,6 +84,10 @@ TEXTS = {
         "margin": "Marge de {margin:g} m au-dessus du terrain. Cercles à {radii} km.",
         "warning": "Les cercles ignorent le relief, le vent et les espaces aériens. "
         "Ne remplace pas la carte officielle en vigueur.",
+        "warning with ground": "Les cercles ignorent le vent et les espaces aériens. "
+        "Ne remplace pas la carte officielle en vigueur.",
+        "ground": "Cercles coupés où un vol droit à cette altitude passerait à moins de {clearance:g} m du sol "
+        "({file}). Pointillés : seulement pour les finesses écrites. Plus haut, un autre chemin peut exister.",
         "chart": "Fond : {credit}, {title}, en vigueur le {date:%d/%m/%Y}.",
         "placed": "Fond : {title}, positionné à la main. Vérifiez les cercles sur les terrains imprimés.",
         "sites": "Terrains : {sources}. Carte créée le {date:%d/%m/%Y}.",
@@ -97,6 +104,11 @@ TEXTS = {
         "beyond": "Beyond the last visible circle, more altitude is needed.",
         "margin": "Margin of {margin:g} m above the field. Circles at {radii} km.",
         "warning": "Circles ignore terrain, wind and airspace. This map does not replace the current official chart.",
+        "warning with ground": "Circles ignore wind and airspace. "
+        "This map does not replace the current official chart.",
+        "ground": "Circles are cut where a straight glide from that altitude would pass within {clearance:g} m "
+        "of the ground ({file}). Dotted: only for the glide ratios written. "
+        "Another way may exist from higher up.",
         "chart": "Chart: {credit}, {title}, in force from {date:%Y-%m-%d}.",
         "placed": "Chart: {title}, placed by hand. Check the circles against the printed airfields.",
         "sites": "Sites: {sources}. Map created on {date:%Y-%m-%d}.",
@@ -125,6 +137,8 @@ class PageSettings:
     overlap: bool = True
     # Without overlap, whether to write beside each name the altitude good for all of that site's ground.
     whole_area: bool = False
+    # Cuts the circles where the terrain blocks the glide.
+    ground: Ground | None = None
 
     def __post_init__(self) -> None:
         if self.paper not in PAPER_SIZES:
@@ -142,8 +156,9 @@ class Layout:
         short, long = PAPER_SIZES[page.paper]
         self.page_size = (long, short) if page.landscape else (short, long)
         self.left = self.bottom_of_legend = PAGE_MARGIN
-        # The colours of the lines take one more row.
-        self.bottom = PAGE_MARGIN + LEGEND_HEIGHT + (0 if page.overlap else LEGEND_ROW)
+        # The colours of the lines take one more row, and with them there is none left for the terrain.
+        more_rows = 0 if page.overlap else 1 + (page.ground is not None)
+        self.bottom = PAGE_MARGIN + LEGEND_HEIGHT + more_rows * LEGEND_ROW
         self.width = self.page_size[0] - 2 * PAGE_MARGIN
         self.height = self.page_size[1] - self.bottom - PAGE_MARGIN
         self.metres_per_point = page.scale * METRES_PER_POINT
@@ -296,10 +311,17 @@ def render_map(
     drawing = io.BytesIO()
     canvas = Canvas(drawing, pagesize=layout.page_size)
     canvas.setTitle(_title(page))
-    territories = None if page.overlap else _share_ground(layout, visible, settings)
+    limits = page.ground.limits(visible, settings, CIRCLE_POINTS) if page.ground else {}
+    warnings += [
+        Message("{site}: the terrain file does not cover all of its circles, so they are cut there", site=site.name)
+        for site, limit in limits.items()
+        if not limit.known
+    ]
+    contenders = {site: _contender(layout, site, limits.get(site)) for site in visible}
+    territories = None if page.overlap else _share_ground(contenders.values(), settings)
     stretches = [] if territories is None else shared_stretches(layout, territories, settings)
     colours = LineColours.covering([altitude for stretch in stretches for altitude in stretch.altitudes], settings.unit)
-    warnings += _draw_sites(canvas, layout, visible, settings, page, territories, stretches, colours)
+    warnings += _draw_sites(canvas, layout, contenders, settings, page, territories, stretches, colours)
     _draw_legend(canvas, layout, sheet, sites, settings, page, colours)
     canvas.save()
 
@@ -316,6 +338,8 @@ class Ring:
     centre: tuple[float, float]
     points: Sequence[tuple[float, float]]
     arcs: Sequence[Sequence[int]]
+    # Whether the ground blocks some of the glide ratios here, so that only the others are written.
+    partial: bool = False
 
     @property
     def radius(self) -> float:
@@ -378,7 +402,7 @@ class MarkedPoint:
 def _draw_sites(  # noqa: PLR0913, PLR0917  what is on the map has no common owner
     canvas: Canvas,
     layout: Layout,
-    sites: Sequence[LandingSite],
+    contenders: Mapping[LandingSite, Contender | None],
     settings: GlideSettings,
     page: PageSettings,
     territories: Territories | None,
@@ -390,17 +414,26 @@ def _draw_sites(  # noqa: PLR0913, PLR0917  what is on the map has no common own
     canvas.saveState()
     canvas.clipPath(frame, stroke=0)
 
-    rings = [_ring(layout, site, circle, territories) for site in sites for circle in circles_for(site, settings)]
+    rings = [
+        ring
+        for site, contender in contenders.items()
+        for circle in circles_for(site, settings)
+        for ring in _rings(
+            layout, site, circle, contender.ground if contender else None, _owner(layout, territories, contender)
+        )
+    ]
     for colour, width in ((HALO, 3.2), (CIRCLE_COLOUR, 1.3)):
         canvas.setLineWidth(width)
         canvas.setStrokeColor(colour)
         for ring in rings:
+            canvas.setDash([1.5, 2.5] if ring.partial else [])
             for arc in ring.arcs:
                 _draw_line(canvas, [ring.points[index] for index in arc], closed=ring.is_whole(arc))
+    canvas.setDash([])
     _draw_shared_lines(canvas, layout, stretches, colours, settings.unit)
 
     placer = LabelPlacer(layout)
-    warnings = _draw_marks_and_names(canvas, placer, rings, sites, territories, settings, page)
+    warnings = _draw_marks_and_names(canvas, placer, rings, contenders, territories, settings, page)
     marked = marked_points(layout, stretches, settings)
     # A circle has many places for its label, and these points only one.
     for point in marked:
@@ -413,7 +446,7 @@ def _draw_sites(  # noqa: PLR0913, PLR0917  what is on the map has no common own
             radius=ring.circle.radius_km,
         )
         for ring in sorted(rings, key=lambda ring: ring.circle.radius_km)
-        if not _draw_circle_labels(canvas, layout, placer, ring)
+        if not _draw_circle_labels(canvas, layout, placer, ring, settings)
     ]
     # Last, because the circles are needed on every map.
     _draw_marked_points(canvas, placer, marked, stretches, settings)
@@ -428,43 +461,62 @@ def _draw_marks_and_names(  # noqa: PLR0913, PLR0917  what is on the map has no 
     canvas: Canvas,
     placer: LabelPlacer,
     rings: Sequence[Ring],
-    sites: Sequence[LandingSite],
+    contenders: Mapping[LandingSite, Contender | None],
     territories: Territories | None,
     settings: GlideSettings,
     page: PageSettings,
 ) -> list[Message]:
     layout = placer.layout
-    for site in sites:
+    for site in contenders:
         _draw_site_mark(canvas, layout, site)
         placer.take_mark(*layout.from_geographic(site.lon, site.lat))
     warnings: list[Message] = []
-    for site in sites:
+    for site, contender in contenders.items():
         whole_area: list[Sequence[tuple[str, Color]]] = []
-        contender = _contender(layout, site)
-        if territories is not None and contender is not None:
+        own = [ring for ring in rings if ring.site == site]
+        if contender is not None and contender.ground is not None and not own:
+            warnings.append(
+                Message("{site}: no circles, because of the terrain or of sites nearby that need less", site=site.name)
+            )
+        elif territories is not None and contender is not None:
             extent = territories.extent_km(contender, lambda point: layout.contains(_from_plane(layout, point)))
             if extent is None:
                 warnings.append(
                     Message("{site}: no circles, because sites nearby need less altitude everywhere", site=site.name)
                 )
             elif page.whole_area:
-                own = [ring for ring in rings if ring.site == site]
-                whole_area = _whole_area(layout, own, extent, page.language)
+                around = next(circle for circle in circles_for(site, settings) if circle.radius_km >= extent)
+                if not any(ring.circle.radius_km == around.radius_km and ring.shows_in(layout) for ring in own):
+                    whole_area = [
+                        _whole_area(around, settings, page.language, lowest_only=contender.ground is not None)
+                    ]
         if not _draw_site_name(canvas, layout, placer, site, [_name_row(site, settings), *whole_area]):
             warnings.append(Message("{site}: no room for its name, which may cover another label", site=site.name))
     return warnings
 
 
-def _share_ground(layout: Layout, sites: Sequence[LandingSite], settings: GlideSettings) -> Territories:
+def _share_ground(contenders: Iterable[Contender | None], settings: GlideSettings) -> Territories:
     # The lowest glide ratio is the cautious one, and a line can only be right for one of them.
-    contenders = [contender for site in sites if (contender := _contender(layout, site))]
-    return Territories(contenders, min(settings.glide_ratios), max(settings.radii_km))
+    return Territories([one for one in contenders if one], min(settings.glide_ratios), max(settings.radii_km))
 
 
-def _contender(layout: Layout, site: LandingSite) -> Contender | None:
+def _contender(layout: Layout, site: LandingSite, ground: Reach | None) -> Contender | None:
     if site.elevation_m is None:
         return None
-    return Contender(*_to_plane(layout, layout.from_geographic(site.lon, site.lat)), site.elevation_m)
+    x, y = layout.from_geographic(site.lon, site.lat)
+    # True north is up only in the middle of a projection.
+    north_x, north_y = layout.from_geographic(site.lon, site.lat + 0.01)
+    north = math.degrees(math.atan2(north_y - y, north_x - x))
+    return Contender(*_to_plane(layout, (x, y)), site.elevation_m, ground, north)
+
+
+def _owner(
+    layout: Layout, territories: Territories | None, contender: Contender | None
+) -> Callable[[tuple[float, float]], bool]:
+    """Tells which points of the page belong to a site."""
+    if territories is None or contender is None:
+        return lambda _: True
+    return lambda point: territories.owns(contender, _to_plane(layout, point))
 
 
 def _to_plane(layout: Layout, point: tuple[float, float]) -> tuple[float, float]:
@@ -476,35 +528,52 @@ def _from_plane(layout: Layout, point: tuple[float, float]) -> tuple[float, floa
     return point[0] * 1000 / layout.metres_per_point, point[1] * 1000 / layout.metres_per_point
 
 
-def _ring(layout: Layout, site: LandingSite, circle: Circle, territories: Territories | None) -> Ring:
+def _rings(
+    layout: Layout,
+    site: LandingSite,
+    circle: Circle,
+    ground: Reach | None,
+    owns: Callable[[tuple[float, float]], bool],
+) -> list[Ring]:
+    """A circle, in several parts where the ground does not allow the same glide ratios everywhere."""
     outline = circle_outline(site, circle.radius_km, CIRCLE_POINTS)[:-1]
     points = [layout.from_geographic(lon, lat) for lon, lat in outline]
-    contender = _contender(layout, site)
-    if territories is None or contender is None:
-        arcs = [list(range(len(points)))]
-    else:
-        arcs = runs([territories.owns(contender, _to_plane(layout, point)) for point in points])
-    return Ring(site, circle, layout.from_geographic(site.lon, site.lat), points, arcs)
+    centre = layout.from_geographic(site.lon, site.lat)
+    owned = [owns(point) for point in points]
+    if ground is None:
+        return [Ring(site, circle, centre, points, runs(owned))]
+    clear = [
+        tuple(ratio for ratio in circle.altitudes if ground.limits_km[ratio][index] >= circle.radius_km - 1e-6)
+        for index in range(len(points))
+    ]
+    shortest = SHORTEST_ARC_MM * mm * len(points) / (math.tau * math.dist(points[0], centre))
+    rings = []
+    for ratios in sorted(set(clear), key=len, reverse=True):
+        arcs = runs([one == ratios and own for one, own in zip(clear, owned, strict=True)])
+        arcs = [arc for arc in arcs if len(arc) >= shortest]
+        if ratios and arcs:
+            part = Circle(circle.radius_km, {ratio: circle.altitudes[ratio] for ratio in ratios})
+            rings.append(Ring(site, part, centre, points, arcs, partial=len(ratios) < len(circle.altitudes)))
+    return rings
 
 
 def _whole_area(
-    layout: Layout, rings: Sequence[Ring], extent_km: float, language: str
-) -> list[Sequence[tuple[str, Color]]]:
+    around: Circle, settings: GlideSettings, language: str, *, lowest_only: bool
+) -> Sequence[tuple[str, Color]]:
     """Row of altitudes good for all of a site's ground, when the circle around that ground is not on the map.
 
     Without them, the last circle drawn would be read for the ground outside it, which is too low.
+    The ground is shared at the lowest glide ratio: terrain can block the others in some of it.
     """
-    around = next(ring for ring in rings if ring.circle.radius_km >= extent_km)
-    if around.shows_in(layout):
-        return []
-    return [[(f"{TEXTS[language]['whole']}:", BLACK), *_altitudes(around.circle)]]
+    lowest = min(around.altitudes)
+    circle = Circle(around.radius_km, {lowest: around.altitudes[lowest]}) if lowest_only else around
+    return [(f"{TEXTS[language]['whole']}:", BLACK), *_altitudes(circle, settings)]
 
 
-def _altitudes(circle: Circle) -> list[tuple[str, Color]]:
-    return [
-        (f"{ratio:g}: {altitude}", colour)
-        for (ratio, altitude), colour in zip(circle.altitudes.items(), RATIO_COLOURS, strict=False)
-    ]
+def _altitudes(circle: Circle, settings: GlideSettings) -> list[tuple[str, Color]]:
+    # Each glide ratio keeps its colour where terrain blocks another one.
+    colours = dict(zip(settings.glide_ratios, RATIO_COLOURS, strict=False))
+    return [(f"{ratio:g}: {altitude}", colours[ratio]) for ratio, altitude in circle.altitudes.items()]
 
 
 def _draw_line(canvas: Canvas, points: Sequence[tuple[float, float]], *, closed: bool = False) -> None:
@@ -554,9 +623,11 @@ def _labels_beside(label: Label, gap: float) -> list[Label]:
     return [replace(label, x=label.x + right, y=label.y + up) for right, up in places]
 
 
-def _draw_circle_labels(canvas: Canvas, layout: Layout, placer: LabelPlacer, ring: Ring) -> bool:
+def _draw_circle_labels(
+    canvas: Canvas, layout: Layout, placer: LabelPlacer, ring: Ring, settings: GlideSettings
+) -> bool:
     """Write the altitudes once on the circle. False when a circle that needs them has no room."""
-    parts = _altitudes(ring.circle)
+    parts = _altitudes(ring.circle, settings)
     # A label longer than the radius would leave the circle at both ends:
     # put the altitudes above each other instead.
     rows = [parts] if _row_width(parts) <= ring.radius else [[part] for part in parts]
@@ -669,6 +740,9 @@ def _marked_point(layout: Layout, group: Sequence[tuple[Stretch, int]], settings
             ratio: settings.margin_m
             + max(stretch.line.needed_m(place, ratio) for stretch, _ in group for place in places)
             for ratio in settings.glide_ratios
+            # The line itself is only where the ground allows the lowest one.
+            if ratio == min(settings.glide_ratios)
+            or all(stretch.line.is_clear(place, ratio) for stretch, _ in group for place in places)
         },
     )
 
@@ -685,7 +759,8 @@ def _draw_marked_points(
     for point in points:
         rows = [
             [(f"{ratio:g}: {printed_altitude(altitude, settings.unit)}", colour)]
-            for (ratio, altitude), colour in zip(point.altitudes_m.items(), RATIO_COLOURS, strict=False)
+            for ratio, colour in zip(settings.glide_ratios, RATIO_COLOURS, strict=False)
+            if (altitude := point.altitudes_m.get(ratio)) is not None
         ]
         label = Label(rows, point.x, point.y, framed=True)
         free = [place for place in _labels_beside(label, POINT_GAP) if placer.fits(place, own_mark=(point.x, point.y))]
@@ -734,6 +809,7 @@ def _draw_legend(  # noqa: PLR0913, PLR0917  the legend explains everything on t
     page: PageSettings,
     colours: LineColours,
 ) -> None:
+    ground = page.ground
     texts = TEXTS[page.language]
     left, top = layout.left, layout.bottom - 5 * mm
     line = LEGEND_ROW
@@ -774,7 +850,12 @@ def _draw_legend(  # noqa: PLR0913, PLR0917  the legend explains everything on t
         (
             ("Helvetica", " ".join(reading)),
             *([("Helvetica", shared)] if shared else []),
-            (FONT, texts["warning"]),
+            *(
+                [("Helvetica", texts["ground"].format(clearance=ground.clearance_m, file=ground.name))]
+                if ground
+                else []
+            ),
+            (FONT, texts["warning with ground" if ground else "warning"]),
             ("Helvetica", chart),
             ("Helvetica", texts["sites"].format(sources=sources, date=page.created)),
         ),

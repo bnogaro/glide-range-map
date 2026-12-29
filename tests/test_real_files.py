@@ -1,4 +1,4 @@
-"""Checks on published files, pinned to fixed versions.
+"""Checks on published files, pinned to fixed versions where the publisher keeps them.
 
 The files are downloaded, not stored here, because they carry no licence.
 Run with: uv run pytest -m network
@@ -6,10 +6,13 @@ Run with: uv run pytest -m network
 
 import urllib.request
 from collections.abc import Callable
+from pathlib import Path
 
+import numpy as np
 import pytest
 
 from glide_range_map.sites import SiteFile, find_duplicates, read_sites
+from glide_range_map.terrain import Box, read_terrain
 
 type Download = Callable[[str], SiteFile]
 
@@ -19,6 +22,8 @@ FRANCE = (
     f"{RAW}/XCSoar/xcsoar-data-content/16b6d536cf55204725884f678e4e45c13c61ab7d"
     "/data/content/waypoint/country/FR-WPT-National-XCSoar.cup"
 )
+# XCSoar publishes only the current version.
+TERRAIN = "https://download.xcsoar.org/source/map/region/FRA_SW_HighRes.xcm"
 
 pytestmark = pytest.mark.network
 
@@ -55,3 +60,13 @@ def test_both_files_describe_the_same_fields(download: Download) -> None:
     differing = [p for p in pairs if (p.elevation_difference_m or 0) >= 20]
     assert len(pairs) == 131
     assert any("Nossage" in p.first.name for p in differing)
+
+
+def test_xcsoar_terrain(tmp_path: Path) -> None:
+    path = tmp_path / "terrain.xcm"
+    urllib.request.urlretrieve(TERRAIN, path)
+    terrain = read_terrain(path, Box(1.3, 43.0, 2.6, 43.8))
+    # Pic de Nore, 1211 m, and Montagne Noire airfield, 447 m.
+    summit, airfield = terrain.highest_m(np.array([2.4636, 1.98917]), np.array([43.4236, 43.40638]))
+    assert 1190 <= summit <= 1215
+    assert 435 <= airfield <= 465

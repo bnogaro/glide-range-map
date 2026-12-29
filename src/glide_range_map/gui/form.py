@@ -10,6 +10,7 @@ from glide_range_map.glide import GlideSettings, Unit, spaced_radii
 from glide_range_map.messages import Message
 from glide_range_map.render import PAPER_SIZES, TEXTS, PageSettings, Place
 from glide_range_map.sites import LandingSite, SiteFileError, SiteKind, add_sites, read_sites
+from glide_range_map.terrain import CLEARANCE_M, Ground
 
 from . import library
 
@@ -26,6 +27,9 @@ class Form:
     language: str = "fr"
     chart: str = ""
     site_files: list[str] = field(default_factory=list)
+    # An XCSoar map file, or nothing to ignore the terrain.
+    terrain: str = ""
+    clearance_m: float | None = CLEARANCE_M
     # A site, by its key, or a point clicked on the map: longitude and latitude. Neither means the first site.
     centre_site: str = ""
     centre_point: list[float] = field(default_factory=list)
@@ -60,7 +64,7 @@ class Form:
         if not isinstance(data, dict) or not data.keys() <= {f.name for f in fields(cls)}:
             raise ValueError(problem)
         for name, value in data.items():
-            emptied = value is None and name in {"largest_km", "margin_m"}
+            emptied = value is None and name in {"largest_km", "margin_m", "clearance_m"}
             if not (emptied or _same_type(value, getattr(form, name))):
                 raise ValueError(problem)
             setattr(form, name, value)
@@ -69,7 +73,8 @@ class Form:
         return form
 
     def _is_valid(self) -> bool:
-        numbers = [*self.centre_point, *self.glide_ratios, *self.elevations_m.values(), self.margin_m, self.largest_km]
+        numbers = [*self.centre_point, *self.glide_ratios, *self.elevations_m.values()]
+        numbers += [self.margin_m, self.largest_km, self.clearance_m]
         return (
             self.language in TEXTS
             and self.paper in PAPER_SIZES
@@ -97,6 +102,17 @@ class Form:
             unit=Unit.FEET if self.feet else Unit.METRES,
         )
 
+    def ground(self) -> Ground | None:
+        if not self.terrain:
+            return None
+        if self.clearance_m is None:
+            raise ValueError(Message("the clearance above the ground is missing"))
+        path = library.file_path(self.terrain)
+        # Never without it: circles that suddenly ignore the terrain would look just as right.
+        if not path.exists():
+            raise ValueError(Message("{file}: this file is missing, add it again", file=self.terrain))
+        return Ground(path, self.clearance_m)
+
     def page_settings(self, centre: LandingSite | Place) -> PageSettings:
         return PageSettings(
             centre=centre,
@@ -107,6 +123,7 @@ class Form:
             language=self.language,
             overlap=self.overlap,
             whole_area=self.whole_area and not self.overlap,
+            ground=self.ground(),
         )
 
     def centre(self, sites: list[LandingSite], sheet: ChartSheet) -> LandingSite | Place:

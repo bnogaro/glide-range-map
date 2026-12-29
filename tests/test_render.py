@@ -4,27 +4,33 @@ from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
+import numpy as np
 import pikepdf
 import pytest
 from reportlab.lib.units import mm
 from reportlab.pdfgen.canvas import Canvas
+from terrain_files import write_xcm
 
 from glide_range_map.charts import ChartSheet
-from glide_range_map.glide import GlideSettings, Unit, circle_outline, printed_altitude
+from glide_range_map.glide import GlideSettings, Unit, circle_outline, circles_for, printed_altitude
 from glide_range_map.render import (
     BLACK,
+    CIRCLE_POINTS,
     LINE_COLOURS,
+    POINTS_PER_DEGREE,
     Label,
     LabelPlacer,
     Layout,
     LineColours,
     PageSettings,
     Stretch,
+    _rings,
     marked_points,
     render_map,
     shared_stretches,
 )
 from glide_range_map.sites import LandingSite, SiteKind
+from glide_range_map.terrain import Ground, Reach
 from glide_range_map.territories import Contender, Point, Territories
 
 SITE = LandingSite("Montagne Noire", "LFMG", 43.40638, 1.98917, 447, SiteKind.PAVED_AIRFIELD, source="test.cup")
@@ -304,3 +310,85 @@ def test_shared_lines_say_the_altitude_to_change_site(chart: Path, tmp_path: Pat
     on_line = {int(m) for m in re.findall(r"10: (\d+)", texts[False])} - {1250, 1750, 2250, 2750}
     # 5.6 km from both, 447 m high, with a 300 m margin.
     assert on_line == {1310}
+
+
+@pytest.fixture
+def ridge(tmp_path: Path) -> Ground:
+    """A north-south ridge 9.8 km east of the site, low enough for glide ratio 10 and not for 20."""
+    heights = np.full((240, 320), 200)
+    heights[:, 204:206] = 1400
+    return Ground(write_xcm(tmp_path / "ridge.xcm", heights, 1.6, 43.7), 100)
+
+
+def test_terrain_cuts_circles_and_leaves_the_glide_ratio_that_works(chart: Path, tmp_path: Path, ridge: Ground) -> None:
+    page = replace(PAGE, language="en", ground=ridge)
+    output = tmp_path / "map.pdf"
+    assert render_map(chart, SHEET, [SITE], GlideSettings(), page, output) == []
+    text = drawn_text(output)
+    # Each circle behind the ridge is labelled twice: with both altitudes, and with the only one that works.
+    assert len(re.findall(r"10: 1750", text)) == 2
+    assert len(re.findall(r"20: 1250", text)) == 1
+    assert len(re.findall(r"10: 1250", text)) == 1
+    assert "within 100 m of the ground \\(ridge.xcm\\)" in text
+    assert "ignore terrain" not in text
+    # Dots for the part that is not good for every glide ratio.
+    assert "[1.5 2.5] 0 d" in text
+
+
+def test_circles_are_whole_or_cut_exactly_at_the_ridge(ridge: Ground) -> None:
+    settings = GlideSettings()
+    layout = Layout(PAGE, SHEET)
+    (reach,) = ridge.limits([SITE], settings, CIRCLE_POINTS).values()
+    circles = {circle.radius_km: circle for circle in circles_for(SITE, settings)}
+    near = _rings(layout, SITE, circles[5], reach, lambda _: True)
+    assert [ring.partial for ring in near] == [False]
+    assert near[0].is_whole(near[0].arcs[0])
+    both, one = _rings(layout, SITE, circles[15], reach, lambda _: True)
+    assert (both.partial, one.partial) == (False, True)
+    assert list(one.circle.altitudes) == [10]
+    (arc,) = one.arcs
+    east = CIRCLE_POINTS // 4
+    assert east in arc
+    # The ridge hides what is more than 9.6 km east: 50 degrees on both sides, on a circle of 15 km.
+    assert len(arc) / POINTS_PER_DEGREE == pytest.approx(100, abs=3)
+
+
+def test_terrain_everywhere_leaves_no_circles(chart: Path, tmp_path: Path) -> None:
+    ground = Ground(write_xcm(tmp_path / "high.xcm", np.full((240, 320), 2000), 1.6, 43.7), 100)
+    for overlap in (True, False):
+        page = replace(PAGE, ground=ground, overlap=overlap)
+        warnings = render_map(chart, SHEET, [SITE], GlideSettings(), page, tmp_path / "map.pdf")
+        assert [str(w) for w in warnings] == [
+            "Montagne Noire: no circles, because of the terrain or of sites nearby that need less"
+        ]
+
+
+def test_terrain_file_of_another_place(chart: Path, tmp_path: Path) -> None:
+    ground = Ground(write_xcm(tmp_path / "far.xcm", np.full((64, 64), 200), 6, 45), 100)
+    warnings = render_map(chart, SHEET, [SITE], GlideSettings(), replace(PAGE, ground=ground), tmp_path / "map.pdf")
+    assert "does not cover all of its circles" in warnings[0]
+
+
+def test_whole_area_with_terrain_gives_the_lowest_glide_ratio_only(chart: Path, tmp_path: Path) -> None:
+    ground = Ground(write_xcm(tmp_path / "flat.xcm", np.full((240, 320), 100), 1.6, 43.7), 100)
+    outline = circle_outline(SITE, 8, 6)[:-1]
+    around = [replace(SITE, name=f"N{n}", code="", lat=lat, lon=lon) for n, (lon, lat) in enumerate(outline)]
+    page = replace(PAGE, overlap=False, whole_area=True, ground=ground, scale=100_000)
+    output = tmp_path / "map.pdf"
+    render_map(chart, SHEET, [SITE, *around], GlideSettings(), page, output)
+    text = drawn_text(output)
+    assert "toute la zone:" in text
+    after = text[text.index("toute la zone:") :]
+    assert re.findall(r"(\d+): \d+", after)[0] == "10"
+    assert "20:" not in after[: after.index("BT") if "BT" in after else 200]
+
+
+def test_dots_leave_out_a_glide_ratio_that_the_terrain_blocks() -> None:
+    layout = Layout(PAGE, SHEET)
+    settings = GlideSettings()
+    # At glide ratio 20 the ground lets nobody reach the first site from more than 8 km.
+    reach = Reach({10: [20] * 4, 20: [8] * 4}, known=True)
+    sites = [Contender(35, 25, 300, reach), Contender(47, 25, 300)]
+    marks = marked_points(layout, shared_stretches(layout, Territories(sites, 10, 20), settings), settings)
+    # 6 km from both in the middle, and 20 km at the ends.
+    assert [list(marked.altitudes_m) for marked in marks] == [[10, 20], [10], [10]]
