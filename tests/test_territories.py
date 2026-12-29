@@ -105,3 +105,11 @@ def test_extent_covers_all_the_ground() -> None:
 )
 def test_runs_go_around_the_ring(kept: list[bool], expected: list[list[int]]) -> None:
     assert runs(kept) == expected
+
+
+def test_lines_that_meet_end_at_the_same_place() -> None:
+    lines = list(Territories([Contender(0, 0, 200), Contender(12, 0, 400), Contender(6, 10, 300)], 10, 20).lines())
+    assert len(lines) == 3
+    ends = [point for line in lines for point in (line.points[0], line.points[-1])]
+    # One end of each of the three lines.
+    assert any(sum(math.dist(one, other) < 0.01 for other in ends) == 3 for one in ends)

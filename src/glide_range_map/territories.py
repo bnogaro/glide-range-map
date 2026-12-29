@@ -7,6 +7,8 @@ from dataclasses import dataclass
 Point = tuple[float, float]
 
 BEARING_STEP_DEGREES = 0.5
+# Finds the end of a line to a thousandth of a step.
+END_HALVINGS = 10
 # Grid used to find how far a site's ground goes.
 DISTANCE_STEP_KM = 0.5
 GROUND_BEARINGS = 180
@@ -91,25 +93,49 @@ class Territories:
         if lead >= apart or apart >= 2 * self.reach_km:
             return
         towards_low = math.atan2(low.y - high.y, low.x - high.x)
+
+        def point_at(degrees: float) -> Point | None:
+            """The point of the line in this direction, if it is there that the two sites meet."""
+            angle = math.radians(degrees)
+            closing = apart * math.cos(angle) + lead
+            distance = (apart**2 - lead**2) / (2 * closing) if closing > 0 else math.inf
+            if distance + lead > self.reach_km:
+                return None
+            point = (
+                high.x + distance * math.cos(towards_low + angle),
+                high.y + distance * math.sin(towards_low + angle),
+            )
+            return point if self.owns(high, point) else None
+
         line: list[Point] = []
         steps = round(180 / BEARING_STEP_DEGREES)
         for step in range(-steps, steps + 1):
-            angle = math.radians(step * BEARING_STEP_DEGREES)
-            closing = apart * math.cos(angle) + lead
-            distance = (apart**2 - lead**2) / (2 * closing) if closing > 0 else math.inf
-            if distance + lead <= self.reach_km:
-                point = (
-                    high.x + distance * math.cos(towards_low + angle),
-                    high.y + distance * math.sin(towards_low + angle),
-                )
-                if self.owns(high, point):
-                    line.append(point)
-                    continue
-            if len(line) > 1:
+            degrees = step * BEARING_STEP_DEGREES
+            point = point_at(degrees)
+            if point:
+                if not line:
+                    line += _last_point(point_at, degrees, degrees - BEARING_STEP_DEGREES)
+                line.append(point)
+                continue
+            if line:
+                line += _last_point(point_at, degrees - BEARING_STEP_DEGREES, degrees)
                 yield line
             line = []
-        if len(line) > 1:
+        if line:
             yield line
+
+
+def _last_point(point_at: Callable[[float], Point | None], inside: float, outside: float) -> list[Point]:
+    """Where a line stops between two directions: a whole step can be several millimetres on paper."""
+    found: list[Point] = []
+    for _ in range(END_HALVINGS):
+        middle = (inside + outside) / 2
+        point = point_at(middle)
+        if point:
+            inside, found = middle, [point]
+        else:
+            outside = middle
+    return found
 
 
 def runs(kept: Sequence[bool]) -> list[list[int]]:
