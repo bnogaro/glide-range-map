@@ -24,7 +24,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           enable-cache: true
-      - run: uv sync --locked
+      - run: uv sync --locked --extra gui  # the interface's dependencies are audited too
       - name: Audit dependencies (pip-audit)
         # the project itself is the local editable install, not a PyPI release, so skip it
         # CVE-2026-137940: Pillow crashes in ImageMath, which nothing here calls, and has no fixed release yet. Remove

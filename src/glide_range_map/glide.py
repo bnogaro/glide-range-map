@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
 
+from .messages import Message
 from .sites import METRES_PER_FOOT, WGS84, LandingSite
 
 
@@ -31,17 +32,17 @@ class GlideSettings:
 
     def __post_init__(self) -> None:
         for label, values in (
-            ("circle radius", self.radii_km),
-            ("glide ratio", self.glide_ratios),
+            (Message("circle radius"), self.radii_km),
+            (Message("glide ratio"), self.glide_ratios),
         ):
             if not values:
-                msg = f"at least one {label} is needed"
+                msg = Message("at least one {label} is needed", label=label)
                 raise ValueError(msg)
             if not all(math.isfinite(v) and v > 0 for v in values):
-                msg = f"every {label} must be above zero"
+                msg = Message("every {label} must be above zero", label=label)
                 raise ValueError(msg)
         if not (math.isfinite(self.margin_m) and self.margin_m >= 0):
-            msg = "the margin cannot be negative"
+            msg = Message("the margin cannot be negative")
             raise ValueError(msg)
 
 
@@ -55,7 +56,7 @@ class Circle:
 def spaced_radii(spacing_km: float, largest_km: float) -> tuple[float, ...]:
     """Radii at a regular spacing, up to and including the largest."""
     if not (0 < spacing_km <= largest_km < math.inf):
-        msg = "the spacing must be above zero and within the largest circle"
+        msg = Message("the spacing must be above zero and within the largest circle")
         raise ValueError(msg)
     count = math.floor(largest_km / spacing_km + 1e-9)
     return tuple(spacing_km * n for n in range(1, count + 1))

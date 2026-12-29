@@ -1,7 +1,7 @@
 .PHONY: dev lint format test test-network audit build
 
 dev:
-	uv sync
+	uv sync --extra gui
 	uv run prek install
 
 lint:

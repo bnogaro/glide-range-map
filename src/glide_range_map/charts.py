@@ -3,15 +3,23 @@
 import hashlib
 from dataclasses import dataclass
 from datetime import date
+from functools import cache
 from pathlib import Path
 
 from pyproj import Transformer
+
+from .messages import Message
 
 METRES_PER_POINT = 0.0254 / 72
 
 
 class ChartError(ValueError):
     """The chart file cannot be used."""
+
+
+@cache
+def _transformer(crs: str) -> Transformer:
+    return Transformer.from_crs("EPSG:4326", crs, always_xy=True)
 
 
 @dataclass(frozen=True)
@@ -45,8 +53,13 @@ class ChartSheet:
             self.north,
         )
 
+    def shows(self, lon: float, lat: float) -> bool:
+        west, south, east, north = self.bounds
+        x, y = self.transformer().transform(lon, lat)
+        return west <= x <= east and south <= y <= north
+
     def transformer(self) -> Transformer:
-        return Transformer.from_crs("EPSG:4326", self.crs, always_xy=True)
+        return _transformer(self.crs)
 
 
 # The hash of a public file, not a secret.
@@ -83,5 +96,7 @@ def identify_chart(path: str | Path) -> ChartSheet:
         return KNOWN_SHEETS[digest]
     except KeyError:
         known = "; ".join(sheet.title for sheet in KNOWN_SHEETS.values())
-        msg = f"{path.name}: this chart or edition has not been positioned yet (known: {known})"
+        msg = Message(
+            "{file}: this chart or edition has not been positioned yet (known: {known})", file=path.name, known=known
+        )
         raise ChartError(msg) from None
