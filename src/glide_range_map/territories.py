@@ -69,19 +69,25 @@ class Territories:
     glide_ratio: float
     # Radius of the largest circle: a site does not compete further away, where its map says nothing.
     reach_km: float
+    # Higher ones, for places that no site can be reached from at the first. A higher path can enter airspace.
+    more_ratios: Sequence[float] = ()
 
     def owns(self, site: Contender, point: Point) -> bool:
         """Whether this site can be reached, and no other one from a lower altitude."""
-        if not site.is_clear(point, self.glide_ratio):
-            return False
-        needed = site.needed_m(point, self.glide_ratio) - TOLERANCE_M
-        return not any(
-            other.needed_m(point, self.glide_ratio) < needed
-            and other.distance(point) <= self.reach_km
-            and other.is_clear(point, self.glide_ratio)
-            for other in self.contenders
-            if other != site
-        )
+        for ratio in (self.glide_ratio, *self.more_ratios):
+            clear = site.is_clear(point, ratio)
+            needed = site.needed_m(point, ratio) - TOLERANCE_M if clear else math.inf
+            if any(
+                other.needed_m(point, ratio) < needed
+                and other.distance(point) <= self.reach_km
+                and other.is_clear(point, ratio)
+                for other in self.contenders
+                if other != site
+            ):
+                return False
+            if clear:
+                return True
+        return False
 
     def extent_km(self, site: Contender, on_map: Callable[[Point], bool]) -> float | None:
         """Distance that all of a site's ground on the map is within, or None when it has none.

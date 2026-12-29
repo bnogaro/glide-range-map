@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
+from .airspace import ALLOWED, GROUPS, Airspace, read_airspace
 from .charts import identify_chart
 from .glide import GlideSettings, Unit, circles_for, spaced_radii
 from .render import PAPER_SIZES, TEXTS, PageSettings, render_map
@@ -45,12 +46,27 @@ def main(argv: Sequence[str] | None = None) -> int:
     chart.add_argument(
         "--clearance", type=float, default=CLEARANCE_M, help="metres above the terrain (default: %(default)s)"
     )
+    chart.add_argument(
+        "--airspace", help="OpenAir file, to cut the circles where the glide enters blocked airspace; needs --terrain"
+    )
+    chart.add_argument(
+        "--allow",
+        nargs="+",
+        choices=GROUPS,
+        default=ALLOWED,
+        metavar="CLASS",
+        help=f"airspace to fly in, among {', '.join(GROUPS)} (default: {' '.join(ALLOWED)})",
+    )
+    chart.add_argument("--allow-zone", nargs="+", default=(), metavar="NAME", help="zones allowed one by one")
+    chart.add_argument("--qnh", type=float, default=1013, help="hPa, for flight levels (default: %(default)s)")
     chart.add_argument("--language", choices=TEXTS, default="fr", help="language of the legend")
     args = parser.parse_args(argv)
     if args.whole_area and not args.no_overlap:
         parser.error("--whole-area only works with --no-overlap")
     if args.terrain and not args.chart:
         parser.error("--terrain only works with --chart")
+    if args.airspace and not args.terrain:
+        parser.error("--airspace needs --terrain, because some of its limits are heights above the ground")
 
     try:
         settings = GlideSettings(
@@ -89,11 +105,22 @@ def _write_map(args: argparse.Namespace, sites: Sequence[LandingSite], settings:
         language=args.language,
         overlap=not args.no_overlap,
         whole_area=args.whole_area,
-        ground=Ground(Path(args.terrain), args.clearance) if args.terrain else None,
+        ground=Ground(Path(args.terrain), args.clearance, _airspace(args)) if args.terrain else None,
     )
     for warning in render_map(args.chart, sheet, sites, settings, page, args.output):
         _note(f"Warning: {warning}")
     print(f"{args.output} written: print it at 100%, without fitting it to the page")
+
+
+def _airspace(args: argparse.Namespace) -> Airspace | None:
+    if not args.airspace:
+        return None
+    # A mistyped name would leave its zone blocked without a word.
+    unknown = set(args.allow_zone) - {zone.name for zone in read_airspace(args.airspace)}
+    if unknown:
+        msg = f"{args.airspace}: no zone named {', '.join(sorted(unknown))}"
+        raise ValueError(msg)
+    return Airspace(Path(args.airspace), frozenset(args.allow), frozenset(args.allow_zone), args.qnh)
 
 
 def _matches(site: LandingSite, text: str) -> bool:

@@ -39,6 +39,34 @@ FRENCH = {
     "{site}: no circles, because of the terrain or of sites nearby that need less": (
         "{site} : pas de cercles, à cause du relief ou de terrains voisins qui demandent moins"
     ),
+    "Add the airspace (OpenAir, TXT)": "Ajouter les espaces aériens (OpenAir, TXT)",
+    "Airspace: {name}": "Espaces aériens : {name}",
+    "Airspace": "Espaces aériens",
+    "Circles stop where the glide would enter anything else than:": (
+        "Les cercles s'arrêtent où le vol entrerait dans autre chose que :"
+    ),
+    "Class {letter}": "Classe {letter}",
+    "RMZ (radio)": "RMZ (radio)",
+    "TMZ (transponder)": "TMZ (transpondeur)",
+    "Parachuting and aerobatics": "Parachutage et voltige",
+    "Glider sectors (club agreement)": "Secteurs vol à voile (accord du club)",
+    "Danger areas (D)": "Zones dangereuses (D)",
+    "Zones allowed one by one": "Zones autorisées une par une",
+    "Pressure (QNH, hPa), for flight levels": "Pression (QNH, hPa), pour les niveaux de vol",
+    "the pressure is missing": "la pression manque",
+    "the pressure must be between {lowest} and {highest} hPa": "la pression doit être entre {lowest} et {highest} hPa",
+    "the airspace needs the terrain too: add an XCSoar map (XCM)": (
+        "les espaces aériens demandent aussi le relief : ajoutez une carte XCSoar (XCM)"
+    ),
+    "{file}: the zone before line {number} cannot be read": (
+        "{file} : la zone avant la ligne {number} n'est pas lisible"
+    ),
+    "{file}: no airspace found, choose a file in the OpenAir format": (
+        "{file} : aucun espace aérien trouvé, choisissez un fichier au format OpenAir"
+    ),
+    "{site}: no circles. Blocked airspace close to it: {zones}": (
+        "{site} : pas de cercles. Espaces aériens non autorisés à proximité : {zones}"
+    ),
     "Margin above the field (m)": "Marge au-dessus du terrain (m)",
     "Metres": "Mètres",
     "Feet": "Pieds",
