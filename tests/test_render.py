@@ -1,3 +1,5 @@
+import math
+import re
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
@@ -7,10 +9,11 @@ import pytest
 from reportlab.lib.units import mm
 from reportlab.pdfgen.canvas import Canvas
 
-from glide_range_map.charts import ChartSheet
+from glide_range_map.charts import METRES_PER_POINT, ChartSheet
 from glide_range_map.glide import GlideSettings, Unit, circle_outline
-from glide_range_map.render import BLACK, Label, LabelPlacer, Layout, PageSettings, render_map
+from glide_range_map.render import BLACK, Label, LabelPlacer, Layout, PageSettings, line_label, paths_on_map, render_map
 from glide_range_map.sites import LandingSite, SiteKind
+from glide_range_map.territories import Contender, Territories
 
 SITE = LandingSite("Montagne Noire", "LFMG", 43.40638, 1.98917, 447, SiteKind.PAVED_AIRFIELD, source="test.cup")
 SHEET = ChartSheet(
@@ -189,3 +192,43 @@ def test_names_of_close_sites_do_not_hide_each_other(chart: Path, tmp_path: Path
     output = tmp_path / "map.pdf"
     assert not any("name" in w for w in render_map(chart, SHEET, close[:2], GlideSettings(), PAGE, output))
     assert any("no room for its name" in w for w in render_map(chart, SHEET, close, GlideSettings(), PAGE, output))
+
+
+def test_altitudes_on_a_shared_line_reach_both_sites_from_all_of_the_label() -> None:
+    settings = GlideSettings()
+    layout = Layout(PAGE, SHEET)
+    # 12 km apart, with one 200 m higher: a line that bends.
+    line = max(
+        Territories([Contender(35, 25, 200), Contender(47, 25, 400)], 10, 20).lines(), key=lambda s: len(s.points)
+    )
+    (path,) = paths_on_map(layout, line)
+    labels = [(spot, line_label(layout, line, path, spot, settings)) for spot in range(0, len(path), 5)]
+    written = [(spot, label) for spot, label in labels if label]
+    # Not at the ends, where it would stick out of the line.
+    assert labels[0][1] is None
+    assert len(written) > 5
+    for spot, label in written:
+        half_km = label.width / 2 * METRES_PER_POINT * PAGE.scale / 1000
+        hidden = [point for point in path if math.dist(point, path[spot]) <= half_km]
+        for ratio, (text, _) in zip(settings.glide_ratios, label.rows[0], strict=True):
+            altitude = int(text.split(": ")[1])
+            for site in line.sites:
+                assert all(altitude >= site.needed_m(point, ratio) + settings.margin_m for point in hidden)
+
+
+def test_shared_lines_say_the_altitude_to_change_site(chart: Path, tmp_path: Path) -> None:
+    neighbour = replace(SITE, name="Neighbour", code="", lat=SITE.lat + 0.09)
+    texts = {}
+    for overlap in (True, False):
+        output = tmp_path / f"{overlap}.pdf"
+        render_map(
+            chart, SHEET, [SITE, neighbour], GlideSettings(), replace(PAGE, language="en", overlap=overlap), output
+        )
+        texts[overlap] = drawn_text(output)
+    assert "Framed" in texts[False]
+    assert "Framed" not in texts[True]
+    # The circles have 1250, 1750, 2250 and 2750 m, so any other altitude is on the line.
+    on_line = {int(m) for m in re.findall(r"10: (\d+)", texts[False])} - {1250, 1750, 2250, 2750}
+    assert on_line
+    # 5 km from both, 447 m high, with a 300 m margin.
+    assert min(on_line) >= 1250

@@ -6,6 +6,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
+from itertools import groupby, pairwise
 from pathlib import Path
 
 import pikepdf
@@ -17,10 +18,10 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen.canvas import Canvas
 
 from .charts import METRES_PER_POINT, ChartSheet
-from .glide import Circle, GlideSettings, circle_outline, circles_for
+from .glide import Circle, GlideSettings, circle_outline, circles_for, printed_altitude
 from .messages import Message
 from .sites import LandingSite, SiteKind
-from .territories import Contender, Territories, runs
+from .territories import Contender, Point, SharedLine, Territories, runs
 
 PAPER_SIZES = {"a4": (210 * mm, 297 * mm), "a3": (297 * mm, 420 * mm)}
 PAGE_MARGIN = 8 * mm
@@ -45,6 +46,8 @@ CIRCLE_LABEL_STEP_DEGREES = 15
 ARC_LABEL_STEP_DEGREES = 5
 # An arc shorter than this many labels may go without one.
 SHORT_ARC_LABELS = 2
+# Between the labels of a line shared by two sites.
+LINE_LABEL_SPACING_MM = 50
 
 # Circles are cut at one of their points, so these are close together: 0.35 mm for 20 km at 1:250 000.
 POINTS_PER_DEGREE = 4
@@ -57,6 +60,8 @@ TEXTS = {
         "altitude": "Altitude minimale sur chaque cercle, en {unit} (QNH) :",
         "between": "Entre deux cercles, lire le cercle extérieur.",
         "line": "Tirets : même altitude pour les deux terrains (finesse {ratio:g}).",
+        "switch": "Altitude encadrée : à cet endroit, elle permet de rejoindre l'un ou l'autre. "
+        "Entre deux, lire la plus haute ; au-delà, il faut plus haut.",
         "whole": "toute la zone",
         "beyond": "Au-delà du dernier cercle visible, il faut plus haut.",
         "margin": "Marge de {margin:g} m au-dessus du terrain. Cercles à {radii} km.",
@@ -72,6 +77,8 @@ TEXTS = {
         "altitude": "Lowest altitude on each circle, in {unit} (QNH):",
         "between": "Between two circles, read the outer one.",
         "line": "Dashes: both fields need the same altitude (glide ratio {ratio:g}).",
+        "switch": "Framed altitude: from there, it is enough to reach either field. "
+        "Between two, read the higher; beyond them, more is needed.",
         "whole": "whole area",
         "beyond": "Beyond the last visible circle, more altitude is needed.",
         "margin": "Margin of {margin:g} m above the field. Circles at {radii} km.",
@@ -171,6 +178,7 @@ class Label:
     x: float
     y: float
     angle: float = 0
+    framed: bool = False
 
     @property
     def width(self) -> float:
@@ -193,13 +201,15 @@ class Label:
         canvas.translate(self.x, self.y)
         canvas.rotate(self.angle)
         canvas.setFillColor(LABEL_BACKGROUND)
+        canvas.setStrokeColor(BLACK)
+        canvas.setLineWidth(0.8)
         canvas.roundRect(
             -self.width / 2 - LABEL_PADDING,
             -self.height / 2 - LABEL_PADDING / 2,
             self.width + 2 * LABEL_PADDING,
             self.height + LABEL_PADDING,
             2,
-            stroke=0,
+            stroke=int(self.framed),
             fill=1,
         )
         canvas.setFont(FONT, LABEL_SIZE)
@@ -313,7 +323,7 @@ def _draw_sites(
         canvas.setStrokeColor(line_colour)
         canvas.setDash([] if line_colour is HALO else [5, 3])
         for line in lines:
-            _draw_line(canvas, [_from_plane(layout, point) for point in line])
+            _draw_line(canvas, [_from_plane(layout, point) for point in line.points])
         canvas.setDash([])
 
     placer = LabelPlacer(layout)
@@ -328,6 +338,9 @@ def _draw_sites(
         for ring in sorted(rings, key=lambda ring: ring.circle.radius_km)
         if not _draw_circle_labels(canvas, layout, placer, ring)
     ]
+    # Last, because the circles are needed on every map.
+    for line in lines:
+        _draw_line_labels(canvas, placer, line, settings)
     canvas.restoreState()
     canvas.setStrokeColor(BLACK)
     canvas.setLineWidth(0.8)
@@ -508,6 +521,71 @@ def _label_on(ring: Ring, index: int, rows: Sequence[Sequence[tuple[str, Color]]
     return Label(rows, x, y, (angle + 90) % 180 - 90)
 
 
+def _draw_line_labels(canvas: Canvas, placer: LabelPlacer, line: SharedLine, settings: GlideSettings) -> None:
+    """Write along a line the altitude to be at there to reach either of its two sites.
+
+    It is lowest between the sites and grows on both sides, so one label is not enough for a long line.
+    """
+    layout = placer.layout
+    for path in paths_on_map(layout, line):
+        needed = [line.needed_m(point, min(settings.glide_ratios)) for point in path]
+        lowest = needed.index(min(needed))
+        # From the lowest point outwards.
+        spots = sorted(range(len(path)), key=lambda index: abs(index - lowest))
+        written: list[int] = []
+        for spot in spots:
+            if any(abs(spot - other) < LINE_LABEL_SPACING_MM for other in written):
+                continue
+            label = line_label(layout, line, path, spot, settings)
+            if label and placer.fits(label):
+                label.draw(canvas)
+                placer.take(label)
+                written.append(spot)
+
+
+def paths_on_map(layout: Layout, line: SharedLine) -> list[list[Point]]:
+    """The stretches of a line that the map shows, as one point per millimetre of paper."""
+    step_km = mm * layout.metres_per_point / 1000
+    path: list[Point] = [line.points[0]]
+    for start, end in pairwise(line.points):
+        count = math.ceil(math.dist(start, end) / step_km)
+        path += [
+            (start[0] + (end[0] - start[0]) * n / count, start[1] + (end[1] - start[1]) * n / count)
+            for n in range(1, count + 1)
+        ]
+    # The first of these points are closer together than 1 mm where the line bends.
+    even = [path[0]]
+    for point in path:
+        if math.dist(even[-1], point) >= step_km * (1 - 1e-6):
+            even.append(point)
+    shown = [layout.contains(_from_plane(layout, point)) for point in even]
+    stretches = [list(group) for on, group in groupby(range(len(even)), key=shown.__getitem__) if on]
+    return [[even[index] for index in stretch] for stretch in stretches]
+
+
+def line_label(
+    layout: Layout, line: SharedLine, path: Sequence[Point], spot: int, settings: GlideSettings
+) -> Label | None:
+    """The label centred on a spot, or None where the line is too short to hold it."""
+
+    def row(points: Sequence[Point]) -> list[tuple[str, Color]]:
+        return [
+            (f"{ratio:g}: {printed_altitude(settings.margin_m + highest, settings.unit)}", colour)
+            for ratio, colour in zip(settings.glide_ratios, RATIO_COLOURS, strict=False)
+            for highest in [max(line.needed_m(point, ratio) for point in points)]
+        ]
+
+    half = math.ceil(_row_width(row([path[spot]])) / 2 / mm)
+    if spot < half or spot + half >= len(path):
+        return None
+    # Good for all of the line that the label hides, not only for its middle.
+    covered = path[spot - half : spot + half + 1]
+    x, y = _from_plane(layout, path[spot])
+    (x0, y0), (x1, y1) = (_from_plane(layout, point) for point in (covered[0], covered[-1]))
+    angle = math.degrees(math.atan2(y1 - y0, x1 - x0))
+    return Label([row(covered)], x, y, (angle + 90) % 180 - 90, framed=True)
+
+
 def _title(page: PageSettings) -> str:
     return " - ".join(filter(None, (TEXTS[page.language]["title"], page.centre.name)))
 
@@ -522,7 +600,7 @@ def _draw_legend(
 ) -> None:
     texts = TEXTS[page.language]
     left, top = layout.left, layout.bottom - 5 * mm
-    line = 4 * mm
+    line = 3.6 * mm
 
     canvas.setFillColor(BLACK)
     canvas.setFont(FONT, 11)
@@ -544,11 +622,12 @@ def _draw_legend(
     radii = ", ".join(f"{radius:g}" for radius in sorted(settings.radii_km))
     margin = texts["margin"].format(margin=settings.margin_m, radii=radii)
     reading = [margin, texts["between"]]
+    shared: list[str] = []
     if not page.overlap:
         # Ground can be left outside the last circle that shows, and its altitude is too low there.
         if not page.whole_area:
             reading.append(texts["beyond"])
-        reading.append(texts["line"].format(ratio=min(settings.glide_ratios)))
+        shared = [texts["line"].format(ratio=min(settings.glide_ratios)), texts["switch"]]
     chart = texts["chart" if sheet.valid_from else "placed"].format(
         credit=sheet.credit, title=sheet.title, date=sheet.valid_from
     )
@@ -556,6 +635,7 @@ def _draw_legend(
     for number, (font, text) in enumerate(
         (
             ("Helvetica", " ".join(reading)),
+            *([("Helvetica", " ".join(shared))] if shared else []),
             (FONT, texts["warning"]),
             ("Helvetica", chart),
             ("Helvetica", texts["sites"].format(sources=sources, date=page.created)),

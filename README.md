@@ -75,7 +75,10 @@ be wrong: place it in the browser instead. Leaving out `--site` draws every site
 With several sites, add `--no-overlap` to keep the map readable. Each place
 then belongs to the site that needs the least altitude there, and dashed lines
 show where two sites need the same altitude. Those lines depend on the glide
-ratio, so they are drawn for the lowest one you print. Beyond the last
+ratio, so they are drawn for the lowest one you print. The framed altitudes on
+them are for changing your mind: at that place, they are enough to reach either
+of the two sites. For the other glide ratios, where the two sites do not need
+the same, the higher altitude is written. Beyond the last
 visible circle of a site, more altitude is needed than that circle says: add
 `--whole-area` to write beside its name the altitude good for all of the
 ground left to it. A site beyond the largest

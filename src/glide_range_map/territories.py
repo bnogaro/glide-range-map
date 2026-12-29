@@ -25,6 +25,25 @@ class Contender:
     def distance(self, point: Point) -> float:
         return math.hypot(point[0] - self.x, point[1] - self.y)
 
+    def needed_m(self, point: Point, glide_ratio: float) -> float:
+        """Altitude to reach the site from a point, before the margin."""
+        return self.elevation_m + 1000 * self.distance(point) / glide_ratio
+
+
+@dataclass(frozen=True)
+class SharedLine:
+    """A line where two sites need the same altitude."""
+
+    sites: tuple[Contender, Contender]
+    points: Sequence[Point]
+
+    def needed_m(self, point: Point, glide_ratio: float) -> float:
+        """Altitude to reach either site from a point, before the margin.
+
+        At the glide ratio of the line both need the same. At another one, this is the higher of the two.
+        """
+        return max(site.needed_m(point, glide_ratio) for site in self.sites)
+
 
 @dataclass(frozen=True)
 class Territories:
@@ -35,9 +54,9 @@ class Territories:
 
     def owns(self, site: Contender, point: Point) -> bool:
         """Whether no other site needs less altitude than this one."""
-        needed = self._needed(site, point) - TOLERANCE_M
+        needed = site.needed_m(point, self.glide_ratio) - TOLERANCE_M
         return all(
-            needed <= self._needed(other, point)
+            needed <= other.needed_m(point, self.glide_ratio)
             for other in self.contenders
             if other != site and other.distance(point) <= self.reach_km
         )
@@ -57,17 +76,14 @@ class Territories:
                     return min(distance + DISTANCE_STEP_KM, self.reach_km)
         return None
 
-    def lines(self) -> Iterator[list[Point]]:
+    def lines(self) -> Iterator[SharedLine]:
         """Lines where two sites need the same altitude, and no other site needs less."""
         for number, one in enumerate(self.contenders):
             for other in self.contenders[number + 1 :]:
                 low, high = sorted((one, other), key=lambda site: site.elevation_m)
-                yield from self._shared_lines(low, high)
+                yield from (SharedLine((low, high), points) for points in self._shared_points(low, high))
 
-    def _needed(self, site: Contender, point: Point) -> float:
-        return site.elevation_m + 1000 * site.distance(point) / self.glide_ratio
-
-    def _shared_lines(self, low: Contender, high: Contender) -> Iterator[list[Point]]:
+    def _shared_points(self, low: Contender, high: Contender) -> Iterator[list[Point]]:
         """Walk around the higher site. The line is a hyperbola, bent around that site."""
         apart = low.distance((high.x, high.y))
         # How much further the glider can be from the lower site at the same altitude.
