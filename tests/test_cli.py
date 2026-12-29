@@ -1,8 +1,10 @@
 import hashlib
 from pathlib import Path
 
+import numpy as np
 import pytest
 from reportlab.pdfgen.canvas import Canvas
+from terrain_files import write_xcm
 
 from glide_range_map.charts import KNOWN_SHEETS
 from glide_range_map.cli import main
@@ -88,3 +90,20 @@ def test_whole_area_needs_the_split_display(capsys: pytest.CaptureFixture[str]) 
     with pytest.raises(SystemExit):
         main([SAMPLE, "--whole-area"])
     assert "only works with --no-overlap" in capsys.readouterr().err
+
+
+def test_map_with_terrain(chart: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    terrain = write_xcm(tmp_path / "flat.xcm", np.full((64, 64), 100), 5, 45)
+    output = tmp_path / "map.pdf"
+    options = ["--chart", chart, "--terrain", str(terrain), "--output", str(output)]
+    assert main([SAMPLE, *options]) == 0
+    assert output.exists()
+    assert main([SAMPLE, *options, "--clearance", "400"]) == 1
+    assert "between zero and the margin" in capsys.readouterr().err
+
+
+def test_terrain_needs_a_map(capsys: pytest.CaptureFixture[str]) -> None:
+    # Altitudes printed as text would ignore it.
+    with pytest.raises(SystemExit):
+        main([SAMPLE, "--terrain", "map.xcm"])
+    assert "only works with --chart" in capsys.readouterr().err

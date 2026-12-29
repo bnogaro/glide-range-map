@@ -4,11 +4,13 @@ import argparse
 import sys
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from pathlib import Path
 
 from .charts import identify_chart
 from .glide import GlideSettings, Unit, circles_for, spaced_radii
 from .render import PAPER_SIZES, TEXTS, PageSettings, render_map
 from .sites import LandingSite, SiteFileError, add_sites, read_sites
+from .terrain import CLEARANCE_M, Ground
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -37,10 +39,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="with --no-overlap, write beside a site the altitude good for all of its ground",
     )
+    chart.add_argument(
+        "--terrain", help="XCSoar map file (.xcm), to cut the circles where the terrain blocks the glide"
+    )
+    chart.add_argument(
+        "--clearance", type=float, default=CLEARANCE_M, help="metres above the terrain (default: %(default)s)"
+    )
     chart.add_argument("--language", choices=TEXTS, default="fr", help="language of the legend")
     args = parser.parse_args(argv)
     if args.whole_area and not args.no_overlap:
         parser.error("--whole-area only works with --no-overlap")
+    if args.terrain and not args.chart:
+        parser.error("--terrain only works with --chart")
 
     try:
         settings = GlideSettings(
@@ -79,6 +89,7 @@ def _write_map(args: argparse.Namespace, sites: Sequence[LandingSite], settings:
         language=args.language,
         overlap=not args.no_overlap,
         whole_area=args.whole_area,
+        ground=Ground(Path(args.terrain), args.clearance) if args.terrain else None,
     )
     for warning in render_map(args.chart, sheet, sites, settings, page, args.output):
         _note(f"Warning: {warning}")

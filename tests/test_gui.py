@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pikepdf
 import pytest
 
@@ -19,6 +20,7 @@ from nicegui.elements.upload_files import SmallFileUpload
 from nicegui.testing.user import User
 from nicegui.testing.user_simulation import user_simulation
 from reportlab.pdfgen.canvas import Canvas
+from terrain_files import write_xcm
 
 import glide_range_map.gui
 import glide_range_map.gui.app
@@ -188,6 +190,33 @@ async def test_a_wrong_setting_blocks_the_download(user: User, ready: Form) -> N
     element(user, "margin").value = 300
     await until(lambda: element(user, "download").enabled)
     await user.should_not_see("the margin is missing")
+
+
+async def test_terrain_can_be_added_and_removed(user: User, ready: Form, tmp_path: Path) -> None:
+    library.write_last(ready.save())
+    await user.open("/")
+    await user.should_see(marker="picture", retries=100)
+    await upload(user, "terrain", "map.xcm", b"hello")
+    await user.should_see("map.xcm: no terrain found", retries=30)
+    ground = write_xcm(tmp_path / "ground.xcm", np.full((240, 320), 2000), 1.6, 43.7)
+    await upload(user, "terrain", "ground.xcm", ground.read_bytes())
+    await user.should_see("Terrain: ground.xcm", retries=30)
+    await user.should_see("no circles, because of the terrain", retries=100)
+    element(user, "clearance").value = 500
+    await user.should_see("must be between zero and the margin", retries=50)
+    assert not element(user, "download").enabled
+    element(user, "clearance").value = None
+    await user.should_see("the clearance above the ground is missing", retries=50)
+    user.find(marker="remove-ground.xcm").click()
+    await until(lambda: element(user, "download").enabled)
+    assert not saved().terrain
+    await user.should_not_see("no circles, because of the terrain")
+
+
+def test_a_missing_terrain_file_is_never_ignored(ready: Form, tmp_path: Path) -> None:
+    ready.terrain = "gone.xcm"
+    with pytest.raises(ValueError, match=r"gone.xcm: this file is missing"):
+        draw(ready, tmp_path, 1)
 
 
 async def test_a_click_on_the_map_centres_it_there(user: User, ready: Form) -> None:

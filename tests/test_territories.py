@@ -1,7 +1,9 @@
 import math
+from dataclasses import replace
 
 import pytest
 
+from glide_range_map.terrain import Reach
 from glide_range_map.territories import Contender, Point, Territories, runs
 
 # Sisteron and Nossage, the example of the spec.
@@ -113,3 +115,33 @@ def test_lines_that_meet_end_at_the_same_place() -> None:
     ends = [point for line in lines for point in (line.points[0], line.points[-1])]
     # One end of each of the three lines.
     assert any(sum(math.dist(one, other) < 0.01 for other in ends) == 3 for one in ends)
+
+
+def east_blocked(from_km: float) -> Reach:
+    """Free to 20 km everywhere, but not towards the east."""
+    return Reach({10: [20 if abs(bearing - 90) > 45 else from_km for bearing in range(360)]}, known=True)
+
+
+def test_ground_goes_to_the_site_that_terrain_does_not_block() -> None:
+    blocked = replace(SISTERON, ground=east_blocked(4))
+    ground = Territories([blocked, NOSSAGE], 10, 20)
+    assert ground.owns(blocked, (3.9, 0))
+    assert not ground.owns(NOSSAGE, (3.9, 0))
+    # Behind the ridge, only the other site is left, though it needs more altitude.
+    assert not ground.owns(blocked, (4.1, 0))
+    assert ground.owns(NOSSAGE, (4.1, 0))
+    assert not [point for line in ground.lines() for point in line.points if abs(point[1]) < 1]
+
+
+def test_bearings_follow_true_north() -> None:
+    # With north to the left of the plane, east is up.
+    turned = replace(SISTERON, ground=east_blocked(4), north=180)
+    assert turned.is_clear((10, 0), 10)
+    assert not turned.is_clear((0, 10), 10)
+
+
+def test_shared_line_blocked_at_one_glide_ratio() -> None:
+    reach = Reach({10: [20] * 4, 20: [5] * 4}, known=True)
+    (line,) = Territories([replace(SISTERON, ground=reach), NOSSAGE], 10, 20).lines()
+    assert line.is_clear((8.2, 0), 10)
+    assert not line.is_clear((8.2, 0), 20)

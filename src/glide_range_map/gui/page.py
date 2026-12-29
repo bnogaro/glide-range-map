@@ -22,6 +22,7 @@ from glide_range_map.charts import UnknownChartError, identify_chart
 from glide_range_map.messages import Message
 from glide_range_map.render import PAPER_SIZES, TEXTS, Place
 from glide_range_map.sites import LandingSite, SiteKind, read_sites
+from glide_range_map.terrain import check_terrain
 
 from . import library
 from .form import LARGEST_KM, SCALES, SPACINGS_KM, Form, key, problem
@@ -117,6 +118,7 @@ class Window:
         with self._card("Files"):
             self._upload("Choose the chart (PDF)", ".pdf", self.add_chart, "chart")
             self._upload("Add site files (CUP or CUPX)", ".cup,.cupx", self.add_sites, "sites", multiple=True)
+            self._upload("Add the terrain (XCSoar map, XCM)", ".xcm", self.add_terrain, "terrain")
             self.files_list()
             with ui.row().classes("w-full"):
                 ui.button(self.say("Save the settings"), icon="save", on_click=self.save_settings).props(
@@ -130,11 +132,16 @@ class Window:
         if self.form.chart:
             ui.label(self.say("Chart: {name}", name=self.form.chart)).classes("text-sm break-all").mark("chart-name")
         for name in self.form.site_files:
-            with ui.row().classes("w-full items-center no-wrap"):
-                ui.label(name).classes("text-sm break-all grow")
-                remove = ui.button(icon="close", on_click=lambda name=name: self.remove_sites(name))
-                remove.props("flat dense round size=sm").props["aria-label"] = self.say("Remove {name}", name=name)
-                remove.mark(f"remove-{name}")
+            self._file_row(name, name, self.remove_sites)
+        if self.form.terrain:
+            self._file_row(self.form.terrain, self.say("Terrain: {name}", name=self.form.terrain), self.remove_terrain)
+
+    def _file_row(self, name: str, text: str, remove_file: Callable[[str], None]) -> None:
+        with ui.row().classes("w-full items-center no-wrap"):
+            ui.label(text).classes("text-sm break-all grow")
+            remove = ui.button(icon="close", on_click=lambda: remove_file(name))
+            remove.props("flat dense round size=sm").props["aria-label"] = self.say("Remove {name}", name=name)
+            remove.mark(f"remove-{name}")
 
     def _upload(
         self, label: str, accept: str, handler: Callable[..., object], marker: str, *, multiple: bool = False
@@ -183,6 +190,17 @@ class Window:
                 self.form.site_files.append(name)
             self.drawn = ""  # the same name may hold newer sites
             self.files_list.refresh()
+
+    async def add_terrain(self, e: UploadEventArguments) -> None:
+        name = await self._keep(e, check_terrain)
+        if name:
+            self.form.terrain = name
+            self.drawn = ""  # the same name may hold another terrain
+            self.files_list.refresh()
+
+    def remove_terrain(self, _: str) -> None:
+        self.form.terrain = ""
+        self.files_list.refresh()
 
     async def _keep(self, e: UploadEventArguments, check: Callable[[Path], object]) -> str | None:
         """Keep an added file for next time, once it has proved usable."""
@@ -288,6 +306,8 @@ class Window:
                     ratio.props("clearable").classes("grow min-w-0").mark(f"ratio-{index + 1}")
             margin = ui.number(self.say("Margin above the field (m)"), min=0, step=50).classes("w-full")
             margin.bind_value(form, "margin_m").mark("margin")
+            clearance = ui.number(self.say("Clearance above the terrain (m)"), min=0, step=10).classes("w-full")
+            clearance.bind_value(form, "clearance_m").bind_visibility_from(form, "terrain").mark("clearance")
             units = {False: self.say("Metres"), True: self.say("Feet")}
             ui.toggle(units).props("no-caps").bind_value(form, "feet").mark("feet")
             ui.label(self.say("Circles of neighbouring sites")).classes("text-sm")

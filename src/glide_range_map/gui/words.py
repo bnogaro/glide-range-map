@@ -23,6 +23,22 @@ FRENCH = {
     "Radii in km, Enter after each": "Rayons en km, Entrée après chacun",
     "Largest circle (km)": "Plus grand cercle (km)",
     "Glide ratio {number}": "Finesse {number}",
+    "Add the terrain (XCSoar map, XCM)": "Ajouter le relief (carte XCSoar, XCM)",
+    "Terrain: {name}": "Relief : {name}",
+    "Clearance above the terrain (m)": "Hauteur minimale au-dessus du relief (m)",
+    "the clearance above the ground is missing": "la hauteur minimale au-dessus du relief manque",
+    "the clearance above the ground must be between zero and the margin": (
+        "la hauteur minimale au-dessus du relief doit être entre zéro et la marge"
+    ),
+    "{file}: no terrain found, choose an XCSoar map file (.xcm)": (
+        "{file} : aucun relief trouvé, choisissez une carte XCSoar (.xcm)"
+    ),
+    "{site}: the terrain file does not cover all of its circles, so they are cut there": (
+        "{site} : le fichier de relief ne couvre pas tous ses cercles, qui sont coupés à cet endroit"
+    ),
+    "{site}: no circles, because of the terrain or of sites nearby that need less": (
+        "{site} : pas de cercles, à cause du relief ou de terrains voisins qui demandent moins"
+    ),
     "Margin above the field (m)": "Marge au-dessus du terrain (m)",
     "Metres": "Mètres",
     "Feet": "Pieds",

@@ -62,9 +62,14 @@ def spaced_radii(spacing_km: float, largest_km: float) -> tuple[float, ...]:
     return tuple(spacing_km * n for n in range(1, count + 1))
 
 
-def required_altitude_m(elevation_m: float, distance_km: float, glide_ratio: float, margin_m: float) -> float:
+def arrival_altitude_m(site: LandingSite, settings: GlideSettings) -> float | None:
+    """Altitude to arrive with: the elevation and the margin. None when the elevation is unknown."""
+    return None if site.elevation_m is None else site.elevation_m + settings.margin_m
+
+
+def required_altitude_m(arrival_m: float, distance_km: float, glide_ratio: float) -> float:
     """Altitude needed to arrive over the field with the margin left."""
-    return elevation_m + margin_m + 1000 * distance_km / glide_ratio
+    return arrival_m + 1000 * distance_km / glide_ratio
 
 
 def printed_altitude(altitude_m: float, unit: Unit) -> int:
@@ -76,14 +81,15 @@ def printed_altitude(altitude_m: float, unit: Unit) -> int:
 
 def circles_for(site: LandingSite, settings: GlideSettings) -> list[Circle]:
     """Circles of a site, or none when its elevation is unknown."""
-    if site.elevation_m is None:
+    arrival_m = arrival_altitude_m(site, settings)
+    if arrival_m is None:
         return []
     return [
         Circle(
             radius,
             {
                 ratio: printed_altitude(
-                    required_altitude_m(site.elevation_m, radius, ratio, settings.margin_m),
+                    required_altitude_m(arrival_m, radius, ratio),
                     settings.unit,
                 )
                 for ratio in settings.glide_ratios

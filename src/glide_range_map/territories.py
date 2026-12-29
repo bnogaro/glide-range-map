@@ -4,6 +4,8 @@ import math
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 
+from .terrain import Reach
+
 Point = tuple[float, float]
 
 BEARING_STEP_DEGREES = 0.5
@@ -23,6 +25,10 @@ class Contender:
     x: float
     y: float
     elevation_m: float
+    # What the ground allows, when it is taken into account.
+    ground: Reach | None = None
+    # Direction of true north on the plane, in degrees counterclockwise from x.
+    north: float = 90
 
     def distance(self, point: Point) -> float:
         return math.hypot(point[0] - self.x, point[1] - self.y)
@@ -30,6 +36,13 @@ class Contender:
     def needed_m(self, point: Point, glide_ratio: float) -> float:
         """Altitude to reach the site from a point, before the margin."""
         return self.elevation_m + 1000 * self.distance(point) / glide_ratio
+
+    def is_clear(self, point: Point, glide_ratio: float) -> bool:
+        """Whether the ground lets a glider arrive from a point."""
+        if self.ground is None:
+            return True
+        bearing = self.north - math.degrees(math.atan2(point[1] - self.y, point[0] - self.x))
+        return self.distance(point) <= self.ground.limit_km(glide_ratio, bearing)
 
 
 @dataclass(frozen=True)
@@ -46,6 +59,9 @@ class SharedLine:
         """
         return max(site.needed_m(point, glide_ratio) for site in self.sites)
 
+    def is_clear(self, point: Point, glide_ratio: float) -> bool:
+        return all(site.is_clear(point, glide_ratio) for site in self.sites)
+
 
 @dataclass(frozen=True)
 class Territories:
@@ -55,12 +71,16 @@ class Territories:
     reach_km: float
 
     def owns(self, site: Contender, point: Point) -> bool:
-        """Whether no other site needs less altitude than this one."""
+        """Whether this site can be reached, and no other one from a lower altitude."""
+        if not site.is_clear(point, self.glide_ratio):
+            return False
         needed = site.needed_m(point, self.glide_ratio) - TOLERANCE_M
-        return all(
-            needed <= other.needed_m(point, self.glide_ratio)
+        return not any(
+            other.needed_m(point, self.glide_ratio) < needed
+            and other.distance(point) <= self.reach_km
+            and other.is_clear(point, self.glide_ratio)
             for other in self.contenders
-            if other != site and other.distance(point) <= self.reach_km
+            if other != site
         )
 
     def extent_km(self, site: Contender, on_map: Callable[[Point], bool]) -> float | None:
@@ -105,7 +125,7 @@ class Territories:
                 high.x + distance * math.cos(towards_low + angle),
                 high.y + distance * math.sin(towards_low + angle),
             )
-            return point if self.owns(high, point) else None
+            return point if low.is_clear(point, self.glide_ratio) and self.owns(high, point) else None
 
         line: list[Point] = []
         steps = round(180 / BEARING_STEP_DEGREES)
