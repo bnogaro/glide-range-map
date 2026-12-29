@@ -1,0 +1,113 @@
+"""Share the ground between neighbouring sites: each point goes to the site that needs the least altitude there."""
+
+import math
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass
+
+Point = tuple[float, float]
+
+BEARING_STEP_DEGREES = 0.5
+# Grid used to find how far a site's ground goes.
+DISTANCE_STEP_KM = 0.5
+GROUND_BEARINGS = 180
+# Absorbs floating point noise where two sites need the same altitude.
+TOLERANCE_M = 1e-6
+
+
+@dataclass(frozen=True)
+class Contender:
+    """A site on a plane, in kilometres."""
+
+    x: float
+    y: float
+    elevation_m: float
+
+    def distance(self, point: Point) -> float:
+        return math.hypot(point[0] - self.x, point[1] - self.y)
+
+
+@dataclass(frozen=True)
+class Territories:
+    contenders: Sequence[Contender]
+    glide_ratio: float
+    # Radius of the largest circle: a site does not compete further away, where its map says nothing.
+    reach_km: float
+
+    def owns(self, site: Contender, point: Point) -> bool:
+        """Whether no other site needs less altitude than this one."""
+        needed = self._needed(site, point) - TOLERANCE_M
+        return all(
+            needed <= self._needed(other, point)
+            for other in self.contenders
+            if other != site and other.distance(point) <= self.reach_km
+        )
+
+    def extent_km(self, site: Contender, on_map: Callable[[Point], bool]) -> float | None:
+        """Distance that all of a site's ground on the map is within, or None when it has none.
+
+        The ground can start again behind a neighbour, so this looks from the outside in.
+        """
+        for step in range(math.ceil(self.reach_km / DISTANCE_STEP_KM), -1, -1):
+            distance = step * DISTANCE_STEP_KM
+            for bearing in range(GROUND_BEARINGS):
+                angle = math.tau * bearing / GROUND_BEARINGS
+                point = (site.x + distance * math.cos(angle), site.y + distance * math.sin(angle))
+                if on_map(point) and self.owns(site, point):
+                    # The ground may end anywhere before the next step.
+                    return min(distance + DISTANCE_STEP_KM, self.reach_km)
+        return None
+
+    def lines(self) -> Iterator[list[Point]]:
+        """Lines where two sites need the same altitude, and no other site needs less."""
+        for number, one in enumerate(self.contenders):
+            for other in self.contenders[number + 1 :]:
+                low, high = sorted((one, other), key=lambda site: site.elevation_m)
+                yield from self._shared_lines(low, high)
+
+    def _needed(self, site: Contender, point: Point) -> float:
+        return site.elevation_m + 1000 * site.distance(point) / self.glide_ratio
+
+    def _shared_lines(self, low: Contender, high: Contender) -> Iterator[list[Point]]:
+        """Walk around the higher site. The line is a hyperbola, bent around that site."""
+        apart = low.distance((high.x, high.y))
+        # How much further the glider can be from the lower site at the same altitude.
+        lead = self.glide_ratio * (high.elevation_m - low.elevation_m) / 1000
+        if lead >= apart or apart >= 2 * self.reach_km:
+            return
+        towards_low = math.atan2(low.y - high.y, low.x - high.x)
+        line: list[Point] = []
+        steps = round(180 / BEARING_STEP_DEGREES)
+        for step in range(-steps, steps + 1):
+            angle = math.radians(step * BEARING_STEP_DEGREES)
+            closing = apart * math.cos(angle) + lead
+            distance = (apart**2 - lead**2) / (2 * closing) if closing > 0 else math.inf
+            if distance + lead <= self.reach_km:
+                point = (
+                    high.x + distance * math.cos(towards_low + angle),
+                    high.y + distance * math.sin(towards_low + angle),
+                )
+                if self.owns(high, point):
+                    line.append(point)
+                    continue
+            if len(line) > 1:
+                yield line
+            line = []
+        if len(line) > 1:
+            yield line
+
+
+def runs(kept: Sequence[bool]) -> list[list[int]]:
+    """Group the kept positions of a closed ring into unbroken stretches."""
+    if all(kept):
+        return [list(range(len(kept)))]
+    start = kept.index(False)
+    found: list[list[int]] = []
+    previous_kept = False
+    for offset in range(len(kept)):
+        index = (start + offset) % len(kept)
+        if kept[index]:
+            if not previous_kept:
+                found.append([])
+            found[-1].append(index)
+        previous_kept = kept[index]
+    return found

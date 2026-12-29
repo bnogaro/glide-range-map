@@ -72,7 +72,7 @@ def chart(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
 
 def test_writes_a_map(chart: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     output = tmp_path / "out.pdf"
-    assert main([SAMPLE, "--chart", chart, "--output", str(output), "--centre", "tst1"]) == 0
+    assert main([SAMPLE, "--chart", chart, "--output", str(output), "--centre", "tst1", "--no-overlap"]) == 0
     printed = capsys.readouterr()
     assert output.exists()
     assert "print it at 100%" in printed.out

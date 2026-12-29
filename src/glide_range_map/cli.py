@@ -29,6 +29,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     chart.add_argument("--paper", choices=PAPER_SIZES, default="a3")
     chart.add_argument("--portrait", action="store_true")
     chart.add_argument("--scale", type=int, help="for example 250000 (default: the scale of the chart)")
+    chart.add_argument(
+        "--no-overlap",
+        action="store_true",
+        help="cut the circles of neighbouring sites where both need the same altitude",
+    )
     chart.add_argument("--language", choices=TEXTS, default="fr", help="language of the legend")
     args = parser.parse_args(argv)
 
@@ -67,6 +72,7 @@ def _write_map(args: argparse.Namespace, sites: Sequence[LandingSite], settings:
         landscape=not args.portrait,
         scale=sheet.scale if args.scale is None else args.scale,
         language=args.language,
+        overlap=not args.no_overlap,
     )
     for warning in render_map(args.chart, sheet, sites, settings, page, args.output):
         _note(f"Warning: {warning}")
