@@ -29,7 +29,7 @@ case "$(uname -s)" in
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
     lipo -create -output "$app/Contents/MacOS/glide-range-map" \
       "$target"/{aarch64,x86_64}-apple-darwin/release/glide-range-map-gui
-    sips -s format icns assets/icon.png --out "$app/Contents/Resources/icon.icns" >/dev/null
+    cp assets/icon.icns "$app/Contents/Resources/icon.icns"
     sed "s/VERSION/$version/" scripts/Info.plist >"$app/Contents/Info.plist"
     plutil -lint "$app/Contents/Info.plist"
     add_licences "$app/Contents/Resources"
