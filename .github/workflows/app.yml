@@ -24,7 +24,7 @@ jobs:
         # both processors, but only the Intel half is opened here.
         os: [windows-latest, macos-26-intel, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 90  # the Intel Mac takes over half an hour, for the tool of the licences and two processors
     defaults:
       run:
         shell: bash
