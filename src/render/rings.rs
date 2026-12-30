@@ -233,8 +233,9 @@ fn draw_line_label(canvas: &mut Canvas, placer: &mut LabelPlacer<'_>, ring: &Rin
         let mut points: Vec<(f64, f64)> = arc.iter().map(|&index| ring.points[index]).collect();
         points.extend(closed.then(|| points[0]));
         for shown in points.split(|&point| !placer.layout.contains(point)).filter(|shown| shown.len() > 1) {
-            let length = shown.windows(2).map(|ends| (ends[0].0 - ends[1].0).hypot(ends[0].1 - ends[1].1)).sum();
-            arcs.push((faint, length, shown.to_vec()));
+            let length: f64 = shown.windows(2).map(|ends| (ends[0].0 - ends[1].0).hypot(ends[0].1 - ends[1].1)).sum();
+            // Rounded, or two that are as long would come in any order.
+            arcs.push((faint, (length * 1000.0).round() / 1000.0, shown.to_vec()));
         }
     }
     // The lines beside a mountain only when there is no other.
@@ -250,7 +251,9 @@ fn draw_line_label(canvas: &mut Canvas, placer: &mut LabelPlacer<'_>, ring: &Rin
                 let long = x.hypot(y).max(1e-9);
                 let aside = |point: &(f64, f64)| ((point.0 - from.0) * y - (point.1 - from.1) * x).abs() / long;
                 let bend = spaced[at - half..=at + half].iter().map(aside).fold(0.0, f64::max);
-                let bent = (bend / lettering.size * 2.0).ceil() + if long < width * 0.8 { 9.0 } else { 0.0 };
+                // Rounding must not make a straight line a bent one.
+                let bent =
+                    (bend / lettering.size * 2.0 - 1e-6).ceil().max(0.0) + if long < width * 0.8 { 9.0 } else { 0.0 };
                 (bent + at.abs_diff(spaced.len() / 2) as f64 / spaced.len() as f64, at)
             })
             .collect();

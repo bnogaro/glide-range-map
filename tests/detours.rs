@@ -170,6 +170,22 @@ fn a_line_is_never_further_than_its_altitude_allows() {
 }
 
 #[test]
+fn rounding_does_not_move_a_point_of_a_line_to_the_next_cell() {
+    let field = home(hills(2000), &zone("SFC", "FL 195", "43:22:48"), 20.0);
+    let mut checked = 0;
+    for crossing in field.contour(1500.0).crossings.values() {
+        let (lon, lat) = field.place(crossing.spot);
+        let expected = field.altitude_m(crossing.spot);
+        assert!(expected.is_some());
+        for (east, north) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+            assert_eq!(field.altitude_at(lon * (1.0 + east * 1e-15), lat * (1.0 + north * 1e-15)), expected);
+            checked += 1;
+        }
+    }
+    assert!(checked > 1000);
+}
+
+#[test]
 fn unknown_ground_is_never_crossed() {
     let made = ground(|lon, _| if lon > 2.11 { TOO_HIGH } else { 200 });
     let field = home(made, "", 10.0);

@@ -22,9 +22,17 @@ const MOST_LIFTS: usize = 6;
 /// Just above the top of a zone.
 const ABOVE_ZONE_M: f64 = 0.5;
 /// Two altitudes closer than this are the same.
-const SAME_M: f64 = 1e-6;
+const SAME_M: f64 = 5e-6;
+/// Altitudes are compared in whole micrometres, or rounding would choose between two glides that are as good.
+fn even(altitude_m: f64) -> f64 {
+    (altitude_m * 1e6).round() / 1e6
+}
+
 /// Finds a point of a line to less than a metre.
 const HALVINGS: usize = 10;
+
+/// Places are rounded to this part of a cell: millimetres. A power of two keeps the points of lines exact.
+const SNAPS_PER_CELL: f64 = 65536.0;
 
 /// A place as a column and row of the terrain file, with decimals.
 pub type Spot = (f64, f64);
@@ -80,9 +88,12 @@ impl Obstacles {
         self.barrier.as_ref()
     }
 
+    /// The points of lines are often right on the edge of a cell. Without the rounding, one that comes back from the
+    /// page could be in the next cell, which may be blocked.
     pub fn spot(&self, lon: f64, lat: f64) -> Spot {
         let grid = &self.terrain.grid;
-        ((lon - grid.west) / grid.step_lon, (grid.north - lat) / grid.step_lat)
+        let snapped = |cells: f64| (cells * SNAPS_PER_CELL).round() / SNAPS_PER_CELL;
+        (snapped((lon - grid.west) / grid.step_lon), snapped((grid.north - lat) / grid.step_lat))
     }
 
     /// Longitude and latitude.
@@ -345,13 +356,16 @@ struct Next {
     altitude_m: f64,
     node: usize,
     corner: u32,
+    /// The altitude of the corner. Of two glides that are as good, the one with fewer corners goes on the straightest.
+    corner_m: f64,
     /// Whether the altitude is that of a glide that was checked, or only the best that it can be.
     checked: bool,
 }
 
 impl Ord for Next {
     fn cmp(&self, other: &Self) -> Ordering {
-        other.altitude_m.total_cmp(&self.altitude_m).then(other.node.cmp(&self.node))
+        let by_corner = || other.corner_m.total_cmp(&self.corner_m);
+        other.altitude_m.total_cmp(&self.altitude_m).then(other.node.cmp(&self.node)).then_with(by_corner)
     }
 }
 
@@ -434,14 +448,14 @@ impl Field {
 
     fn straight(&self, corner: u32, place: Spot, most_m: f64) -> Option<f64> {
         let (from, altitude_m) = self.corner(corner);
-        self.obstacles.straight(from, altitude_m, place, self.ratio, most_m)
+        self.obstacles.straight(from, altitude_m, place, self.ratio, most_m).map(even)
     }
 
     /// From the lowest altitude upwards. Distances to corners are looked at first, and a glide is only checked when its
     /// turn comes: most of them never have to be.
     fn search(&mut self) {
-        // The best checked altitude of the nodes that are not finished.
-        let mut best = self.altitudes_m.clone();
+        // The best checked altitude of the nodes that are not finished, and that of its corner.
+        let mut best = vec![(f64::INFINITY, f64::INFINITY); self.altitudes_m.len()];
         // Whether a straight glide to a neighbour's corner had to be higher, so that turning over a neighbour may help.
         let mut hindered = vec![false; best.len()];
         let mut tried = vec![NOWHERE; best.len()];
@@ -449,14 +463,14 @@ impl Field {
         let middle = [self.site.0 as i64 - self.first.0, self.site.1 as i64 - self.first.1];
         for (right, down) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
             let node = (middle[1] / self.step.1 + down) * self.size.0 as i64 + middle[0] / self.step.0 + right;
-            self.propose(&mut queue, node as usize, SITE, f64::INFINITY);
+            self.propose(&mut queue, node as usize, SITE, (f64::INFINITY, f64::INFINITY));
         }
-        while let Some(Next { altitude_m, node, corner, checked }) = queue.pop() {
+        while let Some(Next { altitude_m, node, corner, corner_m, checked }) = queue.pop() {
             if self.corners[node] != NOWHERE {
                 continue;
             }
             if !checked {
-                if tried[node] == corner || altitude_m >= best[node] {
+                if tried[node] == corner || (altitude_m, corner_m) >= best[node] {
                     continue;
                 }
                 tried[node] = corner;
@@ -473,13 +487,16 @@ impl Field {
                         }
                     }
                 }
-                if let Some((found_m, corner)) = found.filter(|(found_m, _)| *found_m < best[node]) {
-                    best[node] = found_m;
-                    queue.push(Next { altitude_m: found_m, node, corner, checked: true });
+                if let Some((found_m, corner)) = found {
+                    let corner_m = self.corner(corner).1;
+                    if (found_m, corner_m) < best[node] {
+                        best[node] = (found_m, corner_m);
+                        queue.push(Next { altitude_m: found_m, node, corner, corner_m, checked: true });
+                    }
                 }
                 continue;
             }
-            if altitude_m > best[node] {
+            if (altitude_m, corner_m) > best[node] {
                 continue;
             }
             (self.altitudes_m[node], self.corners[node]) = (altitude_m, corner);
@@ -489,21 +506,28 @@ impl Field {
                 }
                 self.propose(&mut queue, near, corner, best[near]);
                 if hindered[near] {
-                    let turned = self.straight(node as u32, self.node_spot(near), self.most_m.min(best[near]));
-                    if let Some(turned_m) = turned.filter(|&turned_m| turned_m < best[near]) {
-                        best[near] = turned_m;
-                        queue.push(Next { altitude_m: turned_m, node: near, corner: node as u32, checked: true });
+                    let turned = self.straight(node as u32, self.node_spot(near), self.most_m.min(best[near].0));
+                    if let Some(turned_m) = turned.filter(|&turned_m| turned_m < best[near].0) {
+                        best[near] = (turned_m, altitude_m);
+                        let corner = node as u32;
+                        queue.push(Next {
+                            altitude_m: turned_m,
+                            node: near,
+                            corner,
+                            corner_m: altitude_m,
+                            checked: true,
+                        });
                     }
                 }
             }
         }
     }
 
-    fn propose(&self, queue: &mut BinaryHeap<Next>, node: usize, corner: u32, best_m: f64) {
+    fn propose(&self, queue: &mut BinaryHeap<Next>, node: usize, corner: u32, best: (f64, f64)) {
         let (from, corner_m) = self.corner(corner);
-        let altitude_m = corner_m + self.obstacles.distance_m(from, self.node_spot(node)) / self.ratio;
-        if altitude_m < best_m && altitude_m <= self.most_m {
-            queue.push(Next { altitude_m, node, corner, checked: false });
+        let altitude_m = even(corner_m + self.obstacles.distance_m(from, self.node_spot(node)) / self.ratio);
+        if (altitude_m, corner_m) < best && altitude_m <= self.most_m {
+            queue.push(Next { altitude_m, node, corner, corner_m, checked: false });
         }
     }
 
