@@ -62,6 +62,9 @@ impl LineColours {
         Self { tops: (first..=last).map(|number| step * number).collect() }
     }
 
+    /// The most bands that a map can have.
+    pub const MOST: usize = LINE_COLOURS.len();
+
     pub fn shown(&self) -> impl Iterator<Item = (i64, Colour)> {
         // A short scale uses colours far apart.
         let last = (self.tops.len().max(2) - 1) as f64;
@@ -270,7 +273,7 @@ pub fn draw_marked_points(
 
 #[cfg(test)]
 mod tests {
-    use super::super::layout::tests::{page, sheet};
+    use super::super::layout::tests::{layout, page, sheet};
     use super::*;
     use crate::territories::Contender;
 
@@ -305,7 +308,7 @@ mod tests {
         let site = |place, elevation_m| Contender { place, elevation_m, ground: None, north: 90.0 };
         let sites = [site((35.0, 25.0), 200.0), site((47.0, 25.0), 400.0), site((41.0, 35.0), 300.0)];
         let settings = GlideSettings::new(&[5.0, 10.0, 15.0, 20.0], &[10.0, 20.0], 300.0, Unit::Metres).unwrap();
-        let layout = Layout::new(&page(), &sheet());
+        let layout = layout(&page(), &sheet());
         let territories = Territories::new(sites.to_vec(), settings.glide_ratios(), 20.0);
         let stretches = shared_stretches(&layout, &territories, &settings);
         let points = marked_points(&layout, &territories, &stretches, &settings);

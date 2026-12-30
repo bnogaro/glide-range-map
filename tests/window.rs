@@ -515,6 +515,10 @@ fn settings_are_saved_and_opened_again() {
 fn each_setting_changes_the_map() {
     let mut window = Window::new(&centred());
     window.wait_for_map();
+    window.click("A5");
+    window.click("1:125\u{a0}000");
+    window.wait_for_map();
+    assert_eq!(window.summary("Map"), "1:125\u{a0}000, A5 landscape, Montagne Noire");
     window.click("1:500\u{a0}000");
     window.click("Wide");
     window.fill("Size of the letters (points)", "6,5");

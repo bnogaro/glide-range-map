@@ -4,7 +4,7 @@ use rayon::prelude::*;
 
 use super::labels::{Corners, Label, LabelPlacer, MARK_RADIUS, Row};
 use super::layout::{Layout, PageSettings};
-use super::legend::{draw_legend, title};
+use super::legend::{Legend, title};
 use super::lines::{LineColours, Stretch, draw_marked_points, draw_shared_lines, marked_points, shared_stretches};
 use super::rings::{CIRCLE_POINTS, Ring, altitudes, draw_circle_labels, rings_of};
 use super::{BLACK, CIRCLE_COLOUR, HALO, RATIO_COLOURS};
@@ -43,15 +43,22 @@ struct Scene<'a> {
     territories: Option<Territories>,
 }
 
-/// The map as a PDF, and warnings for the user.
-pub fn render_map(request: &MapRequest<'_>) -> Result<(Vec<u8>, Vec<Message>), Error> {
+pub struct Map {
+    pub pdf: Vec<u8>,
+    pub layout: Layout,
+    /// For the user.
+    pub warnings: Vec<Message>,
+}
+
+pub fn render_map(request: &MapRequest<'_>) -> Result<Map, Error> {
     let MapRequest { chart, sheet, sites, settings, page } = *request;
     page.check()?;
     if settings.glide_ratios().len() > RATIO_COLOURS.len() {
         let values = vec![("count", RATIO_COLOURS.len().into())];
         return Err(Error::new("a map shows at most {count} glide ratios", values));
     }
-    let layout = Layout::new(page, sheet);
+    let legend = Legend::new(sheet, sites, settings, page);
+    let layout = Layout::new(page, sheet, legend.height);
     let mut warnings = Vec::new();
     if !sheet.shows(page.centre.lon, page.centre.lat) {
         warnings.push(Message::plain("the centre is outside the chart: the map shows the part nearest to it"));
@@ -72,7 +79,7 @@ pub fn render_map(request: &MapRequest<'_>) -> Result<(Vec<u8>, Vec<Message>), E
     let colours = LineColours::covering(along, settings.unit());
     let mut canvas = Canvas::default();
     warnings.extend(scene.draw(&mut canvas, &stretches, &colours));
-    draw_legend(&mut canvas, &layout, sheet, sites, settings, page, &colours);
+    legend.draw(&mut canvas, &layout, settings, page, &colours);
 
     let form = ChartForm::read(chart, sheet.page)?;
     let sheet = Sheet {
@@ -82,7 +89,8 @@ pub fn render_map(request: &MapRequest<'_>) -> Result<(Vec<u8>, Vec<Message>), E
         drawing: &canvas.into_content(),
         font: page.lettering.font(),
     };
-    Ok((write_page(&form, &sheet), warnings))
+    let pdf = write_page(&form, &sheet);
+    Ok(Map { pdf, layout, warnings })
 }
 
 /// Instructions that draw the chart where the map needs it.

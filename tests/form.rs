@@ -29,7 +29,7 @@ fn other_files_are_not_settings() {
         json!([]),
         json!({"unknown": 1}),
         json!({"language": "de"}),
-        json!({"paper": "a5"}),
+        json!({"paper": "a6"}),
         json!({"scale": 123}),
         json!({"letter_width": "gothic"}),
         json!({"spacing_km": 3}),

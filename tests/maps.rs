@@ -187,6 +187,7 @@ scenarios! {
     airspace: "airspace",
     split_airspace: "split-airspace",
     split_whole_area: "split-whole-area-a4-portrait",
+    split_airspace_a5: "split-airspace-a5-portrait",
     english_feet_three_ratios: "english-feet-three-ratios",
 }
 

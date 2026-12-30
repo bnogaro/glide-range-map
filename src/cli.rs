@@ -11,7 +11,7 @@ use crate::airspace::{ALLOWED, Airspace, GROUPS, read_airspace};
 use crate::charts::{ChartSheet, file_digest, identify_chart};
 use crate::glide::{GlideSettings, Unit, circles_for, spaced_radii};
 use crate::messages::{Error, short};
-use crate::render::{Centre, LetterWidth, Lettering, MapRequest, PageSettings, Paper, render_map};
+use crate::render::{Centre, LetterWidth, Lettering, Map, MapRequest, PageSettings, Paper, render_map};
 use crate::sites::{LandingSite, add_sites, read_sites};
 use crate::terrain::{CLEARANCE_M, Ground};
 use crate::texts::Language;
@@ -57,7 +57,7 @@ struct MapArguments {
     /// Name or code of the site at the centre [default: the first site]
     #[arg(long)]
     centre: Option<String>,
-    #[arg(long, default_value = "a3", value_parser = ["a4", "a3"])]
+    #[arg(long, default_value = "a3", value_parser = ["a5", "a4", "a3"])]
     paper: String,
     #[arg(long)]
     portrait: bool,
@@ -225,7 +225,7 @@ fn write_map(
         },
         ground,
     };
-    let (pdf, warnings) = render_map(&MapRequest { chart, sheet, sites, settings, page: &page })?;
+    let Map { pdf, warnings, .. } = render_map(&MapRequest { chart, sheet, sites, settings, page: &page })?;
     std::fs::write(&map.output, pdf).map_err(Error::on(&map.output))?;
     for warning in warnings {
         said.note(&format!("Warning: {warning}"));

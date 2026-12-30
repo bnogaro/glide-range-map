@@ -13,7 +13,7 @@ use crate::sites::{LandingSite, SiteKind, add_sites, read_sites};
 use crate::terrain::{CLEARANCE_M, Ground};
 use crate::texts::Language;
 
-pub const SCALES: [f64; 2] = [250_000.0, 500_000.0];
+pub const SCALES: [f64; 3] = [125_000.0, 250_000.0, 500_000.0];
 pub const SPACINGS_KM: [f64; 3] = [2.5, 5.0, 10.0];
 /// Beyond this, a typing mistake would only make the computer draw thousands of circles.
 pub const LARGEST_KM: f64 = 200.0;

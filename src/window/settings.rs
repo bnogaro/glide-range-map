@@ -353,7 +353,7 @@ impl App {
         ui.label(RichText::new(self.say("Or click on the map to centre it there.")).small().color(look::SOFT));
         let width = ui.available_width();
         title(ui, &self.say("Paper"));
-        let papers = [Paper::A4, Paper::A3].map(|paper| (paper, paper.code().to_uppercase()));
+        let papers = [Paper::A5, Paper::A4, Paper::A3].map(|paper| (paper, paper.code().to_uppercase()));
         toggle(ui, &mut self.form.paper, &papers, width);
         let ways = [(true, self.say("Landscape")), (false, self.say("Portrait"))];
         toggle(ui, &mut self.form.landscape, &ways, width);

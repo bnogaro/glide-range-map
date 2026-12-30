@@ -19,7 +19,7 @@ use crate::charts::{ChartSheet, file_digest, identify_chart};
 use crate::form::{Form, load_sites};
 use crate::library::{Library, read_placed};
 use crate::messages::{Error, Message};
-use crate::render::{Centre, Layout, MapRequest, render_map};
+use crate::render::{Centre, Layout, Map, MapRequest, render_map};
 use crate::sites::LandingSite;
 
 /// Pixels per point: the chart's small print stays readable when zoomed in.
@@ -80,17 +80,16 @@ pub fn draw(form: &Form, library: &Library, created: Date) -> Result<Outcome, Er
     let settings = form.glide_settings()?;
     let centre = form.centre(&sites, &sheet).ok_or_else(|| Error::plain("no site to put at the centre of the map"))?;
     let page = form.page_settings(library, centre.clone(), created)?;
-    let layout = Layout::new(&page, &sheet);
+    let drawn: Vec<LandingSite> = sites.iter().filter(|site| form.draws(site)).cloned().collect();
+    let request = MapRequest { chart: &chart, sheet: &sheet, sites: &drawn, settings: &settings, page: &page };
+    let Map { pdf, layout, warnings: more_warnings } = render_map(&request)?;
     let is_in_frame = |site: &&LandingSite| layout.contains(layout.from_geographic(site.lon, site.lat));
     let in_frame: Vec<LandingSite> = sites.iter().filter(is_in_frame).cloned().collect();
     // A file for all of France has remarks about sites that this map does not show.
     warnings.retain(|warning| warning.text_of("site").is_none_or(|name| in_frame.iter().any(|site| site.name == name)));
-    let drawn: Vec<LandingSite> = sites.iter().filter(|site| form.draws(site)).cloned().collect();
-    let request = MapRequest { chart: &chart, sheet: &sheet, sites: &drawn, settings: &settings, page: &page };
-    let (file, more_warnings) = render_map(&request)?;
     warnings.extend(more_warnings);
     stage("write_pdf");
-    let pdf = Arc::new(file);
+    let pdf = Arc::new(pdf);
     let picture = Paper::open(Arc::clone(&pdf))?.picture()?;
     stage("make_picture");
     Ok(Outcome { sites, warnings, drawing: Some(Drawing { pdf, picture, layout, centre, in_frame }), stages })

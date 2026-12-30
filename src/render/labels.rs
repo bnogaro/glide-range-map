@@ -246,12 +246,12 @@ impl<'a> LabelPlacer<'a> {
 #[cfg(test)]
 mod tests {
     use super::super::BLACK;
-    use super::super::layout::tests::{page, sheet};
+    use super::super::layout::tests::{layout, page, sheet};
     use super::*;
 
     #[test]
     fn labels_do_not_overlap_or_leave_the_map() {
-        let layout = Layout::new(&page(), &sheet());
+        let layout = layout(&page(), &sheet());
         let lettering = Lettering::default();
         let mut placer = LabelPlacer::new(&layout, lettering);
         let rows = [vec![("10: 1750".to_owned(), BLACK)]];

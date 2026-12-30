@@ -11,11 +11,10 @@ use crate::terrain::Ground;
 use crate::texts::Language;
 
 pub const PAGE_MARGIN: f64 = 8.0 * MM;
-pub const LEGEND_HEIGHT: f64 = 27.0 * MM;
-pub const LEGEND_ROW: f64 = 3.6 * MM;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Paper {
+    A5,
     A4,
     A3,
 }
@@ -23,6 +22,7 @@ pub enum Paper {
 impl Paper {
     pub fn from_code(code: &str) -> Option<Self> {
         match code {
+            "a5" => Some(Self::A5),
             "a4" => Some(Self::A4),
             "a3" => Some(Self::A3),
             _ => None,
@@ -31,6 +31,7 @@ impl Paper {
 
     pub fn code(self) -> &'static str {
         match self {
+            Self::A5 => "a5",
             Self::A4 => "a4",
             Self::A3 => "a3",
         }
@@ -39,6 +40,7 @@ impl Paper {
     /// The short side and the long one, in points.
     fn sides(self) -> (f64, f64) {
         match self {
+            Self::A5 => (148.0 * MM, 210.0 * MM),
             Self::A4 => (210.0 * MM, 297.0 * MM),
             Self::A3 => (297.0 * MM, 420.0 * MM),
         }
@@ -84,6 +86,17 @@ impl PageSettings {
         Err(Error::plain("the scale must be above zero"))
     }
 
+    /// In points.
+    pub fn page_size(&self) -> (f64, f64) {
+        let (short, long) = self.paper.sides();
+        if self.landscape { (long, short) } else { (short, long) }
+    }
+
+    /// The map can be narrower than the page, and the legend is not.
+    pub fn legend_width(&self) -> f64 {
+        self.page_size().0 - 2.0 * PAGE_MARGIN
+    }
+
     pub fn airspace(&self) -> Option<&Airspace> {
         self.ground.as_ref()?.airspace.as_ref()
     }
@@ -110,14 +123,9 @@ pub struct Layout {
 }
 
 impl Layout {
-    pub fn new(page: &PageSettings, sheet: &ChartSheet) -> Self {
-        let (short, long) = page.paper.sides();
-        let page_size = if page.landscape { (long, short) } else { (short, long) };
-        // The colours of the lines take one more row, and with them there is none left for the terrain.
-        let lines = if page.overlap { 0 } else { 1 + usize::from(page.ground.is_some()) };
-        let more_rows = lines + usize::from(page.airspace().is_some());
-        let legend = PAGE_MARGIN + LEGEND_HEIGHT + more_rows as f64 * LEGEND_ROW;
-        let frame = (page_size.0 - 2.0 * PAGE_MARGIN, page_size.1 - legend - PAGE_MARGIN);
+    pub fn new(page: &PageSettings, sheet: &ChartSheet, legend_height: f64) -> Self {
+        let page_size = page.page_size();
+        let frame = (page_size.0 - 2.0 * PAGE_MARGIN, page_size.1 - legend_height - 2.0 * PAGE_MARGIN);
         let metres_per_point = page.scale * METRES_PER_POINT;
         let projection = sheet.projection.clone();
         let wanted = projection.forward(page.centre.lon, page.centre.lat);
@@ -177,11 +185,6 @@ impl Layout {
             && y <= self.bottom + self.height - radius
     }
 
-    /// The map can be narrower than the page, and the legend is not.
-    pub fn legend_width(&self) -> f64 {
-        self.page_size.0 - 2.0 * PAGE_MARGIN
-    }
-
     /// Page points to kilometres.
     pub fn to_plane(&self, (x, y): (f64, f64)) -> (f64, f64) {
         (x * self.metres_per_point / 1000.0, y * self.metres_per_point / 1000.0)
@@ -199,6 +202,11 @@ pub mod tests {
 
     pub fn sheet() -> ChartSheet {
         known_sheets()[0].1.clone()
+    }
+
+    /// With a legend of a usual height.
+    pub fn layout(page: &PageSettings, sheet: &ChartSheet) -> Layout {
+        Layout::new(page, sheet, 30.0 * MM)
     }
 
     /// Around Montagne Noire airfield.
@@ -226,7 +234,7 @@ pub mod tests {
                     let (east, north) = sheet.to_projected(x * width_pt, y * height_pt);
                     let (lon, lat) = sheet.projection.inverse(east, north);
                     let layout =
-                        Layout::new(&PageSettings { centre: Centre { lon, lat, ..page().centre }, ..page() }, &sheet);
+                        layout(&PageSettings { centre: Centre { lon, lat, ..page().centre }, ..page() }, &sheet);
                     assert!(layout.width > 100.0 && layout.height > 100.0, "{turn} {width_pt}");
                     for (right, up) in [(0.0, 0.0), (0.0, 1.0), (1.0, 0.0), (1.0, 1.0)] {
                         let corner = (layout.left + right * layout.width, layout.bottom + up * layout.height);
@@ -242,7 +250,7 @@ pub mod tests {
 
     #[test]
     fn a_map_well_inside_the_chart_keeps_its_centre_and_size() {
-        let layout = Layout::new(&page(), &sheet());
+        let layout = layout(&page(), &sheet());
         assert!((layout.width - (420.0 - 16.0) * MM).abs() < 1e-6);
         let (lon, lat) = layout.to_geographic(layout.left + layout.width / 2.0, layout.bottom + layout.height / 2.0);
         assert!((lon - page().centre.lon).abs() < 1e-9 && (lat - page().centre.lat).abs() < 1e-9);
@@ -250,8 +258,8 @@ pub mod tests {
 
     #[test]
     fn distances_on_paper_are_to_scale() {
-        for (scale, millimetres) in [(250_000.0, 40.0), (500_000.0, 20.0)] {
-            let layout = Layout::new(&PageSettings { scale, ..page() }, &sheet());
+        for (scale, millimetres) in [(125_000.0, 80.0), (250_000.0, 40.0), (500_000.0, 20.0)] {
+            let layout = layout(&PageSettings { scale, ..page() }, &sheet());
             let (x, y) = layout.from_geographic(1.98917, 43.40638);
             for bearing in [0.0, 45.0, 90.0, 200.0] {
                 let (lon, lat) = crate::geo::Ray::new(1.98917, 43.40638, bearing).at(10_000.0);

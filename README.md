@@ -173,6 +173,12 @@ middle of the page, and a chart smaller than the page gives a smaller map. `--le
 `--letter-size` and `--label-background` change how names and altitudes are written, as in
 the "Map" section of the window.
 
+The window offers A5, A4 and A3 paper, and the scales 1:125 000, 1:250 000 and 1:500 000
+(`--paper` and `--scale`, which takes any scale). A chart printed at another scale than its
+own is only made larger or smaller: at 1:125 000, the SIA chart shows nothing more, but is
+twice as large. The smaller the page and the larger the scale, the fewer sites fit on it,
+and a site outside the map has no circles on it.
+
 Print the PDF at 100%, without fitting it to the page, or the scale is wrong.
 The chart itself is not included here. A chart or edition that has not been
 positioned yet is refused here, because misplaced circles would look right and
@@ -219,7 +225,7 @@ make package       # the download for your system, in dist/
 make release       # opens the pull request of the next version
 ```
 
-`tests/maps.rs` compares nine maps, text by text and line by line, with the
+`tests/maps.rs` compares ten maps, text by text and line by line, with the
 expected ones. `tests/window.rs` clicks through the window without a screen. All
 their files are made up.
 

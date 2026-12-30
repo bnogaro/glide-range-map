@@ -131,7 +131,7 @@ fn options_that_do_not_go_together_are_refused() {
         (&["--whole-area"][..], "--whole-area only works with --no-overlap"),
         (&["--terrain", "a.xcm"], "--terrain only works with --chart"),
         (&["--chart", "a.pdf", "--airspace", "a.txt"], "--airspace needs --terrain"),
-        (&["--paper", "a5"], "invalid value 'a5'"),
+        (&["--paper", "a6"], "invalid value 'a6'"),
         (&["--allow", "H"], "invalid value 'H'"),
     ] {
         let (said, code) = command(&[&["a.cup"], options].concat());
