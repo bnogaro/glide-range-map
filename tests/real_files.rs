@@ -8,6 +8,8 @@ use std::process::Command;
 use glide_range_map::airspace::read_airspace;
 use glide_range_map::sites::{SiteFile, find_duplicates, read_sites};
 use glide_range_map::terrain::{Area, read_terrain};
+use glide_range_map::window::files::Role;
+use glide_range_map::window::sources::source;
 
 const ALPS: &str = "https://raw.githubusercontent.com/planeur-net/outlanding/bd3864fcf6120c7cd0cf708f2a348189d29b3601";
 const FRANCE: &str = "https://raw.githubusercontent.com/XCSoar/xcsoar-data-content/\
@@ -80,4 +82,28 @@ fn the_french_airspace_is_read_whole() {
     assert_eq!(zones.iter().filter(|zone| zone.group == "GSEC").count(), 162);
     let restricted = zones.iter().find(|zone| zone.name.starts_with("LF-R3103A")).unwrap();
     assert!(["R", "GSEC"].contains(&restricted.group));
+}
+
+#[test]
+#[ignore = "downloads"]
+fn the_pages_of_the_tips_are_there_and_name_the_files() {
+    for role in [Role::Chart, Role::Sites, Role::Terrain, Role::Airspace] {
+        let source = source(role).unwrap();
+        let pages: String = source.pages.iter().map(|(_, address)| page(address)).collect();
+        let files = source.tip.split([' ', ',']).map(|word| word.trim_end_matches('.'));
+        for file in files.filter(|word| [".cup", ".xcm", ".txt"].iter().any(|kind| word.ends_with(kind))) {
+            assert!(pages.contains(file), "{file}");
+        }
+    }
+}
+
+fn page(address: &str) -> String {
+    // GitHub shows this file as the page, and refuses some networks the page itself.
+    let address = address
+        .strip_prefix("https://github.com/")
+        .map_or(address.to_owned(), |name| format!("https://raw.githubusercontent.com/{name}/main/README.md"));
+    let done = Command::new("curl").args(["--fail", "--silent", "--show-error", "--location", &address]).output();
+    let done = done.unwrap();
+    assert!(done.status.success(), "{address}: {}", String::from_utf8_lossy(&done.stderr));
+    String::from_utf8_lossy(&done.stdout).into_owned()
 }

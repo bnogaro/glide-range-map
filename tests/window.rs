@@ -14,6 +14,7 @@ use glide_range_map::library::Library;
 use glide_range_map::texts::Language;
 use glide_range_map::window::App;
 use glide_range_map::window::files::{Dialogs, Role};
+use glide_range_map::window::sources::source;
 use glide_range_map::window::words::french;
 use lopdf::Document;
 use serde_json::json;
@@ -335,6 +336,35 @@ fn files_are_added_with_their_buttons() {
     window.click("Remove made-up.cup");
     let form = window.form();
     assert!(form.site_files.is_empty() && form.terrain.is_empty() && form.airspace.is_empty());
+}
+
+#[test]
+fn each_kind_of_file_says_where_to_download_it() {
+    for language in [Language::English, Language::French] {
+        let mut window = Window::new(&Form { language, ..Form::default() });
+        window.wait_for_map();
+        let say = |text: &'static str| if language == Language::French { french(text).unwrap() } else { text };
+        for role in [Role::Chart, Role::Sites, Role::Terrain, Role::Airspace] {
+            let source = source(role).unwrap();
+            window.click(say(source.question));
+            assert!(window.has(say(source.tip)), "{role:?}");
+            for (name, address) in source.pages {
+                window.harness.get_by_role_and_label(Widget::Link, say(name)).click();
+                // The click is seen in one of the next frames.
+                let opened =
+                    (0..3).any(|_| {
+                        window.harness.step();
+                        window.harness.output().platform_output.commands.iter().any(
+                            |command| matches!(command, egui::OutputCommand::OpenUrl(open) if open.url == **address),
+                        )
+                    });
+                assert!(opened, "{address}");
+            }
+            window.click(say(source.question));
+            assert!(!window.has(say(source.tip)), "{role:?}");
+        }
+    }
+    assert!(source(Role::Settings).is_none());
 }
 
 #[test]

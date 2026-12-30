@@ -38,6 +38,9 @@ files, or drop them on the window. Then choose the area, circles, glide ratios,
 margin, airspace and sites, in five sections of which one is open at a time. A
 closed section still says what is set in it.
 
+"Where to find it?", beside each kind of file, links to the pages where it can be
+downloaded. The program itself downloads nothing.
+
 The preview is a picture of the PDF that you save. Files and settings stay on your
 computer, and the next start finds them again. The small menu above the sections
 has the language, the units, and "Save the settings", which writes them to a file,

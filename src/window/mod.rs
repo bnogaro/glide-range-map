@@ -6,6 +6,7 @@ pub mod files;
 mod look;
 mod placing;
 mod settings;
+pub mod sources;
 mod widgets;
 pub mod words;
 

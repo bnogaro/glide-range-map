@@ -239,6 +239,36 @@ const FRENCH: &[(&str, &str)] = &[
     ("Terrain", "Relief"),
     ("Add…", "Ajouter…"),
     ("Replace…", "Changer…"),
+    ("Where to find it?", "Où trouver ?"),
+    ("Where to find a chart", "Où trouver une carte"),
+    (
+        "The 1:250 000 charts are free in the shop of the SIA, as PDF files. An account, also free, is needed.",
+        "Les cartes au 1:250 000 sont gratuites dans la boutique du SIA, en PDF. Il faut un compte, gratuit aussi.",
+    ),
+    ("SIA shop: 1:250 000 charts", "Boutique du SIA : cartes au 1:250 000"),
+    ("Where to find site files", "Où trouver des fichiers de terrains"),
+    (
+        "For France: FR-WPT-National-XCSoar.cup. For the Alps, add guide_aires_securite.cup, the safety guide.",
+        "Pour la France : FR-WPT-National-XCSoar.cup. Pour les Alpes, ajoutez guide_aires_securite.cup, le guide des \
+         aires de sécurité.",
+    ),
+    ("XCSoar: sites by country", "XCSoar : terrains par pays"),
+    ("planeur.net: fields in the Alps", "planeur.net : champs des Alpes"),
+    ("Where to find the terrain", "Où trouver le relief"),
+    (
+        "For France: FRA_FULL_HighRes.xcm. Prefer the HighRes files: the others are too low on sharp ridges.",
+        "Pour la France : FRA_FULL_HighRes.xcm. Préférez les fichiers HighRes : les autres sont trop bas sur les \
+         crêtes étroites.",
+    ),
+    ("XCSoar: maps by region", "XCSoar : cartes par région"),
+    ("Where to find the airspace", "Où trouver les espaces aériens"),
+    (
+        "For France: france.txt. If the browser shows it as text, save that page. It is updated often: take the \
+         latest one.",
+        "Pour la France : france.txt. Si le navigateur l'affiche comme du texte, enregistrez cette page. Il est \
+         souvent mis à jour : prenez le dernier.",
+    ),
+    ("planeur.net: airspace", "planeur.net : espaces aériens"),
     ("Needed", "Nécessaire"),
     ("Optional", "Facultatif"),
     ("Paper", "Papier"),

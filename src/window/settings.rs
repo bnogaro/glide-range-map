@@ -6,8 +6,10 @@ use eframe::egui::{
 
 use super::files::Role;
 use super::look::{self, Icon};
+use super::sources::source;
 use super::widgets::{
-    Chooser, FIELD_MARGIN, chip, cross, icon_button, link, number_field, number_row, plain, section, title, toggle,
+    Chooser, FIELD_MARGIN, chip, cross, icon_button, link, link_button, number_field, number_row, plain, section,
+    title, toggle,
 };
 use super::{App, Section};
 use crate::form::{SCALES, SPACINGS_KM, key, offered_groups};
@@ -215,6 +217,7 @@ impl App {
                     if link(ui, &shown, &self.say(action)) {
                         self.ask(ui.ctx(), role);
                     }
+                    self.where_to_find(ui, role);
                 });
             });
             for name in &names {
@@ -238,6 +241,22 @@ impl App {
             _ => {}
         }
         ui.label(RichText::new(self.say("You can also drop files on this window.")).small().color(look::SOFT));
+    }
+
+    /// The pages where this kind of file can be downloaded, behind a question so that they take no room.
+    fn where_to_find(&self, ui: &mut Ui, role: Role) {
+        let Some(source) = source(role) else { return };
+        ui.add_space(8.0);
+        let question = link_button(ui, &self.say("Where to find it?"), &self.say(source.question));
+        // It stays open while the browser is in front, to be read again there.
+        let popup = Popup::menu(&question).close_behavior(PopupCloseBehavior::CloseOnClickOutside).width(290.0);
+        let popup = popup.layout(Layout::top_down(Align::Min));
+        popup.show(|ui| {
+            ui.label(self.say(source.tip));
+            for (name, address) in source.pages {
+                ui.hyperlink_to(self.say(name), *address).on_hover_text(*address);
+            }
+        });
     }
 
     /// Something in a list, with a cross to take it off. True when that was clicked.
