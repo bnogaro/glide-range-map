@@ -2,8 +2,8 @@ version: 2
 # An update in a group merges itself once CI passes (.github/workflows/dependabot-auto-merge.yml); any other waits
 # for a person. So a group's update-types say what is taken unread.
 updates:
-  # Python dependencies (pyproject.toml + uv.lock)
-  - package-ecosystem: uv
+  # Rust dependencies (Cargo.toml + Cargo.lock)
+  - package-ecosystem: cargo
     directory: /
     schedule:
       interval: weekly
@@ -11,30 +11,11 @@ updates:
     cooldown:
       default-days: 7
     groups:
-      dev-dependencies:
-        dependency-type: development
-        update-types: [minor, patch]
-      production-dependencies:
-        dependency-type: production
+      dependencies:
+        patterns: ["*"]
         update-types: [patch]
       # security fixes come ungrouped unless a group is theirs
       security-fixes:
-        applies-to: security-updates
-        patterns: ["*"]
-        update-types: [minor, patch]
-
-  # The Rust version's dependencies (rust/Cargo.toml + rust/Cargo.lock)
-  - package-ecosystem: cargo
-    directory: /rust
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 7
-    groups:
-      rust-dependencies:
-        patterns: ["*"]
-        update-types: [patch]
-      rust-security-fixes:
         applies-to: security-updates
         patterns: ["*"]
         update-types: [minor, patch]

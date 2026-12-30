@@ -71,7 +71,7 @@ const TOULOUSE_2026_2: &str = "2f3a95f17c4a8ca51deb49e5c3fb6e1ce61b5f64e14a11e66
 ///
 /// Positions are measured on the printed graticule. Toulouse 2026-2: the 2 sets of
 /// lines fit Lambert-93 within 0.02 point (2 m on the ground).
-fn known_sheets() -> [(&'static str, ChartSheet); 1] {
+pub(crate) fn known_sheets() -> [(&'static str, ChartSheet); 1] {
     let toulouse = ChartSheet {
         title: "Toulouse Région Occitanie, 2nde édition 2026".to_owned(),
         valid_from: Some(jiff::civil::date(2026, 11, 26)),
@@ -147,6 +147,12 @@ mod tests {
         assert!((x - 120.0).abs() < 1e-6 && (y - 340.0).abs() < 1e-6);
         // Turned counterclockwise, the right side of the page goes up.
         assert!(sheet.to_projected(100.0, 0.0).1 > sheet.north);
+    }
+
+    #[test]
+    fn a_known_chart_is_found_by_its_content_whatever_its_name() {
+        let (hash, sheet) = &known_sheets()[0];
+        assert_eq!(identify_chart("renamed.pdf".as_ref(), hash).unwrap().title, sheet.title);
     }
 
     #[test]

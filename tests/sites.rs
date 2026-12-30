@@ -7,7 +7,7 @@ use common::site;
 use glide_range_map::sites::{SiteKind, add_sites, find_duplicates, parse_cup, read_sites, without_repeats};
 
 const HEADER: &str = "name,code,country,lat,lon,elev,style\n";
-const SAMPLE: &str = include_str!("../../tests/data/sample.cup");
+const SAMPLE: &str = include_str!("data/sample.cup");
 
 fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
     let mut archive = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));

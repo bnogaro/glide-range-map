@@ -267,3 +267,65 @@ pub fn draw_marked_points(
         canvas.disc(point.place.0, point.place.1, POINT_RADIUS, Paint::Both);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::layout::tests::{page, sheet};
+    use super::*;
+    use crate::territories::Contender;
+
+    #[test]
+    fn the_colour_of_a_line_never_says_too_little() {
+        for unit in [Unit::Metres, Unit::Feet] {
+            for (lowest, highest) in
+                [(580.0, 2430.0), (900.0, 900.0), (747.0, 1210.0), (300.0, 9000.0), (1000.0, 1200.0)]
+            {
+                let colours = LineColours::covering([highest, lowest].into_iter(), unit);
+                let shown: Vec<(i64, Colour)> = colours.shown().collect();
+                assert!((1..=LINE_COLOURS.len()).contains(&shown.len()));
+                for (number, (_, colour)) in shown.iter().enumerate() {
+                    assert!(shown[number + 1..].iter().all(|(_, other)| other != colour));
+                }
+                for part in 0..=10 {
+                    let altitude = printed_altitude(lowest + (highest - lowest) * f64::from(part) / 10.0, unit);
+                    let colour = colours.colour_of(altitude);
+                    let (top, _) = *shown.iter().find(|(_, other)| *other == colour).unwrap();
+                    assert!(top >= altitude, "{top} {altitude}");
+                    // And it is the lowest band that is enough.
+                    assert!(!shown.iter().any(|(other, _)| altitude <= *other && *other < top));
+                }
+            }
+        }
+        assert_eq!(LineColours::covering(std::iter::empty(), Unit::Metres).shown().count(), 0);
+    }
+
+    /// Three sites around a place where their lines meet.
+    #[test]
+    fn marked_altitudes_reach_all_the_sites_that_meet_there() {
+        let site = |place, elevation_m| Contender { place, elevation_m, ground: None, north: 90.0 };
+        let sites = [site((35.0, 25.0), 200.0), site((47.0, 25.0), 400.0), site((41.0, 35.0), 300.0)];
+        let settings = GlideSettings::new(&[5.0, 10.0, 15.0, 20.0], &[10.0, 20.0], 300.0, Unit::Metres).unwrap();
+        let layout = Layout::new(&page(), &sheet());
+        let territories = Territories::new(sites.to_vec(), settings.glide_ratios(), 20.0);
+        let stretches = shared_stretches(&layout, &territories, &settings);
+        let points = marked_points(&layout, &territories, &stretches, &settings);
+        assert!(points.len() >= 3, "{points:?}");
+        for (number, marked) in points.iter().enumerate() {
+            let place = layout.to_plane(marked.place);
+            let written = |ratio: f64| marked.altitudes_m.iter().find(|(known, _)| *known == ratio).unwrap().1;
+            let mut nearest = sites.each_ref();
+            nearest.sort_by(|a, b| a.needed_m(place, 10.0).total_cmp(&b.needed_m(place, 10.0)));
+            let needed = nearest[1].needed_m(place, 10.0) + 300.0;
+            assert!(written(10.0) >= needed - 1e-6);
+            // Rounding to whole millimetres of paper may add a little, never much.
+            assert!(written(10.0) <= needed + 60.0);
+            // At the other glide ratio, the site that is reached last decides.
+            let last = nearest[0].needed_m(place, 20.0).max(nearest[1].needed_m(place, 20.0));
+            assert!(written(20.0) >= last + 300.0 - 1e-6);
+            for other in &points[number + 1..] {
+                let apart = (marked.place.0 - other.place.0).hypot(marked.place.1 - other.place.1);
+                assert!(apart >= 11.9 * MM, "two dots crowd each other");
+            }
+        }
+    }
+}

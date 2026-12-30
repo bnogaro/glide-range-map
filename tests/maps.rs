@@ -1,4 +1,7 @@
-//! Draws the reference scenarios, and compares each text and line with what the Python version drew.
+//! Draws the reference scenarios, and compares each text and line with the expected maps.
+//!
+//! The first ones were drawn by the Python version, which this program replaced. After a deliberate change of what is
+//! drawn, `make expected` writes the new ones: read what changed before committing them.
 
 mod common;
 
@@ -122,6 +125,40 @@ fn check(scenario: &str) {
     assert!(found.lines.is_empty(), "too many lines: {:?}", found.lines);
     assert_eq!(drawing.picture.rgba.len(), drawing.picture.width * drawing.picture.height * 4);
     assert!(drawing.picture.rgba.iter().any(|value| *value < 100), "an empty picture");
+}
+
+/// A number as it is written in the file.
+fn rounded(numbers: &[f64]) -> impl Iterator<Item = Value> {
+    // Without the minus of a zero.
+    numbers.iter().map(|number| json!((number * 100.0).round() / 100.0 + 0.0))
+}
+
+#[test]
+#[ignore = "writes the expected maps: make expected"]
+fn write_the_expected_maps() {
+    let plan = json_file("scenarios.json");
+    let written: Vec<String> = plan["scenarios"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(|name| {
+            let outcome = map(&form(name, &json!({})));
+            let drawing = outcome.drawing.unwrap();
+            let Drawn { texts, lines } = drawn(&drawing.pdf);
+            let warnings: Vec<String> = outcome.warnings.iter().map(ToString::to_string).collect();
+            let texts = texts.iter().map(|(text, at)| std::iter::once(json!(text)).chain(rounded(at)).collect());
+            let lines = lines.iter().map(|(count, at)| std::iter::once(json!(count)).chain(rounded(at)).collect());
+            // One on each row, so that a change is easy to read.
+            let rows = |values: Vec<Value>| values.iter().map(Value::to_string).collect::<Vec<_>>().join(",\n");
+            let (count, warnings) = (drawing.in_frame.len(), json!(warnings));
+            let (texts, lines) = (rows(texts.collect()), rows(lines.collect()));
+            format!(
+                "{}: {{\n\"sites_in_frame\": {count},\n\"warnings\": {warnings},\n\"texts\": [\n{texts}\n],\n\"lines\": [\n{lines}\n]\n}}",
+                json!(name)
+            )
+        })
+        .collect();
+    std::fs::write(folder("expected").join("maps.json"), format!("{{\n{}\n}}\n", written.join(",\n"))).unwrap();
 }
 
 macro_rules! scenarios {

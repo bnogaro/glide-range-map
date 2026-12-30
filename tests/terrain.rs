@@ -117,7 +117,7 @@ fn limit_between_two_bearings_is_the_shorter() {
 
 #[test]
 fn reads_a_map_file() {
-    // The same numbers as the Python version reads.
+    // The heights that the made-up file was written with.
     let found = read_terrain(&made_up(), None).unwrap();
     let grid = found.grid;
     assert_eq!((grid.rows, grid.columns, grid.west, grid.north), (384, 512, 1.3, 43.9));

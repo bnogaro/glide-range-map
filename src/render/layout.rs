@@ -183,3 +183,43 @@ impl Layout {
         (x * 1000.0 / self.metres_per_point, y * 1000.0 / self.metres_per_point)
     }
 }
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use crate::charts::known_sheets;
+
+    pub fn sheet() -> ChartSheet {
+        known_sheets()[0].1.clone()
+    }
+
+    /// Around Montagne Noire airfield.
+    pub fn page() -> PageSettings {
+        PageSettings {
+            centre: Centre { name: "Montagne Noire".to_owned(), lat: 43.40638, lon: 1.98917 },
+            created: "2026-12-29".parse().unwrap(),
+            paper: Paper::A3,
+            landscape: true,
+            scale: 250_000.0,
+            language: Language::English,
+            overlap: false,
+            whole_area: false,
+            ground: None,
+        }
+    }
+
+    #[test]
+    fn distances_on_paper_are_to_scale() {
+        for (scale, millimetres) in [(250_000.0, 40.0), (500_000.0, 20.0)] {
+            let layout = Layout::new(&PageSettings { scale, ..page() }, &sheet());
+            let (x, y) = layout.from_geographic(1.98917, 43.40638);
+            assert!((x - layout.left - layout.width / 2.0).abs() < 1e-6);
+            assert!((y - layout.bottom - layout.height / 2.0).abs() < 1e-6);
+            for bearing in [0.0, 45.0, 90.0, 200.0] {
+                let (lon, lat) = crate::geo::Ray::new(1.98917, 43.40638, bearing).at(10_000.0);
+                let (to_x, to_y) = layout.from_geographic(lon, lat);
+                assert!(((to_x - x).hypot(to_y - y) * 25.4 / 72.0 - millimetres).abs() < 0.1, "{scale} {bearing}");
+            }
+        }
+    }
+}

@@ -12,21 +12,36 @@ This tool does not replace the current official chart.
 
 One chart is recognised by itself: the SIA 1:250 000 sheet "Toulouse Région
 Occitanie", 2nd edition 2026. Any other chart in PDF can be placed by hand in
-the browser, as explained below.
+the window, as explained below.
 
-## Make a map in the browser
+## Install
 
-With [uv](https://docs.astral.sh/uv/) installed:
+Install [Rust](https://rustup.rs/), then run this in the folder of this
+repository. The first time takes a few minutes:
 
 ```console
-uv run --extra gui glide-range-map-gui
+cargo build --release
 ```
 
-A page opens in your browser, in French or English. Add the chart PDF and one or
-more site files, then choose the area, circles, glide ratios, margin and sites.
-The preview is a picture of the PDF you download. Files and settings stay on
-your computer, and the next start finds them again. "Save the settings" writes
-them to a file, without the chart and site files.
+It makes two programs in `target/release`: `glide-range-map-gui`, the window, and
+`glide-range-map`, for the command line. On Linux, the window needs OpenGL and, on
+X11, the package `libxkbcommon-x11-0`.
+
+## Make a map
+
+```console
+cargo run --release --bin glide-range-map-gui
+```
+
+A window opens, in French or English. Add the chart PDF and one or more site
+files, or drop them on the window. Then choose the area, circles, glide ratios,
+margin, airspace and sites, in five sections of which one is open at a time. A
+closed section still says what is set in it.
+
+The preview is a picture of the PDF that you save. Files and settings stay on your
+computer, and the next start finds them again. The small menu above the sections
+has the language, the units, and "Save the settings", which writes them to a file,
+without the chart and site files.
 
 ### Take the terrain into account
 
@@ -80,7 +95,7 @@ With the command line, use `--airspace`, `--allow`, `--allow-zone` and `--qnh`.
 
 ### Use another chart
 
-When you add a chart that the software does not know, the page asks where it
+When you add a chart that the software does not know, the window asks where it
 lies. Add a site file first, then for at least four places far from each other:
 
 1. Choose a site, or type the latitude and longitude of a crossing of the
@@ -88,7 +103,7 @@ lies. Add a site file first, then for at least four places far from each other:
 2. Click near it on the chart, then exactly on it in the enlarged picture. From
    the third place on, the enlarged picture opens by itself.
 
-The page shows how far each place is from where the others put it, and the scale
+The window shows how far each place is from where the others put it, and the scale
 it found: compare it with the printed one. The chart can be used once every
 place agrees within 1 mm on paper and they are spread widely enough. Its
 position is kept with it on your computer. The legend of the map says that the
@@ -98,7 +113,7 @@ you rely on them.
 ## Use the command line
 
 ```console
-$ uv run glide-range-map guide_aires_securite.cup --site sisteron
+$ cargo run --release -- guide_aires_securite.cup --site sisteron
 #32 LFNS Sisteron (540 m)
   5 km   glide 10: 1340 m   glide 20: 1090 m
   10 km   glide 10: 1840 m   glide 20: 1340 m
@@ -114,13 +129,13 @@ higher elevation is kept. An elevation of 0 is treated as unknown.
 Add a chart to draw a map instead:
 
 ```console
-$ uv run glide-range-map sites.cup --site LFMG --chart carte_toulouse_edition_02_2026.pdf --output map.pdf
+$ cargo run --release -- sites.cup --site LFMG --chart carte_toulouse_edition_02_2026.pdf --output map.pdf
 ```
 
 Print the PDF at 100%, without fitting it to the page, or the scale is wrong.
 The chart itself is not included here. A chart or edition that has not been
 positioned yet is refused here, because misplaced circles would look right and
-be wrong: place it in the browser instead. Leaving out `--site` draws every site of the file on the map.
+be wrong: place it in the window instead. Leaving out `--site` draws every site of the file on the map.
 
 With several sites, add `--no-overlap` to keep the map readable. Each place
 then belongs to the site that needs the least altitude there, and coloured lines
@@ -144,23 +159,33 @@ ground left to it. A site beyond the largest
 circle does not compete, and neither does one outside the map or without a
 known elevation.
 
-Run `uv run glide-range-map --help` for the margin, spacing, unit,
+Run `cargo run --release -- --help` for the margin, spacing, unit,
 paper and scale options.
 
 ## Development
 
-With [uv](https://docs.astral.sh/uv/) and make installed:
+With [Rust](https://rustup.rs/) and make installed:
 
 ```console
-make dev           # install everything, with the commit hooks
-make format        # format and fix
-make lint          # formatting, every ruff rule, types
+make dev           # the tools below, and the commit hooks
+make format        # format
+make lint          # formatting, and clippy with its pedantic rules
 make test          # tests, with at least 95% coverage
 make test-network  # tests on the real published files
 make audit         # known vulnerabilities in the dependencies
+make expected      # write the expected maps again, after a deliberate change
 ```
 
-A faster version in Rust, meant to replace this one, is in [rust/](rust/README.md). It has the command, and a window
-instead of the page in the browser.
+`tests/maps.rs` compares nine maps, text by text and line by line, with the
+expected ones. `tests/window.rs` clicks through the window without a screen. All
+their files are made up.
+
+`glide-range-map-worker` draws one map for each JSON line that it reads, to
+measure the speed.
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/).
+
+## Licence
+
+GPL-3.0. The font of the window, [Inter](https://rsms.me/inter/), has its own
+licence, in `assets/Inter-OFL.txt`.

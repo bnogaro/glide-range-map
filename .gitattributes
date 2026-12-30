@@ -2,4 +2,4 @@
 *.sh text eol=lf
 
 # read by their exact bytes
-rust/tests/library/files/* -text
+tests/library/files/* -text

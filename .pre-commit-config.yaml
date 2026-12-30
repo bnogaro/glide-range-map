@@ -1,23 +1,15 @@
 default_install_hook_types: [pre-commit, commit-msg]
 
 repos:
-  # ruff from the project's environment: the version uv.lock holds, the one CI runs. A rev pinned here fell behind
-  # it, and with every rule selected a commit could pass here and fail there. --no-sync: `make dev` brings the
-  # environment up to date, not a commit
+  # the rustfmt of rust-toolchain.toml, the one CI runs. Clippy is left to `make lint`: it would slow every commit
   - repo: local
     hooks:
-      - id: ruff-check
-        name: ruff check
-        entry: uv run --no-sync ruff check --fix --force-exclude
+      - id: rustfmt
+        name: cargo fmt
+        entry: cargo fmt
         language: system
-        types_or: [python, pyi]
-        require_serial: true
-      - id: ruff-format
-        name: ruff format
-        entry: uv run --no-sync ruff format --force-exclude
-        language: system
-        types_or: [python, pyi]
-        require_serial: true
+        types: [rust]
+        pass_filenames: false
 
   - repo: https://github.com/commitizen-tools/commitizen
     rev: v4.21.0

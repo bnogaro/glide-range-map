@@ -23,12 +23,12 @@ impl Library {
         Self { folder }
     }
 
-    /// The same folder as the Python version has.
+    /// The folder of this user for the data of this program.
     pub fn of_user() -> Option<Self> {
         Some(Self::new(dirs::data_local_dir()?.join("glide-range-map")))
     }
 
-    /// Where a file of this name is kept. A name from a browser or a settings file never leads out of the folder.
+    /// Where a file of this name is kept. A name from a settings file never leads out of the folder.
     pub fn file_path(&self, name: &str) -> PathBuf {
         let last = name.rsplit(['/', '\\']).find(|part| !part.is_empty()).unwrap_or("");
         let last = if matches!(last, "" | "." | "..") { "unnamed" } else { last };

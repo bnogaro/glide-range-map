@@ -147,3 +147,21 @@ impl<'a> LabelPlacer<'a> {
         self.taken.push(Disc { x, y, radius: MARK_RADIUS });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::BLACK;
+    use super::super::layout::tests::{page, sheet};
+    use super::*;
+
+    #[test]
+    fn labels_do_not_overlap_or_leave_the_map() {
+        let layout = Layout::new(&page(), &sheet());
+        let mut placer = LabelPlacer::new(&layout);
+        let rows = [vec![("10: 1750".to_owned(), BLACK)]];
+        placer.take(&Label::new(&rows, (500.0, 400.0)));
+        assert!(!placer.fits(&Label::new(&rows, (510.0, 400.0)).turned(90.0), None));
+        assert!(placer.fits(&Label::new(&rows, (500.0, 430.0)), None));
+        assert!(!placer.fits(&Label::new(&rows, (layout.left, 430.0)), None));
+    }
+}
