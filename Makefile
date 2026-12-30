@@ -1,4 +1,4 @@
-.PHONY: dev lint format test test-network expected audit build
+.PHONY: dev lint format test test-network expected audit build package release
 
 # the compiler itself comes with rustup, in the version of rust-toolchain.toml
 dev:
@@ -30,3 +30,11 @@ audit:
 
 build:
 	cargo build --locked --release
+
+# the download for this system, in dist/. Needs cargo-about: cargo install --locked cargo-about --features cli
+package:
+	scripts/package.sh
+
+# opens the pull request of the next version: merging it publishes the release. With DRY_RUN=1, it stays here
+release:
+	scripts/release.sh $(if $(DRY_RUN),--dry-run,)

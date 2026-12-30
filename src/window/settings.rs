@@ -125,6 +125,9 @@ impl App {
             self.ask(ui.ctx(), Role::Settings);
             ui.close();
         }
+        ui.separator();
+        let version = self.say_with("Version {number}", "number", env!("CARGO_PKG_VERSION"));
+        ui.label(RichText::new(version).small().color(look::SOFT));
     }
 
     fn save_map(&mut self, ui: &mut Ui) {

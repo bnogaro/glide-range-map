@@ -38,7 +38,10 @@ pub struct Web;
 impl Internet for Web {
     fn open(&self, address: &str) -> Result<(Box<dyn Read>, Option<u64>), String> {
         // The certificates of the system, for networks that have their own.
-        let tls = ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
+        let tls = ureq::tls::TlsConfig::builder()
+            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+            .unversioned_rustls_crypto_provider(rustls::crypto::aws_lc_rs::default_provider().into())
+            .build();
         let agent = ureq::Agent::config_builder()
             .https_only(true)
             .tls_config(tls)

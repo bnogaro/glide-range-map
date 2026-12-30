@@ -1,0 +1,85 @@
+name: Release
+
+# When a new version lands on main (a "bump: …" pull request from `make release`), build the downloads and publish
+# them. Other changes of Cargo.toml do nothing here, nor does a version that already has its tag.
+on:
+  push:
+    branches: [main]
+    paths: [Cargo.toml]
+  workflow_dispatch:  # publishes the current version if it has no tag: the first release, or one that failed
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0  # the tags and the commit before, to tell a new version from a released one
+      - id: version
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          version_in() { sed -n 's/^version = "\(.*\)"$/\1/p' | sed 1q; }
+          version="$(version_in < Cargo.toml)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "only main is released"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          elif git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            echo "v$version is already released"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_EVENT_NAME" = push ] && [ "$(git show "$BEFORE:Cargo.toml" | version_in)" = "$version" ]; then
+            echo "the version is still $version"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  app:  # before anything is published, so that a broken download stops the release
+    needs: check
+    if: needs.check.outputs.release == 'true'
+    uses: ./.github/workflows/app.yml
+
+  publish:
+    needs: [check, app]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write  # creates the tag and the release
+      id-token: write  # signs the attestation
+      attestations: write  # and stores it
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: app-*
+          path: dist/
+          merge-multiple: true
+      # says which commit and run of this repository made each file:
+      # `gh attestation verify <file> --repo bnogaro/glide-range-map`
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-path: dist/*
+      - name: Tag and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          # this version's section of the changelog, or the notes that GitHub writes
+          awk -v v="v$VERSION" '/^## /{p = ($2 == v); next} p' CHANGELOG.md > notes.md
+          if [ -s notes.md ]; then notes=(--notes-file notes.md); else notes=(--generate-notes); fi
+          gh release create "v$VERSION" dist/* --target "$GITHUB_SHA" --title "Glide Range Map $VERSION" "${notes[@]}"

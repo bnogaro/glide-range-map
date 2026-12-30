@@ -494,6 +494,7 @@ fn settings_are_saved_and_opened_again() {
     let target = window.path("settings.json");
     *window.answers.save.lock().unwrap() = Some(target.clone());
     window.open_menu();
+    assert!(window.has(concat!("Version ", env!("CARGO_PKG_VERSION"))));
     window.click("Save the settings…");
     window.wait_for_text("Saved: ");
     let saved = window.form().clone();
