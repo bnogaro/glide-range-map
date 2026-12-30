@@ -2,10 +2,12 @@
 //!
 //! The settings are the values of a `Form`. When they have stood still for a moment, the map is drawn again.
 
+pub mod downloads;
 pub mod files;
 mod look;
 mod placing;
 mod settings;
+pub mod sources;
 mod widgets;
 pub mod words;
 
@@ -14,6 +16,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::LazyLock;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use eframe::egui::{
@@ -28,6 +31,7 @@ use crate::library::Library;
 use crate::messages::{Error, Message, Value};
 use crate::preview::{Outcome, Picture, draw};
 use crate::sites::LandingSite;
+use downloads::{Area, Internet, Progress, Web};
 use files::{Added, Chart, Dialogs, Role, SystemDialogs};
 use look::Icon;
 use placing::Placing;
@@ -47,6 +51,10 @@ enum Event {
     Drawn(Box<Drawn>),
     Added(Result<Added, Error>),
     Saved(Result<Message, Error>),
+    /// The areas whose files can be downloaded.
+    Areas(Result<Vec<Area>, Error>),
+    /// The files of an area, with its name.
+    Downloaded(Result<(Vec<Added>, String), Error>),
     /// The chart being placed is kept.
     Placed(Result<Chart, Error>),
     Placing(placing::Loaded),
@@ -74,6 +82,7 @@ pub struct App {
     form: Form,
     library: Library,
     dialogs: Arc<dyn Dialogs>,
+    internet: Arc<dyn Internet>,
     sender: Sender<Event>,
     events: Receiver<Event>,
     typed: Typed,
@@ -83,6 +92,10 @@ pub struct App {
     search: String,
     /// Names of the zones in the airspace file.
     zones: Vec<String>,
+    /// To choose from, once the user asked for them.
+    areas: Vec<Area>,
+    /// Of what is being downloaded, the list of areas included.
+    downloading: Option<Arc<Progress>>,
 
     outcome: Outcome,
     picture: Option<TextureHandle>,
@@ -119,7 +132,7 @@ pub fn main() -> ExitCode {
 
 fn open() -> Result<(), String> {
     let library = Library::of_user().ok_or("no folder to keep the files in")?;
-    run(|| App::new(library.clone(), Arc::new(SystemDialogs)))
+    run(|| App::new(library.clone(), Arc::new(SystemDialogs), Arc::new(Web)))
 }
 
 fn check() -> Result<(), String> {
@@ -138,7 +151,7 @@ fn check() -> Result<(), String> {
     }
 
     let nothing_kept = std::env::temp_dir().join(format!("glide-range-map-check-{}", std::process::id()));
-    let done = run(|| Checked(App::new(Library::new(nothing_kept.clone()), Arc::new(SystemDialogs)), 0));
+    let done = run(|| Checked(App::new(Library::new(nothing_kept.clone()), Arc::new(SystemDialogs), Arc::new(Web)), 0));
     // There is none when nothing was kept in it.
     let _ = std::fs::remove_dir_all(nothing_kept);
     done
@@ -170,7 +183,7 @@ impl eframe::App for App {
 }
 
 impl App {
-    pub fn new(library: Library, dialogs: Arc<dyn Dialogs>) -> Self {
+    pub fn new(library: Library, dialogs: Arc<dyn Dialogs>, internet: Arc<dyn Internet>) -> Self {
         let (sender, events) = channel();
         // Settings of another version are ignored.
         let form = library.read_last().unwrap_or_default();
@@ -184,10 +197,13 @@ impl App {
             form,
             library,
             dialogs,
+            internet,
             sender,
             events,
             typed: Typed::new(),
             zones: Vec::new(),
+            areas: Vec::new(),
+            downloading: None,
             outcome: Outcome { sites: Vec::new(), warnings: Vec::new(), drawing: None, stages: Vec::new() },
             picture: None,
             error: None,
@@ -280,6 +296,26 @@ impl App {
             Event::Drawn(drawn) => self.receive_map(ctx, *drawn),
             Event::Added(Ok(added)) => self.receive_file(ctx, added),
             Event::Added(Err(error)) | Event::Saved(Err(error)) => self.notice = Some((error.message(), true)),
+            Event::Areas(areas) => {
+                self.downloading = None;
+                match areas {
+                    Ok(areas) => self.areas = areas,
+                    Err(error) => self.notice = Some((error.message(), true)),
+                }
+            }
+            Event::Downloaded(Ok((files, area))) => {
+                self.downloading = None;
+                self.areas.clear();
+                for added in files {
+                    self.receive_file(ctx, added);
+                }
+                let area = words::area(&area, self.form.language).to_owned();
+                self.notice = Some((Message::new("Files added: {area}", vec![("area", area.into())]), false));
+            }
+            Event::Downloaded(Err(error)) => {
+                self.downloading = None;
+                self.notice = Some((error.message(), true));
+            }
             Event::Saved(Ok(message)) => self.notice = Some((message, false)),
             Event::Placed(Ok(chart)) => {
                 self.placing = None;
@@ -300,6 +336,7 @@ impl App {
             Event::Crashed => {
                 self.notice = Some((Message::plain("something went wrong with these files: please report it"), true));
                 self.placing = None;
+                self.downloading = None;
                 if self.busy {
                     // Drawing the same again would only fail again.
                     self.busy = false;
@@ -322,6 +359,32 @@ impl App {
                 waiting.request_repaint();
             }
             None
+        });
+    }
+
+    /// Do something with the internet, unless the user has stopped it before it is done.
+    fn download(&mut self, ctx: &Context, work: impl FnOnce(&dyn Internet, &Progress) -> Event + Send + 'static) {
+        let (internet, progress) = (Arc::clone(&self.internet), Arc::new(Progress::default()));
+        self.downloading = Some(Arc::clone(&progress));
+        self.start(ctx, move || {
+            let event = work(&*internet, &progress);
+            (!progress.is_cancelled.load(Ordering::Relaxed)).then_some(event)
+        });
+    }
+
+    fn list_areas(&mut self, ctx: &Context) {
+        self.download(ctx, |internet, _| Event::Areas(downloads::read_areas(internet)));
+    }
+
+    fn download_area(&mut self, ctx: &Context, area: Area) {
+        let library = self.library.clone();
+        self.download(ctx, move |internet, progress| {
+            let done = tempfile::tempdir().map_err(Error::on(&std::env::temp_dir())).and_then(|folder| {
+                let files = downloads::fetch(&area, internet, folder.path(), progress)?;
+                let added: Result<_, _> = files.iter().map(|(role, path)| files::add(*role, path, &library)).collect();
+                Ok((added?, area.name))
+            });
+            Event::Downloaded(done)
         });
     }
 

@@ -31,7 +31,7 @@ The compiler is the one of `rust-toolchain.toml`. Single test: `cargo test --tes
 - `form.rs`: the settings, saved as JSON; `library.rs`: kept files, with the position of placed charts; `preview.rs`: draws the PDF and its picture
 - `messages.rs`: `Message`, a text that keeps its template so that the window can translate it; `texts.rs`: the words on the map
 - `cli.rs`, `main.rs`: the `glide-range-map` command
-- `window/`, `bin/glide-range-map-gui.rs`: the window (egui). `mod.rs` (redrawing), `look.rs` (colours, fonts, icons), `settings.rs` (five sections, one open at a time), `placing.rs` (the steps to place an unknown chart), `files.rs`, `widgets.rs`, `words.rs` (French, keyed by the English)
+- `window/`, `bin/glide-range-map-gui.rs`: the window (egui). `mod.rs` (redrawing), `look.rs` (colours, fonts, icons), `settings.rs` (five sections, one open at a time), `placing.rs` (the steps to place an unknown chart), `files.rs`, `sources.rs` (the download pages in the tips), `downloads.rs` (the files of an area, listed in XCSoar's index), `widgets.rs`, `words.rs` (French, keyed by the English)
 - `bin/glide-range-map-worker.rs`: one map for each JSON line it reads, to measure the speed
 
 ## Conventions and gotchas

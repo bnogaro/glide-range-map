@@ -104,10 +104,37 @@ fn the_type_counts_before_the_class() {
         ("P", "", "P"),
         ("UNC", "", "OTHER"),
         ("G", "SOMETHING", "OTHER"),
+        ("E", "NONE", "E"),
+        ("D", "NONE", "D"),
+        // Traffic zones and warning areas are not open just because their class is.
+        ("G", "ATZ", "OTHER"),
+        ("UNC", "WARNING", "OTHER"),
+        ("UNC", "NONE", "OTHER"),
+        // A whole country may be in one of these.
+        ("UNC", "FIR", "G"),
+        ("G", "FIR", "G"),
+        ("UNC", "FIS", "G"),
+        ("C", "FIS", "C"),
+        // Its class needs a clearance, and not only a radio or a transponder.
+        ("C", "RMZ", "C"),
+        ("D", "TMZ", "D"),
+        ("E", "TMZ", "TMZ"),
     ] {
         let more = if kind_type.is_empty() { String::new() } else { format!("AY {kind_type}\n") };
         assert_eq!(read(&Made { kind, more: &more, ..WALL }.text()).unwrap()[0].group, group);
     }
+}
+
+#[test]
+fn the_openaip_file_without_types_is_refused() {
+    let written = |version: &str, by: &str| {
+        let zone = Made { kind: "G", ..WALL }.text();
+        read(&format!("*\n* This file follows a format.\n*\n* VERSION:{version}\n* WRITTEN_BY:{by}\n*\n\n{zone}"))
+    };
+    let error = written("1.0", "OpenAIP").unwrap_err();
+    assert!(error.contains("_asp_v2.txt"), "{error}");
+    assert_eq!(written("2.0", "OpenAIP").unwrap()[0].group, "G");
+    assert_eq!(written("1.0", "SeeYou").unwrap()[0].group, "G");
 }
 
 #[test]

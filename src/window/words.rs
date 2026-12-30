@@ -23,6 +23,46 @@ pub fn french(english: &str) -> Option<&'static str> {
     FRENCH.iter().find(|(known, _)| *known == english).map(|(_, french)| *french)
 }
 
+/// The name of an area, which comes from a list that can change. In English when it is not known here.
+pub fn area(name: &str, language: Language) -> &str {
+    match language {
+        Language::English => name,
+        Language::French => AREAS.iter().find(|(known, _)| *known == name).map_or(name, |(_, french)| french),
+    }
+}
+
+/// The areas of Europe.
+const AREAS: &[(&str, &str)] = &[
+    ("Apennines, Italy", "Apennins, Italie"),
+    ("Balearic Islands, Spain", "Baléares, Espagne"),
+    ("Bulgaria", "Bulgarie"),
+    ("Central Spain", "Espagne, centre"),
+    ("Central Sweden", "Suède, centre"),
+    ("Corsica, France", "Corse"),
+    ("Czechia and Slovakia", "Tchéquie et Slovaquie"),
+    ("Denmark", "Danemark"),
+    ("Finland", "Finlande"),
+    ("France", "France"),
+    ("French Alps", "France, Alpes"),
+    ("Germany", "Allemagne"),
+    ("Hungary", "Hongrie"),
+    ("Ireland", "Irlande"),
+    ("Northern Norway", "Norvège, nord"),
+    ("Northern Spain", "Espagne, nord"),
+    ("Northern Sweden", "Suède, nord"),
+    ("Poland", "Pologne"),
+    ("Portugal", "Portugal"),
+    ("Sardinia, Italy", "Sardaigne, Italie"),
+    ("South-west France", "France, sud-ouest"),
+    ("Southern Italy", "Italie, sud"),
+    ("Southern Norway", "Norvège, sud"),
+    ("Southern Spain", "Espagne, sud"),
+    ("Southern Sweden", "Suède, sud"),
+    ("Turkey", "Turquie"),
+    ("Ukraine", "Ukraine"),
+    ("United Kingdom", "Royaume-Uni"),
+];
+
 const FRENCH: &[(&str, &str)] = &[
     ("Glide range map", "Carte de finesse"),
     ("Files", "Fichiers"),
@@ -240,6 +280,61 @@ const FRENCH: &[(&str, &str)] = &[
     ("Terrain", "Relief"),
     ("Add…", "Ajouter…"),
     ("Replace…", "Changer…"),
+    ("Where to find it?", "Où trouver ?"),
+    ("Where to find a chart", "Où trouver une carte"),
+    (
+        "The 1:250 000 charts are free in the shop of the SIA, as PDF files. An account, also free, is needed.",
+        "Les cartes au 1:250 000 sont gratuites dans la boutique du SIA, en PDF. Il faut un compte, gratuit aussi.",
+    ),
+    ("SIA shop: 1:250 000 charts", "Boutique du SIA : cartes au 1:250 000"),
+    ("Where to find site files", "Où trouver des fichiers de terrains"),
+    (
+        "For France: FR-WPT-National-XCSoar.cup. For the Alps, add guide_aires_securite.cup, the safety guide. \
+         Elsewhere, openAIP also has the airfields of each country, as de_apt.cup for Germany, but not the fields.",
+        "Pour la France : FR-WPT-National-XCSoar.cup. Pour les Alpes, ajoutez guide_aires_securite.cup, le guide des \
+         aires de sécurité. Ailleurs, openAIP a aussi les aérodromes de chaque pays, comme de_apt.cup pour \
+         l'Allemagne, mais pas les champs.",
+    ),
+    ("XCSoar: sites by country", "XCSoar : terrains par pays"),
+    ("planeur.net: fields in the Alps", "planeur.net : champs des Alpes"),
+    ("Where to find the terrain", "Où trouver le relief"),
+    (
+        "For France: FRA_FULL_HighRes.xcm. Prefer the HighRes files: the others are too low on sharp ridges.",
+        "Pour la France : FRA_FULL_HighRes.xcm. Préférez les fichiers HighRes : les autres sont trop bas sur les \
+         crêtes étroites.",
+    ),
+    ("XCSoar: maps by region", "XCSoar : cartes par région"),
+    ("Where to find the airspace", "Où trouver les espaces aériens"),
+    (
+        "For France: france.txt, made for gliders. Elsewhere, openAIP: the file of the country in OpenAIR Version 2, \
+         as de_asp_v2.txt for Germany. If the browser shows text, save that page. Take the latest file each time.",
+        "Pour la France : france.txt, fait pour les planeurs. Ailleurs, openAIP : le fichier du pays en OpenAIR \
+         Version 2, comme de_asp_v2.txt pour l'Allemagne. Si le navigateur affiche du texte, enregistrez cette page. \
+         Prenez chaque fois le dernier fichier.",
+    ),
+    ("openAIP: every country", "openAIP : tous les pays"),
+    (
+        "{file}: this version of openAIP's file hides what some zones are, take the one in _asp_v2.txt",
+        "{file} : cette version du fichier d'openAIP cache la nature de certaines zones, prenez celle en _asp_v2.txt",
+    ),
+    ("planeur.net: airspace", "planeur.net : espaces aériens"),
+    ("Download the files of an area…", "Télécharger les fichiers d'une région…"),
+    ("Files of an area", "Fichiers d'une région"),
+    ("Choose an area…", "Choisir une région…"),
+    ("Reading the list of areas…", "Lecture de la liste des régions…"),
+    ("Downloading file {file} of {files}: {done} MB", "Fichier {file} sur {files} : {done} Mo"),
+    ("Cancel the download", "Annuler le téléchargement"),
+    ("Files added: {area}", "Fichiers ajoutés : {area}"),
+    (
+        "The sites, terrain and airspace, from XCSoar, planeur.net and openAIP (CC BY-NC 4.0). Not the chart.",
+        "Les terrains, le relief et les espaces aériens, de XCSoar, planeur.net et openAIP (CC BY-NC 4.0). Pas la \
+         carte.",
+    ),
+    (
+        "the list of areas cannot be read, add the files one by one",
+        "la liste des régions n'est pas lisible, ajoutez les fichiers un par un",
+    ),
+    ("{address} could not be downloaded: {reason}", "{address} n'a pas pu être téléchargé : {reason}"),
     ("Needed", "Nécessaire"),
     ("Optional", "Facultatif"),
     ("Paper", "Papier"),

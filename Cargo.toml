@@ -12,7 +12,7 @@ default-run = "glide-range-map"
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
 dirs = "7"
-eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "wayland", "x11"] }
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "wayland", "x11"] }
 encoding_rs = "0.8"
 flate2 = "1"
 geographiclib-rs = "0.2"
@@ -24,8 +24,12 @@ lopdf = { version = "0.48", default-features = false, features = ["rayon"] }
 rayon = "1"
 regex = "1"
 rfd = "0.18"
+# Only to choose the cryptography of ureq: its own way to choose it also adds a list of certificates that is not used.
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.11"
+tempfile = "3"
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier", "win-system-proxy"] }
 # Only to turn on drawing with several threads in the version that hayro uses.
 # Change it with hayro only: any other version turns nothing on.
 vello_cpu = { version = "0.4", features = ["multithreading"] }
@@ -40,7 +44,6 @@ winresource = "0.1"
 
 [dev-dependencies]
 egui_kittest = "0.38"
-tempfile = "3"
 
 [lints.rust]
 unsafe_code = "forbid"

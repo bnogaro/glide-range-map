@@ -6,14 +6,20 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use glide_range_map::airspace::read_airspace;
+use glide_range_map::library::Library;
 use glide_range_map::sites::{SiteFile, find_duplicates, read_sites};
 use glide_range_map::terrain::{Area, read_terrain};
+use glide_range_map::window::downloads::{Progress, Web, fetch, read_areas};
+use glide_range_map::window::files::{Role, add};
+use glide_range_map::window::sources::source;
 
 const ALPS: &str = "https://raw.githubusercontent.com/planeur-net/outlanding/bd3864fcf6120c7cd0cf708f2a348189d29b3601";
 const FRANCE: &str = "https://raw.githubusercontent.com/XCSoar/xcsoar-data-content/\
                       16b6d536cf55204725884f678e4e45c13c61ab7d/data/content/waypoint/country";
 const AIRSPACE: &str =
     "https://raw.githubusercontent.com/planeur-net/airspace/4d4ab576364ca8f2b886efbb2fa2bc7ef669d96a";
+/// Published again each day.
+const OPENAIP: &str = "https://storage.openaip.net/openaip-system-exports";
 /// `XCSoar` publishes only the current version.
 const TERRAIN: &str = "https://download.xcsoar.org/source/map/region";
 
@@ -80,4 +86,64 @@ fn the_french_airspace_is_read_whole() {
     assert_eq!(zones.iter().filter(|zone| zone.group == "GSEC").count(), 162);
     let restricted = zones.iter().find(|zone| zone.name.starts_with("LF-R3103A")).unwrap();
     assert!(["R", "GSEC"].contains(&restricted.group));
+}
+
+#[test]
+#[ignore = "downloads"]
+fn the_pages_of_the_tips_are_there_and_name_the_files() {
+    for role in [Role::Chart, Role::Sites, Role::Terrain, Role::Airspace] {
+        let source = source(role).unwrap();
+        let pages: String = source.pages.iter().map(|(_, address)| page(address)).collect();
+        // openAIP lists its files over many pages. Another test reads two of them.
+        let files = source.tip.split([' ', ',']).map(|word| word.trim_end_matches('.'));
+        for file in files
+            .filter(|word| !word.starts_with("de_") && [".cup", ".xcm", ".txt"].iter().any(|kind| word.ends_with(kind)))
+        {
+            assert!(pages.contains(file), "{file}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "downloads"]
+fn the_files_of_openaip_are_read_whole() {
+    let germany = sites(OPENAIP, "de_apt.cup");
+    assert!(germany.sites.len() > 700 && germany.skipped.is_empty(), "{}", germany.sites.len());
+
+    let (_folder, path) = download(OPENAIP, "de_asp_v2.txt");
+    let zones = read_airspace(&path).unwrap();
+    assert!(zones.len() > 600, "{}", zones.len());
+    // The whole north of the country, for information only.
+    assert_eq!(zones.iter().find(|zone| zone.name == "EDWW").unwrap().group, "G");
+
+    let (_folder, path) = download(OPENAIP, "de_asp_v1.txt");
+    assert!(read_airspace(&path).is_err());
+}
+
+fn page(address: &str) -> String {
+    // GitHub shows this file as the page, and refuses some networks the page itself.
+    let address = address
+        .strip_prefix("https://github.com/")
+        .map_or(address.to_owned(), |name| format!("https://raw.githubusercontent.com/{name}/main/README.md"));
+    let done = Command::new("curl").args(["--fail", "--silent", "--show-error", "--location", &address]).output();
+    let done = done.unwrap();
+    assert!(done.status.success(), "{address}: {}", String::from_utf8_lossy(&done.stderr));
+    String::from_utf8_lossy(&done.stdout).into_owned()
+}
+
+#[test]
+#[ignore = "downloads"]
+fn the_files_of_corsica_are_downloaded() {
+    let areas = read_areas(&Web).unwrap();
+    assert!(areas.len() > 60, "{}", areas.len());
+    let corsica = areas.iter().find(|area| area.name == "Corsica, France").unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::new(folder.path().join("library"));
+    let files = fetch(corsica, &Web, folder.path(), &Progress::default()).unwrap();
+    assert_eq!(files.iter().map(|(role, _)| *role).collect::<Vec<_>>(), [Role::Airspace, Role::Sites, Role::Terrain]);
+    for (role, path) in &files {
+        assert!(add(*role, path, &library).is_ok(), "{}", path.display());
+    }
+    // Of Italy too.
+    assert!(read_airspace(&files[0].1).unwrap().len() > 2500);
 }

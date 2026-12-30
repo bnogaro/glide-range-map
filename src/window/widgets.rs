@@ -97,10 +97,15 @@ pub fn chip(ui: &mut Ui, is_on: bool, shown: &str, name: &str) -> bool {
 
 /// A button that looks like a link. The name says more than the text, for screen readers and on hover.
 pub fn link(ui: &mut Ui, shown: &str, name: &str) -> bool {
+    link_button(ui, shown, name).clicked()
+}
+
+/// The same, for something to be attached to it.
+pub fn link_button(ui: &mut Ui, shown: &str, name: &str) -> Response {
     let text = RichText::new(shown).font(look::bold(13.0)).color(look::ACCENT);
     let button = ui.add(Button::new(text).frame(false)).on_hover_text(name).on_hover_cursor(CursorIcon::PointingHand);
     button.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, name));
-    button.clicked()
+    button
 }
 
 /// The line that opens and closes a section, with what is set in it.

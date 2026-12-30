@@ -58,6 +58,13 @@ or more site files, or drop them on the window. Then choose the area, circles, g
 margin, airspace and sites, in five sections of which one is open at a time. A
 closed section still says what is set in it.
 
+"Download the files of an area…" fetches the sites, terrain and airspace of a part of
+the world from [XCSoar](https://download.xcsoar.org/), [planeur.net](https://github.com/planeur-net)
+and [openAIP](https://www.openaip.net/) (CC BY-NC 4.0). The airspace includes that of
+the countries around, where openAIP has it. The chart is not included, because the SIA
+wants an account. "Where to find it?", beside each kind of file, links to the pages to
+download it by hand. Nothing else in the program uses the internet.
+
 The preview is a picture of the PDF that you save. Files and settings stay on your
 computer, and the next start finds them again. The small menu above the sections
 has the language, the units, and "Save the settings", which writes them to a file,
@@ -93,6 +100,11 @@ With the command line, use `--terrain map.xcm` and `--clearance`.
 Add an airspace file in the OpenAir format, such as `france.txt` from
 [planeur.net](https://github.com/planeur-net/airspace), and a terrain file, because
 some airspace limits are heights above the ground.
+
+Outside France, [openAIP](https://www.openaip.net/data/exports) has the airspace of most
+countries: take the OpenAIR Version 2 file (`de_asp_v2.txt` for Germany), because
+version 1 does not say what some zones are and is refused. It is not made for gliding:
+check which zones are blocked. Aerodrome traffic zones are, until you allow them by name.
 
 A circle is then also cut where the same straight glide would enter airspace that
 is not allowed. Classes E and G and radio zones (RMZ) are allowed at first. You can

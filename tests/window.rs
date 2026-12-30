@@ -1,5 +1,7 @@
 //! Clicks through the window as a user does, on the made-up files.
 
+use std::collections::HashMap;
+use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -13,7 +15,9 @@ use glide_range_map::geo::Projection;
 use glide_range_map::library::Library;
 use glide_range_map::texts::Language;
 use glide_range_map::window::App;
+use glide_range_map::window::downloads::Internet;
 use glide_range_map::window::files::{Dialogs, Role};
+use glide_range_map::window::sources::source;
 use glide_range_map::window::words::french;
 use lopdf::Document;
 use serde_json::json;
@@ -26,6 +30,21 @@ struct Answers {
     name: Mutex<String>,
     /// A mistake in the program.
     crash: AtomicBool,
+    /// What the sites have, by address.
+    sites: Mutex<HashMap<String, Vec<u8>>>,
+    /// A site that does not answer yet.
+    is_slow: AtomicBool,
+}
+
+impl Internet for Answers {
+    fn open(&self, address: &str) -> Result<(Box<dyn Read>, Option<u64>), String> {
+        while self.is_slow.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let content = self.sites.lock().unwrap().get(address).cloned().ok_or("not found")?;
+        let length = content.len() as u64;
+        Ok((Box::new(Cursor::new(content)), Some(length)))
+    }
 }
 
 impl Dialogs for Answers {
@@ -85,7 +104,7 @@ impl Window {
         }
         library.write_last(form).unwrap();
         let answers = Arc::new(Answers::default());
-        let app = App::new(library, Arc::<Answers>::clone(&answers));
+        let app = App::new(library, Arc::<Answers>::clone(&answers), Arc::<Answers>::clone(&answers));
         // Any graphics card of the last fifteen years can show pictures of this size.
         let card = egui::RawInput { max_texture_side: Some(4096), ..egui::RawInput::default() };
         let harness = Harness::builder()
@@ -335,6 +354,98 @@ fn files_are_added_with_their_buttons() {
     window.click("Remove made-up.cup");
     let form = window.form();
     assert!(form.site_files.is_empty() && form.terrain.is_empty() && form.airspace.is_empty());
+}
+
+#[test]
+fn each_kind_of_file_says_where_to_download_it() {
+    for language in [Language::English, Language::French] {
+        let mut window = Window::new(&Form { language, ..Form::default() });
+        window.wait_for_map();
+        let say = |text: &'static str| if language == Language::French { french(text).unwrap() } else { text };
+        for role in [Role::Chart, Role::Sites, Role::Terrain, Role::Airspace] {
+            let source = source(role).unwrap();
+            window.click(say(source.question));
+            assert!(window.has(say(source.tip)), "{role:?}");
+            for (name, address) in source.pages {
+                window.harness.get_by_role_and_label(Widget::Link, say(name)).click();
+                // The click is seen in one of the next frames.
+                let opened =
+                    (0..3).any(|_| {
+                        window.harness.step();
+                        window.harness.output().platform_output.commands.iter().any(
+                            |command| matches!(command, egui::OutputCommand::OpenUrl(open) if open.url == **address),
+                        )
+                    });
+                assert!(opened, "{address}");
+            }
+            window.click(say(source.question));
+            assert!(!window.has(say(source.tip)), "{role:?}");
+        }
+    }
+    assert!(source(Role::Settings).is_none());
+}
+
+/// An index with the made-up files for a small country, and what its addresses hold.
+fn published(window: &Window) {
+    let index = "\
+        name=XX_HighRes.xcm\nuri=http://download.xcsoar.org/map/made-up.xcm\narea=xx\n\
+        description=Map of the made-up country\nbbox=1,43,3,44\n\n\
+        name=XX-WPT-National-XCSoar.cup\nuri=https://download.xcsoar.org/made-up.cup\narea=xx\n\n\
+        name=XX-ASP-National-OpenAIP.txt\nuri=https://storage.openaip.net/made-up.txt\nbbox=1,43,3,44\n";
+    let mut sites = window.answers.sites.lock().unwrap();
+    sites.insert("https://download.xcsoar.org/repository".to_owned(), index.into());
+    for (address, file) in [
+        ("https://download.xcsoar.org/map/made-up.xcm", "made-up.xcm"),
+        ("https://download.xcsoar.org/made-up.cup", "made-up.cup"),
+        ("https://storage.openaip.net/made-up.txt", "made-up.txt"),
+    ] {
+        sites.insert(address.to_owned(), std::fs::read(made_up(file)).unwrap());
+    }
+}
+
+#[test]
+fn the_files_of_an_area_are_downloaded() {
+    let mut window = Window::new(&Form { site_files: Vec::new(), centre_site: String::new(), ..centred() });
+    published(&window);
+    window.click("Download the files of an area…");
+    window.wait_for_text("Files of an area");
+    window.choose("Files of an area", "made");
+    window.wait_for_text("Files added: Made-up country");
+    let form = window.form();
+    assert_eq!(form.site_files, ["made-up.cup"]);
+    assert_eq!((form.terrain.as_str(), form.airspace.as_str()), ("made-up.xcm", "airspace-XX-openAIP.txt"));
+    window.open("Map");
+    window.choose("Centre on a site", "montagne");
+    window.wait_for_map();
+    assert!(window.harness.state().is_ready(), "{:?}", window.harness.root());
+}
+
+#[test]
+fn a_download_that_fails_or_is_cancelled_changes_nothing() {
+    let mut window = Window::new(&centred());
+    window.open("Files");
+    window.click("Download the files of an area…");
+    window.wait_for_text("https://download.xcsoar.org/repository could not be downloaded: not found");
+
+    published(&window);
+    window.answers.sites.lock().unwrap().remove("https://download.xcsoar.org/map/made-up.xcm");
+    window.click("Download the files of an area…");
+    window.wait_for_text("Files of an area");
+    window.choose("Files of an area", "made");
+    window.wait_for_text("made-up.xcm could not be downloaded");
+    assert_eq!((window.form().terrain.as_str(), window.form().airspace.as_str()), ("", ""));
+
+    published(&window);
+    window.answers.is_slow.store(true, Ordering::Relaxed);
+    window.choose("Files of an area", "made");
+    window.wait_for_text("Downloading file 1 of 3");
+    window.click("Cancel the download");
+    window.answers.is_slow.store(false, Ordering::Relaxed);
+    window.wait_for_map();
+    std::thread::sleep(Duration::from_millis(200));
+    window.harness.run_steps(3);
+    assert!(!window.has("Files added") && !window.has("Downloading"));
+    assert_eq!(window.form().airspace, "");
 }
 
 #[test]
