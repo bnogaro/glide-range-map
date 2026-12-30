@@ -140,7 +140,13 @@ impl App {
             self.save_pdf(ui.ctx());
         }
         let hint = self.say("Print it at 100%, without fitting it to the page.");
-        ui.vertical_centered(|ui| ui.label(RichText::new(hint).small().color(look::SOFT)));
+        ui.vertical_centered(|ui| {
+            ui.label(RichText::new(hint).small().color(look::SOFT));
+            if self.form.paper.explains_on_back() {
+                let hint = self.say("Print on both sides: the explanations are on the back, page 2.");
+                ui.label(RichText::new(hint).small().color(look::SOFT));
+            }
+        });
     }
 
     /// What is set in a section, the most important first since the end may be cut off.
@@ -353,7 +359,7 @@ impl App {
         ui.label(RichText::new(self.say("Or click on the map to centre it there.")).small().color(look::SOFT));
         let width = ui.available_width();
         title(ui, &self.say("Paper"));
-        let papers = [Paper::A4, Paper::A3].map(|paper| (paper, paper.code().to_uppercase()));
+        let papers = [Paper::A5, Paper::A4, Paper::A3].map(|paper| (paper, paper.code().to_uppercase()));
         toggle(ui, &mut self.form.paper, &papers, width);
         let ways = [(true, self.say("Landscape")), (false, self.say("Portrait"))];
         toggle(ui, &mut self.form.landscape, &ways, width);

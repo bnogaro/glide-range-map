@@ -1,6 +1,6 @@
 use jiff::civil::Date;
 
-use super::labels::Lettering;
+use super::labels::{Lettering, MARK_RADIUS};
 use crate::airspace::Airspace;
 use crate::canvas::MM;
 use crate::charts::{ChartSheet, METRES_PER_POINT};
@@ -11,11 +11,10 @@ use crate::terrain::Ground;
 use crate::texts::Language;
 
 pub const PAGE_MARGIN: f64 = 8.0 * MM;
-pub const LEGEND_HEIGHT: f64 = 27.0 * MM;
-pub const LEGEND_ROW: f64 = 3.6 * MM;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Paper {
+    A5,
     A4,
     A3,
 }
@@ -23,6 +22,7 @@ pub enum Paper {
 impl Paper {
     pub fn from_code(code: &str) -> Option<Self> {
         match code {
+            "a5" => Some(Self::A5),
             "a4" => Some(Self::A4),
             "a3" => Some(Self::A3),
             _ => None,
@@ -31,14 +31,21 @@ impl Paper {
 
     pub fn code(self) -> &'static str {
         match self {
+            Self::A5 => "a5",
             Self::A4 => "a4",
             Self::A3 => "a3",
         }
     }
 
+    /// Whether the explanations go on the back, because under the map they would take too much of its place.
+    pub fn explains_on_back(self) -> bool {
+        self == Self::A5
+    }
+
     /// The short side and the long one, in points.
     fn sides(self) -> (f64, f64) {
         match self {
+            Self::A5 => (148.0 * MM, 210.0 * MM),
             Self::A4 => (210.0 * MM, 297.0 * MM),
             Self::A3 => (297.0 * MM, 420.0 * MM),
         }
@@ -87,6 +94,17 @@ impl PageSettings {
         Err(Error::plain("the scale must be above zero"))
     }
 
+    /// In points.
+    pub fn page_size(&self) -> (f64, f64) {
+        let (short, long) = self.paper.sides();
+        if self.landscape { (long, short) } else { (short, long) }
+    }
+
+    /// The map can be narrower than the page, and the legend is not.
+    pub fn legend_width(&self) -> f64 {
+        self.page_size().0 - 2.0 * PAGE_MARGIN
+    }
+
     pub fn airspace(&self) -> Option<&Airspace> {
         self.ground.as_ref()?.airspace.as_ref()
     }
@@ -114,17 +132,31 @@ pub struct Layout {
     pub projected_per_point: f64,
     projection: Projection,
     centre: (f64, f64),
+    /// What the key covers. No part of the map counts as shown there.
+    pub key: Option<Area>,
+}
+
+/// A rectangle of the page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Area {
+    pub left: f64,
+    pub bottom: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Area {
+    fn touches_disc(&self, (x, y): (f64, f64), radius: f64) -> bool {
+        let nearest = (x.clamp(self.left, self.left + self.width), y.clamp(self.bottom, self.bottom + self.height));
+        (nearest.0 - x).hypot(nearest.1 - y) <= radius
+    }
 }
 
 impl Layout {
-    pub fn new(page: &PageSettings, sheet: &ChartSheet) -> Self {
-        let (short, long) = page.paper.sides();
-        let page_size = if page.landscape { (long, short) } else { (short, long) };
-        // The bars of the lines take one more row, and with them there is none left for the terrain.
-        let lines = if page.draws_lines() { 1 + usize::from(page.ground.is_some()) } else { 0 };
-        let more_rows = lines + usize::from(page.airspace().is_some());
-        let legend = PAGE_MARGIN + LEGEND_HEIGHT + more_rows as f64 * LEGEND_ROW;
-        let frame = (page_size.0 - 2.0 * PAGE_MARGIN, page_size.1 - legend - PAGE_MARGIN);
+    /// Under the map stays room for a legend of this height.
+    pub fn new(page: &PageSettings, sheet: &ChartSheet, legend_height: f64) -> Self {
+        let page_size = page.page_size();
+        let frame = (page_size.0 - 2.0 * PAGE_MARGIN, page_size.1 - legend_height - 2.0 * PAGE_MARGIN);
         let metres_per_point = page.scale * METRES_PER_POINT;
         let projection = sheet.projection.clone();
         let wanted = projection.forward(page.centre.lon, page.centre.lat);
@@ -145,7 +177,41 @@ impl Layout {
             projected_per_point,
             centre: sheet.nearest_centre(wanted, half),
             projection,
+            key: None,
         }
+    }
+
+    /// Make room for a key of this size: beside a map smaller than the page, or in the corner that hides the fewest of
+    /// these sites, and never the centre.
+    #[must_use]
+    pub fn with_key(self, (width, height): (f64, f64), centre: &Centre, sites: &[LandingSite]) -> Self {
+        let (right, top) = (self.left + self.width, self.bottom + self.height);
+        let area = |left, bottom| Area { left, bottom, width, height };
+        let key = if self.bottom - height >= PAGE_MARGIN {
+            area(self.left, self.bottom - height)
+        } else if right + width <= self.page_size.0 - PAGE_MARGIN {
+            area(right, top - height)
+        } else {
+            let places: Vec<(f64, f64)> = sites.iter().map(|site| self.from_geographic(site.lon, site.lat)).collect();
+            let centre = self.from_geographic(centre.lon, centre.lat);
+            let hidden = |area: &Area| {
+                let sites = places.iter().filter(|&&place| area.touches_disc(place, MARK_RADIUS)).count();
+                (area.touches_disc(centre, MARK_RADIUS), sites)
+            };
+            let first = area(self.left, self.bottom);
+            let others = [(right - width, self.bottom), (self.left, top - height), (right - width, top - height)];
+            // The first of those that hide the same.
+            others
+                .into_iter()
+                .map(|(left, bottom)| area(left, bottom))
+                .fold(first, |best, other| if hidden(&other) < hidden(&best) { other } else { best })
+        };
+        Self { key: Some(key), ..self }
+    }
+
+    /// Whether a point would be on the map without the key.
+    pub fn hides(&self, point: (f64, f64)) -> bool {
+        self.key.is_some() && !self.contains(point) && Self { key: None, ..self.clone() }.contains(point)
     }
 
     pub fn from_projected(&self, east: f64, north: f64) -> (f64, f64) {
@@ -182,11 +248,7 @@ impl Layout {
             && x <= self.left + self.width - radius
             && self.bottom + radius <= y
             && y <= self.bottom + self.height - radius
-    }
-
-    /// The map can be narrower than the page, and the legend is not.
-    pub fn legend_width(&self) -> f64 {
-        self.page_size.0 - 2.0 * PAGE_MARGIN
+            && !self.key.is_some_and(|key| key.touches_disc((x, y), radius))
     }
 
     /// Page points to kilometres.
@@ -203,9 +265,15 @@ impl Layout {
 pub mod tests {
     use super::*;
     use crate::charts::known_sheets;
+    use crate::sites::SiteKind;
 
     pub fn sheet() -> ChartSheet {
         known_sheets()[0].1.clone()
+    }
+
+    /// With a legend of a usual height.
+    pub fn layout(page: &PageSettings, sheet: &ChartSheet) -> Layout {
+        Layout::new(page, sheet, 30.0 * MM)
     }
 
     /// Around Montagne Noire airfield.
@@ -234,7 +302,7 @@ pub mod tests {
                     let (east, north) = sheet.to_projected(x * width_pt, y * height_pt);
                     let (lon, lat) = sheet.projection.inverse(east, north);
                     let layout =
-                        Layout::new(&PageSettings { centre: Centre { lon, lat, ..page().centre }, ..page() }, &sheet);
+                        layout(&PageSettings { centre: Centre { lon, lat, ..page().centre }, ..page() }, &sheet);
                     assert!(layout.width > 100.0 && layout.height > 100.0, "{turn} {width_pt}");
                     for (right, up) in [(0.0, 0.0), (0.0, 1.0), (1.0, 0.0), (1.0, 1.0)] {
                         let corner = (layout.left + right * layout.width, layout.bottom + up * layout.height);
@@ -249,8 +317,60 @@ pub mod tests {
     }
 
     #[test]
+    fn the_key_covers_no_site_when_a_corner_is_free() {
+        let page = PageSettings { paper: Paper::A5, ..page() };
+        let plain = Layout::new(&page, &sheet(), 0.0);
+        let (size, (right, top)) = ((180.0, 100.0), (plain.left + plain.width, plain.bottom + plain.height));
+        let site_at = |x: f64, y: f64| {
+            let (lon, lat) = plain.to_geographic(x, y);
+            LandingSite {
+                name: "Nord".to_owned(),
+                code: String::new(),
+                lat,
+                lon,
+                elevation_m: None,
+                kind: SiteKind::Outlanding,
+                description: String::new(),
+                source: String::new(),
+            }
+        };
+        let corners = [
+            (plain.left + 50.0, plain.bottom + 50.0),
+            (right - 50.0, plain.bottom + 50.0),
+            (plain.left + 50.0, top - 50.0),
+            (right - 50.0, top - 50.0),
+        ];
+        for free in 0..4 {
+            let sites: Vec<LandingSite> = (0..4)
+                .filter(|corner| *corner != free)
+                .map(|corner| site_at(corners[corner].0, corners[corner].1))
+                .collect();
+            let layout = plain.clone().with_key(size, &page.centre, &sites);
+            for (corner, &place) in corners.iter().enumerate() {
+                assert_eq!((layout.contains(place), layout.hides(place)), (corner != free, corner == free));
+            }
+        }
+        // The centre is worth more than any number of sites.
+        let near_corner = Centre::from(&site_at(corners[0].0, corners[0].1));
+        let sites: Vec<LandingSite> = (1..4).map(|corner| site_at(corners[corner].0, corners[corner].1)).collect();
+        assert!(plain.clone().with_key(size, &near_corner, &sites).contains(corners[0]));
+    }
+
+    #[test]
+    fn the_key_goes_beside_a_map_smaller_than_the_page() {
+        let page = PageSettings { paper: Paper::A5, ..page() };
+        for (width_pt, height_pt) in [(900.0, 200.0), (200.0, 900.0)] {
+            let layout = Layout::new(&page, &ChartSheet { width_pt, height_pt, ..sheet() }, 0.0);
+            let layout = layout.with_key((180.0, 100.0), &page.centre, &[]);
+            let key = layout.key.unwrap();
+            assert!(key.left >= layout.left + layout.width || key.bottom + key.height <= layout.bottom);
+            assert!(key.bottom >= PAGE_MARGIN && key.left + key.width <= layout.page_size.0 - PAGE_MARGIN);
+        }
+    }
+
+    #[test]
     fn a_map_well_inside_the_chart_keeps_its_centre_and_size() {
-        let layout = Layout::new(&page(), &sheet());
+        let layout = layout(&page(), &sheet());
         assert!((layout.width - (420.0 - 16.0) * MM).abs() < 1e-6);
         let (lon, lat) = layout.to_geographic(layout.left + layout.width / 2.0, layout.bottom + layout.height / 2.0);
         assert!((lon - page().centre.lon).abs() < 1e-9 && (lat - page().centre.lat).abs() < 1e-9);
@@ -258,8 +378,8 @@ pub mod tests {
 
     #[test]
     fn distances_on_paper_are_to_scale() {
-        for (scale, millimetres) in [(250_000.0, 40.0), (500_000.0, 20.0)] {
-            let layout = Layout::new(&PageSettings { scale, ..page() }, &sheet());
+        for (scale, millimetres) in [(125_000.0, 80.0), (250_000.0, 40.0), (500_000.0, 20.0)] {
+            let layout = layout(&PageSettings { scale, ..page() }, &sheet());
             let (x, y) = layout.from_geographic(1.98917, 43.40638);
             for bearing in [0.0, 45.0, 90.0, 200.0] {
                 let (lon, lat) = crate::geo::Ray::new(1.98917, 43.40638, bearing).at(10_000.0);

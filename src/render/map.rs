@@ -2,9 +2,10 @@ use std::path::Path;
 
 use rayon::prelude::*;
 
+use super::key::Key;
 use super::labels::{Corners, Label, LabelPlacer, MARK_RADIUS, Row};
 use super::layout::{Layout, PageSettings};
-use super::legend::{draw_legend, title};
+use super::legend::{Legend, draw_back, title};
 use super::lines::{Stretch, draw_marked_points, marked_points, shared_stretches};
 use super::rings::{CIRCLE_POINTS, Ring, altitudes, draw_circle_labels, rings_of};
 use super::ruler::Ruler;
@@ -45,21 +46,47 @@ struct Scene<'a> {
     ruler: Ruler,
 }
 
-/// The map as a PDF, and warnings for the user.
-pub fn render_map(request: &MapRequest<'_>) -> Result<(Vec<u8>, Vec<Message>), Error> {
+pub struct Map {
+    pub pdf: Vec<u8>,
+    pub layout: Layout,
+    /// For the user.
+    pub warnings: Vec<Message>,
+}
+
+/// Where the page says how to read the map.
+enum Explained {
+    Under(Legend),
+    /// In a corner of the map, with the rest on the back.
+    Over(Key),
+}
+
+pub fn render_map(request: &MapRequest<'_>) -> Result<Map, Error> {
     let MapRequest { chart, sheet, sites, settings, page } = *request;
     page.check()?;
     if settings.glide_ratios().len() > RATIO_COLOURS.len() {
         let values = vec![("count", RATIO_COLOURS.len().into())];
         return Err(Error::new("a map shows at most {count} glide ratios", values));
     }
-    let layout = Layout::new(page, sheet);
+    let ruler = Ruler::new(page.scale, settings);
+    let (legend, layout) = if page.paper.explains_on_back() {
+        let key = Key::new(settings, page, ruler);
+        let layout = Layout::new(page, sheet, 0.0).with_key(key.size, &page.centre, sites);
+        (Explained::Over(key), layout)
+    } else {
+        let legend = Legend::new(sheet, sites, settings, page);
+        let layout = Layout::new(page, sheet, legend.height);
+        (Explained::Under(legend), layout)
+    };
     let mut warnings = Vec::new();
     if !sheet.shows(page.centre.lon, page.centre.lat) {
         warnings.push(Message::plain("the centre is outside the chart: the map shows the part nearest to it"));
     }
     let scene = Scene::new(&layout, sites, settings, page)?;
     let about = |template, site: &LandingSite| Message::new(template, vec![("site", site.name.as_str().into())]);
+    let is_hidden = |site: &&LandingSite| layout.hides(layout.from_geographic(site.lon, site.lat));
+    for site in without_repeats(sites).into_iter().filter(is_hidden) {
+        warnings.push(about("{site}: under the text box, so it is not on the map", site));
+    }
     for site in scene.sites.iter().filter(|site| site.elevation_m.is_none()) {
         warnings.push(about("{site}: elevation unknown, no circles", site));
     }
@@ -73,7 +100,16 @@ pub fn render_map(request: &MapRequest<'_>) -> Result<(Vec<u8>, Vec<Message>), E
     let stretches = lines_of.map_or(Vec::new(), |shared| shared_stretches(&layout, shared, settings));
     let mut canvas = Canvas::default();
     warnings.extend(scene.draw(&mut canvas, &stretches));
-    draw_legend(&mut canvas, &layout, sheet, sites, settings, page, scene.ruler);
+    match &legend {
+        Explained::Under(legend) => legend.draw(&mut canvas, &layout, settings, page, ruler),
+        Explained::Over(key) => {
+            if let Some(area) = layout.key {
+                key.draw(&mut canvas, area, page, ruler);
+            }
+        }
+    }
+
+    let back = page.paper.explains_on_back().then(|| draw_back(sheet, sites, settings, page));
 
     let form = ChartForm::read(chart, sheet.page)?;
     let sheet = Sheet {
@@ -82,8 +118,10 @@ pub fn render_map(request: &MapRequest<'_>) -> Result<(Vec<u8>, Vec<Message>), E
         under: &place_chart(sheet, &layout),
         drawing: &canvas.into_content(),
         font: page.lettering.font(),
+        back: back.as_deref(),
     };
-    Ok((write_page(&form, &sheet), warnings))
+    let pdf = write_page(&form, &sheet);
+    Ok(Map { pdf, layout, warnings })
 }
 
 /// Instructions that draw the chart where the map needs it.
@@ -135,7 +173,7 @@ impl<'a> Scene<'a> {
             }
             territories = Some(shared);
         }
-        let ruler = Ruler::new(layout, settings);
+        let ruler = Ruler::new(page.scale, settings);
         Ok(Self { layout, settings, page, sites, grounds, numbers, territories, ruler })
     }
 

@@ -21,6 +21,10 @@
     },
     "split-airspace": {"overlap": false, "terrain": "made-up.xcm", "airspace": "made-up.txt", "allowed": ["D", "E", "G"]},
     "split-whole-area-a4-portrait": {"overlap": false, "whole_area": true, "paper": "a4", "landscape": false},
+    "split-airspace-a5-portrait": {
+      "overlap": false, "terrain": "made-up.xcm", "airspace": "made-up.txt", "paper": "a5", "landscape": false,
+      "scale": 125000
+    },
     "split-terrain-line-ratio": {
       "overlap": false, "whole_area": true, "terrain": "made-up.xcm", "line_ratio_number": 2
     },

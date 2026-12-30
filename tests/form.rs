@@ -31,7 +31,7 @@ fn other_files_are_not_settings() {
         json!([]),
         json!({"unknown": 1}),
         json!({"language": "de"}),
-        json!({"paper": "a5"}),
+        json!({"paper": "a6"}),
         json!({"scale": 123}),
         json!({"letter_width": "gothic"}),
         json!({"spacing_km": 3}),
@@ -126,6 +126,7 @@ fn an_unusual_chart_is_copied_whole() {
         under: "/Chart Do",
         drawing: b"",
         font: Font::Bold,
+        back: None,
     };
     let copy = Document::load_mem(&glide_range_map::pdf::write_page(&chart, &sheet)).unwrap();
     let forms: Vec<&Stream> = copy.objects.values().filter_map(|object| object.as_stream().ok()).collect();

@@ -195,7 +195,7 @@ pub fn draw_dot(canvas: &mut Canvas, (x, y): (f64, f64)) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::layout::tests::{page, sheet};
+    use super::super::layout::tests::{layout, page, sheet};
     use super::*;
     use crate::glide::Unit;
     use crate::territories::Contender;
@@ -206,10 +206,10 @@ mod tests {
         let site = |place, elevation_m| Contender { place, elevation_m, ground: None, north: 90.0 };
         let sites = [site((35.0, 25.0), 200.0), site((47.0, 25.0), 400.0), site((41.0, 35.0), 300.0)];
         let settings = GlideSettings::new(&[5.0, 10.0, 15.0, 20.0], &[10.0, 20.0], 300.0, Unit::Metres).unwrap();
-        let layout = Layout::new(&page(), &sheet());
+        let layout = layout(&page(), &sheet());
         let territories = Territories::new(sites.to_vec(), &settings.sharing_ratios(), 20.0);
         let stretches = shared_stretches(&layout, &territories, &settings);
-        let points = marked_points(&layout, &territories, &stretches, &settings, Ruler::new(&layout, &settings));
+        let points = marked_points(&layout, &territories, &stretches, &settings, Ruler::new(page().scale, &settings));
         assert!(points.len() >= 3, "{points:?}");
         for (number, marked) in points.iter().enumerate() {
             let place = layout.to_plane(marked.place);

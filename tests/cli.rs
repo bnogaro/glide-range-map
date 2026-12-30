@@ -40,6 +40,9 @@ fn draws_a_map() {
         assert!(said.results.ends_with("written: print it at 100%, without fitting it to the page\n"));
         assert!(said.notes.contains("Warning: "));
     }
+    let (said, code, written) = map_command(&["--paper", "a5"]);
+    assert_eq!((code, written), (0, true), "{}", said.notes);
+    assert!(said.results.ends_with("Print on both sides: the explanations are on the back, page 2\n"));
 }
 
 #[test]
@@ -139,7 +142,7 @@ fn options_that_do_not_go_together_are_refused() {
         (&["--line-glide", "20"], "--line-glide only works with --no-overlap"),
         (&["--terrain", "a.xcm"], "--terrain only works with --chart"),
         (&["--chart", "a.pdf", "--airspace", "a.txt"], "--airspace needs --terrain"),
-        (&["--paper", "a5"], "invalid value 'a5'"),
+        (&["--paper", "a6"], "invalid value 'a6'"),
         (&["--allow", "H"], "invalid value 'H'"),
     ] {
         let (said, code) = command(&[&["a.cup"], options].concat());

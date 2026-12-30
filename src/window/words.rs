@@ -146,6 +146,11 @@ const FRENCH: &[(&str, &str)] = &[
     ("Elevation of {name} (m)", "Altitude de {name} (m)"),
     ("Save the PDF…", "Enregistrer le PDF…"),
     ("Print it at 100%, without fitting it to the page.", "Imprimez-le à 100 %, sans l'ajuster à la page."),
+    ("{site}: under the text box, so it is not on the map", "{site} : sous le cadre de texte, donc absent de la carte"),
+    (
+        "Print on both sides: the explanations are on the back, page 2.",
+        "Imprimez en recto verso : les explications sont au dos, page 2.",
+    ),
     ("Save the settings…", "Enregistrer les réglages…"),
     ("Open settings…", "Ouvrir des réglages…"),
     ("Version {number}", "Version {number}"),

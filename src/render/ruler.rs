@@ -5,6 +5,7 @@ use super::layout::Layout;
 use super::lines::{Stretch, draw_dot};
 use super::ratio_colour;
 use crate::canvas::{Canvas, Colour, MM};
+use crate::charts::METRES_PER_POINT;
 use crate::glide::{GlideSettings, Unit};
 use crate::messages::short;
 
@@ -43,9 +44,9 @@ pub struct Bar {
 
 impl Ruler {
     /// The same step for the whole map, wide enough where the altitude rises fastest: straight away from both sites.
-    pub fn new(layout: &Layout, settings: &GlideSettings) -> Self {
+    pub fn new(scale: f64, settings: &GlideSettings) -> Self {
         let unit = settings.unit();
-        let millimetre_km = MM * layout.metres_per_point / 1000.0;
+        let millimetre_km = MM * scale * METRES_PER_POINT / 1000.0;
         let rise = unit.convert(1000.0 * LEAST_SPACING_MM * millimetre_km / settings.line_ratio());
         let step = STEPS.into_iter().find(|&step| step as f64 >= rise).unwrap_or(STEPS[STEPS.len() - 1]);
         Self { step, unit }
@@ -193,7 +194,7 @@ fn draw_paths(canvas: &mut Canvas, paths: &[Vec<(f64, f64)>]) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::layout::tests::{page, sheet};
+    use super::super::layout::tests::{layout, page, sheet};
     use super::super::lines::{marked_points, shared_stretches};
     use super::*;
     use crate::territories::{Contender, Territories};
@@ -211,10 +212,10 @@ mod tests {
     /// Between two bars, a pilot reads the higher one.
     #[test]
     fn the_bars_never_say_too_little() {
-        let layout = Layout::new(&page(), &sheet());
+        let layout = layout(&page(), &sheet());
         for (unit, step) in [(Unit::Metres, 100), (Unit::Feet, 500)] {
             let settings = settings(unit);
-            let ruler = Ruler::new(&layout, &settings);
+            let ruler = Ruler::new(page().scale, &settings);
             assert_eq!(ruler.step, step);
             let territories = territories(&settings);
             for stretch in shared_stretches(&layout, &territories, &settings) {
@@ -237,9 +238,9 @@ mod tests {
 
     #[test]
     fn long_bars_have_their_altitude_where_there_is_room() {
-        let layout = Layout::new(&page(), &sheet());
+        let layout = layout(&page(), &sheet());
         let settings = settings(Unit::Metres);
-        let ruler = Ruler::new(&layout, &settings);
+        let ruler = Ruler::new(page().scale, &settings);
         let stretches = shared_stretches(&layout, &territories(&settings), &settings);
         let long: usize = stretches
             .iter()
@@ -253,9 +254,9 @@ mod tests {
 
     #[test]
     fn every_line_with_bars_has_an_altitude_or_is_named() {
-        let layout = Layout::new(&page(), &sheet());
+        let layout = layout(&page(), &sheet());
         let settings = settings(Unit::Metres);
-        let ruler = Ruler::new(&layout, &settings);
+        let ruler = Ruler::new(page().scale, &settings);
         let territories = territories(&settings);
         let stretches = shared_stretches(&layout, &territories, &settings);
         let marked = marked_points(&layout, &territories, &stretches, &settings, ruler);

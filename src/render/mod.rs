@@ -1,5 +1,6 @@
 //! Draws circles over a chart, on a PDF at exact scale.
 
+mod key;
 mod labels;
 mod layout;
 mod legend;
@@ -11,7 +12,7 @@ mod ruler;
 pub use labels::{LETTER_SIZES, LetterWidth, Lettering};
 pub use layout::{Centre, Layout, PageSettings, Paper};
 pub use lines::{MarkedPoint, Stretch, marked_points, shared_stretches};
-pub use map::{MapRequest, render_map};
+pub use map::{Map, MapRequest, render_map};
 pub use ruler::Ruler;
 
 use crate::canvas::{Colour, Opacity};

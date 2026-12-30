@@ -187,8 +187,36 @@ scenarios! {
     airspace: "airspace",
     split_airspace: "split-airspace",
     split_whole_area: "split-whole-area-a4-portrait",
+    split_airspace_a5: "split-airspace-a5-portrait",
     split_terrain_line_ratio: "split-terrain-line-ratio",
     english_feet_three_ratios: "english-feet-three-ratios",
+}
+
+#[test]
+fn only_a5_has_its_explanations_on_the_back() {
+    for (paper, landscape) in [("a5", true), ("a5", false), ("a4", false), ("a3", true)] {
+        let changes = json!({"paper": paper, "landscape": landscape});
+        let pdf = map(&form("split-airspace", &changes)).drawing.unwrap().pdf;
+        let document = Document::load_mem(&pdf).unwrap();
+        let pages = document.get_pages();
+        let size = |page: u32| document.get_dictionary(pages[&page]).unwrap().get(b"MediaBox").unwrap();
+        // How the texts of each page read, whatever the lines they are on.
+        let text = |page: u32| document.extract_text(&[page]).unwrap().split_whitespace().collect::<Vec<_>>().join(" ");
+        let explanations = ["Entre deux cercles, lire le cercle extérieur.", "Pointillés", "made-up.cup"];
+        let (explains, silent) = if paper == "a5" { (2, Some(1)) } else { (1, None) };
+        assert_eq!(pages.len(), explains as usize);
+        assert_eq!(size(1), size(explains));
+        // Each page names what its instructions use.
+        let resources = |page: u32| document.get_page_resources(pages[&page]).unwrap().0.unwrap();
+        assert!(resources(explains).has(b"ExtGState") && resources(explains).has(b"Font"));
+        for words in explanations {
+            assert!(text(explains).contains(words), "{paper}: {words}");
+            assert!(silent.is_none_or(|page| !text(page).contains(words)), "{paper}: {words}");
+        }
+        // The warning is always beside the map.
+        assert!(text(1).contains("Ne remplace pas la carte officielle en vigueur."));
+        assert_eq!(text(1).contains("Explications au dos"), paper == "a5");
+    }
 }
 
 /// The terrain can block the glide ratio of the lines in a part of a site's ground, so its altitude would be too low
@@ -222,6 +250,37 @@ fn the_lines_are_for_the_first_glide_ratio_until_another_is_chosen() {
         let texts = drawn(&map(&form).drawing.unwrap().pdf).texts;
         assert!(texts.iter().any(|(text, _)| text.contains(shown)), "{shown} {texts:?}");
     }
+}
+
+#[test]
+fn a_site_under_the_text_box_is_named() {
+    // Four sites in the corners of a map around a fifth: one of them must be hidden.
+    let folder = tempfile::tempdir().unwrap();
+    let files = folder.path().join("files");
+    std::fs::create_dir(&files).unwrap();
+    for name in ["blank.pdf", "blank.pdf.position.json"] {
+        std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/library/files").join(name), files.join(name))
+            .unwrap();
+    }
+    let sites = [
+        ("Middle", "4324.383N", "00159.350E"),
+        ("North-west", "4329.400N", "00155.500E"),
+        ("North-east", "4329.400N", "00203.200E"),
+        ("South-west", "4319.400N", "00155.500E"),
+        ("South-east", "4319.400N", "00203.200E"),
+    ]
+    .map(|(name, lat, lon)| format!("\"{name}\",,FR,{lat},{lon},200.0m,2\n"));
+    let sites = format!("name,code,country,lat,lon,elev,style\n{}", sites.concat());
+    std::fs::write(files.join("corners.cup"), sites).unwrap();
+    let changes = json!({"site_files": ["corners.cup"], "paper": "a5", "landscape": false, "scale": 125_000});
+    let outcome = draw(&form("overlap", &changes), &Library::new(folder.path().into()), "2026-12-29".parse().unwrap());
+    let outcome = outcome.unwrap();
+    let hidden: Vec<String> =
+        outcome.warnings.iter().map(ToString::to_string).filter(|text| text.contains("text box")).collect();
+    assert_eq!(hidden, ["South-west: under the text box, so it is not on the map"]);
+    let drawing = outcome.drawing.unwrap();
+    assert_eq!(drawing.in_frame.len(), 4);
+    assert!(!drawn(&drawing.pdf).texts.iter().any(|(text, _)| text.starts_with("South-west")));
 }
 
 #[test]

@@ -123,7 +123,7 @@ impl Pages {
         self.document.objects.remove(&id);
         Some(write_page(
             &form,
-            &Sheet { title, size: self.sizes[number], under: "/Chart Do", drawing: b"", font: Font::Bold },
+            &Sheet { title, size: self.sizes[number], under: "/Chart Do", drawing: b"", font: Font::Bold, back: None },
         ))
     }
 }
@@ -295,6 +295,8 @@ pub struct Sheet<'a> {
     pub drawing: &'a [u8],
     /// The font of the labels, besides those of the legend.
     pub font: Font,
+    /// Instructions of a second page, for the back of the paper. They use the fonts of the legend only.
+    pub back: Option<&'a [u8]>,
 }
 
 /// The objects of a font that goes inside the file: the font as the page names it, its measures, and its letters.
@@ -336,12 +338,21 @@ fn packed(data: &[u8]) -> Vec<u8> {
     packed.finish().unwrap_or_default()
 }
 
+/// The object of these instructions.
+fn stream(instructions: &[u8]) -> Vec<u8> {
+    let content = packed(instructions);
+    let mut stream = format!("<</Filter /FlateDecode /Length {}>>\nstream\n", content.len()).into_bytes();
+    stream.extend(content);
+    stream.extend(b"\nendstream");
+    stream
+}
+
 /// The whole file.
 pub fn write_page(chart: &ChartForm, sheet: &Sheet<'_>) -> Vec<u8> {
     let mut content = Vec::with_capacity(sheet.under.len() + sheet.drawing.len());
     content.extend(sheet.under.as_bytes());
     content.extend(sheet.drawing);
-    let content = packed(&content);
+    let content = stream(&content);
 
     let mut file = Vec::with_capacity(chart.start.len() + content.len() + 20 * chart.offsets.len() + 4096);
     file.extend(&chart.start);
@@ -356,14 +367,18 @@ pub fn write_page(chart: &ChartForm, sheet: &Sheet<'_>) -> Vec<u8> {
     };
 
     add(format!("<</Type /Catalog /Pages {pages} 0 R>>").as_bytes());
-    add(format!("<</Type /Pages /Count 1 /Kids [{page} 0 R]>>").as_bytes());
+    let embedded = sheet.font.embedded().map(|embedded| embedded_font(sheet.font, embedded, info + 1));
+    let back = info + 1 + embedded.as_ref().map_or(0, |objects| objects.len());
+    let kids = if sheet.back.is_some() { format!("{page} 0 R {back} 0 R") } else { format!("{page} 0 R") };
+    let count = 1 + usize::from(sheet.back.is_some());
+    add(format!("<</Type /Pages /Count {count} /Kids [{kids}]>>").as_bytes());
     let mut fonts: String = Font::LEGEND
         .map(|font| {
             let name = font.name();
             format!("/{name} <</Type /Font /Subtype /Type1 /BaseFont /{name} /Encoding /WinAnsiEncoding>>")
         })
         .concat();
-    let embedded = sheet.font.embedded().map(|embedded| embedded_font(sheet.font, embedded, info + 1));
+    let legend_fonts = fonts.clone();
     if embedded.is_some() {
         let _ = std::fmt::Write::write_fmt(&mut fonts, format_args!("/{} {} 0 R", sheet.font.name(), info + 1));
     }
@@ -377,10 +392,7 @@ pub fn write_page(chart: &ChartForm, sheet: &Sheet<'_>) -> Vec<u8> {
         form = chart.form,
     )
     .as_bytes());
-    let mut stream = format!("<</Filter /FlateDecode /Length {}>>\nstream\n", content.len()).into_bytes();
-    stream.extend(content);
-    stream.extend(b"\nendstream");
-    add(&stream);
+    add(&content);
     let mut title = b"<</Title ".to_vec();
     let letters: Vec<u8> =
         "\u{FEFF}".encode_utf16().chain(sheet.title.encode_utf16()).flat_map(u16::to_be_bytes).collect();
@@ -389,6 +401,15 @@ pub fn write_page(chart: &ChartForm, sheet: &Sheet<'_>) -> Vec<u8> {
     add(&title);
     for object in embedded.iter().flatten() {
         add(object);
+    }
+    if let Some(instructions) = sheet.back {
+        add(format!(
+            "<</Type /Page /Parent {pages} 0 R /MediaBox [0 0 {width} {height}] /Contents {} 0 R \
+             /Resources <</Font <<{legend_fonts}>> /ExtGState <<{opacities}>>>>>>",
+            back + 1
+        )
+        .as_bytes());
+        add(&stream(instructions));
     }
 
     let table = file.len();
