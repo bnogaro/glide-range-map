@@ -189,9 +189,12 @@ away from the two sites:
 - Black dots give it exactly where they are, at the lowest point of the line and
   at its ends. A dot without room for its altitudes is left out.
 
-The lines depend on the glide ratio, so they and their colours are for the lowest
-one you print. For the others, the two sites do not need the same altitude on the
-line, and the dots give the higher one.
+The lines depend on the glide ratio, so they and their colours are for one of those
+you print: the first, unless you choose another with `--line-glide`, or under "Glide
+ratio of the middle lines" in the window. The circles stop on these lines. For the
+other glide ratios, the two sites do not need the same altitude on the line, and the
+dots give the higher one. Where the terrain or the airspace blocks the glide ratio of
+the lines, there is no line, and a place goes to a site that another one can reach.
 
 Beyond the last
 visible circle of a site, more altitude is needed than that circle says: add
@@ -219,7 +222,7 @@ make package       # the download for your system, in dist/
 make release       # opens the pull request of the next version
 ```
 
-`tests/maps.rs` compares nine maps, text by text and line by line, with the
+`tests/maps.rs` compares ten maps, text by text and line by line, with the
 expected ones. `tests/window.rs` clicks through the window without a screen. All
 their files are made up.
 

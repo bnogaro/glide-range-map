@@ -127,7 +127,7 @@ impl<'a> Scene<'a> {
                     contenders.push(contender(layout, site, elevation_m, grounds[n].take()));
                 }
             }
-            let shared = Territories::new(contenders, settings.glide_ratios(), settings.largest_km());
+            let shared = Territories::new(contenders, &settings.sharing_ratios(), settings.largest_km());
             // Back to one list: the ground is large, so it is kept once.
             for (ground, number) in grounds.iter_mut().zip(&numbers) {
                 *ground = number.and_then(|number| shared.contender(number).ground.clone());
@@ -258,7 +258,8 @@ impl<'a> Scene<'a> {
     /// Row of altitudes good for all of a site's ground, when the circle around that ground is not on the map.
     ///
     /// Without them, the last circle drawn would be read for the ground outside it, which is too low.
-    /// The ground is shared at the lowest glide ratio: terrain can block the others in some of it.
+    /// Terrain can block a glide ratio in some of the ground, also that of the lines. The lowest one is clear in all
+    /// of it, because its path is the highest.
     fn whole_area(&self, site: &LandingSite, extent: f64, own: &[&Ring], lowest_only: bool) -> Option<Row> {
         if !self.page.writes_whole_area() {
             return None;

@@ -15,6 +15,7 @@ fn saved_settings_come_back_the_same() {
     fields.extend(plan["scenarios"]["english-feet-three-ratios"].as_object().unwrap().clone());
     fields.insert("elevations_m".into(), json!({"A": 210, "B": 12.5}));
     fields.insert("largest_km".into(), Value::Null);
+    fields.insert("line_ratio_number".into(), json!(3));
     fields.insert("paper".into(), json!("a4"));
     let form = Form::load(&Value::Object(fields)).unwrap();
     assert_eq!(form.language, Language::English);
@@ -37,6 +38,8 @@ fn other_files_are_not_settings() {
         json!({"kinds": [1]}),
         json!({"allowed": ["H"]}),
         json!({"glide_ratios": [10, 20]}),
+        json!({"line_ratio_number": 0}),
+        json!({"line_ratio_number": 4}),
         json!({"centre_point": [1]}),
         json!({"margin_m": "300"}),
         json!({"elevations_m": {"A": null}}),

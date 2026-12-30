@@ -50,6 +50,8 @@ pub struct Form {
     pub largest_km: Option<f64>,
     pub radii: Vec<String>,
     pub glide_ratios: [Option<f64>; RATIOS],
+    /// Which of them the lines between sites are for, counted from 1 as on the page.
+    pub line_ratio_number: usize,
     pub margin_m: Option<f64>,
     pub feet: bool,
     pub overlap: bool,
@@ -89,6 +91,7 @@ impl Default for Form {
             largest_km: Some(20.0),
             radii: Vec::new(),
             glide_ratios: [Some(10.0), Some(20.0), None],
+            line_ratio_number: 1,
             margin_m: Some(300.0),
             feet: false,
             overlap: true,
@@ -132,6 +135,7 @@ impl Form {
             "largest_km": optional(self.largest_km),
             "radii": self.radii,
             "glide_ratios": self.glide_ratios.map(optional),
+            "line_ratio_number": self.line_ratio_number,
             "margin_m": optional(self.margin_m),
             "feet": self.feet,
             "overlap": self.overlap,
@@ -190,6 +194,10 @@ impl Form {
                 let ratios: Vec<Option<f64>> = value.as_array()?.iter().map(optional).collect::<Option<_>>()?;
                 self.glide_ratios = ratios.try_into().ok()?;
             }
+            "line_ratio_number" => {
+                self.line_ratio_number =
+                    value.as_u64().and_then(|number| number.try_into().ok()).filter(|n| (1..=RATIOS).contains(n))?;
+            }
             "margin_m" => self.margin_m = optional(value)?,
             "feet" => self.feet = value.as_bool()?,
             "overlap" => self.overlap = value.as_bool()?,
@@ -213,6 +221,12 @@ impl Form {
         Some(())
     }
 
+    /// The glide ratio that the lines are for: the first one when the chosen field is empty.
+    pub fn line_ratio(&self) -> Option<f64> {
+        let chosen = self.line_ratio_number.checked_sub(1).and_then(|index| *self.glide_ratios.get(index)?);
+        chosen.or_else(|| self.glide_ratios.iter().copied().flatten().next())
+    }
+
     pub fn glide_settings(&self) -> Result<GlideSettings, Error> {
         let radii = if self.spacing_km > 0.0 {
             let largest = self.largest_km.unwrap_or(0.0);
@@ -227,7 +241,12 @@ impl Form {
         };
         let margin_m = self.margin_m.ok_or_else(|| Error::plain("the margin is missing"))?;
         let ratios: Vec<f64> = self.glide_ratios.iter().copied().flatten().collect();
-        GlideSettings::new(&radii, &ratios, margin_m, if self.feet { Unit::Feet } else { Unit::Metres })
+        let settings =
+            GlideSettings::new(&radii, &ratios, margin_m, if self.feet { Unit::Feet } else { Unit::Metres })?;
+        match self.line_ratio() {
+            Some(ratio) => settings.with_line_ratio(ratio),
+            None => Ok(settings),
+        }
     }
 
     fn ground(&self, library: &Library) -> Result<Option<Ground>, Error> {

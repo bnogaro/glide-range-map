@@ -217,9 +217,9 @@ pub fn marked_points(
             let altitudes_m = settings
                 .glide_ratios()
                 .iter()
-                // The line itself is only where the ground allows the lowest one.
+                // The line itself is only where the ground allows its own glide ratio.
                 .filter(|&&ratio| {
-                    ratio == settings.lowest_ratio()
+                    ratio == territories.glide_ratio()
                         || everywhere().all(|(line, place)| territories.line_is_clear(line, place, ratio))
                 })
                 .map(|&ratio| {
@@ -306,7 +306,7 @@ mod tests {
         let sites = [site((35.0, 25.0), 200.0), site((47.0, 25.0), 400.0), site((41.0, 35.0), 300.0)];
         let settings = GlideSettings::new(&[5.0, 10.0, 15.0, 20.0], &[10.0, 20.0], 300.0, Unit::Metres).unwrap();
         let layout = Layout::new(&page(), &sheet());
-        let territories = Territories::new(sites.to_vec(), settings.glide_ratios(), 20.0);
+        let territories = Territories::new(sites.to_vec(), &settings.sharing_ratios(), 20.0);
         let stretches = shared_stretches(&layout, &territories, &settings);
         let points = marked_points(&layout, &territories, &stretches, &settings);
         assert!(points.len() >= 3, "{points:?}");

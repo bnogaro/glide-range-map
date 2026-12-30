@@ -48,7 +48,7 @@ pub fn draw_legend(
     canvas.fill_colour(BLACK);
     let mut row = 2.0;
     if !page.overlap {
-        let title = fill(texts.line, &[unit, ("ratio", settings.lowest_ratio().into())]);
+        let title = fill(texts.line, &[unit, ("ratio", settings.line_ratio().into())]);
         draw_line_colours(canvas, left, top - row * LEGEND_ROW, &title, colours);
         row += 1.0;
     }

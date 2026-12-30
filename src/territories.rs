@@ -63,17 +63,17 @@ pub struct Territories {
     contenders: Vec<Contender>,
     /// The others that can compete with each site.
     rivals: Vec<Vec<usize>>,
-    /// The lowest glide ratio first. The next ones are for places that no site can be reached from at the first:
-    /// a higher path can enter airspace.
+    /// That of the lines first. The next ones are for places that no site can be reached from at the first:
+    /// a lower path can meet the ground, and a higher one can enter airspace.
     ratios: Vec<f64>,
     /// Radius of the largest circle: a site does not compete further away, where its map says nothing.
     reach_km: f64,
 }
 
 impl Territories {
+    /// The first glide ratio is the one that the lines are for.
     pub fn new(contenders: Vec<Contender>, glide_ratios: &[f64], reach_km: f64) -> Self {
-        let mut ratios = glide_ratios.to_vec();
-        ratios.sort_by(f64::total_cmp);
+        let ratios = glide_ratios.to_vec();
         // Points are looked at up to one reach from a site, and rivals compete up to one reach from the point.
         // One more leaves room for the plane, which is not exactly as long as the ground.
         let furthest_km = 3.0 * reach_km;

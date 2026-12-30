@@ -27,6 +27,18 @@ fn altitudes_round_up() {
 }
 
 #[test]
+fn the_lines_are_for_one_of_the_glide_ratios() {
+    let settings = GlideSettings::new(&[5.0], &[30.0, 20.0, 10.0], 300.0, Unit::Metres).unwrap();
+    assert_eq!((settings.line_ratio(), settings.sharing_ratios()), (30.0, vec![30.0, 10.0, 20.0]));
+    let settings = settings.with_line_ratio(20.0).unwrap();
+    assert_eq!((settings.line_ratio(), settings.sharing_ratios()), (20.0, vec![20.0, 10.0, 30.0]));
+    // Their order still decides the colours.
+    assert_eq!(settings.glide_ratios(), [30.0, 20.0, 10.0]);
+    let refused = settings.with_line_ratio(15.0).unwrap_err().to_string();
+    assert_eq!(refused, "the lines cannot be for glide ratio 15: the circles do not have it");
+}
+
+#[test]
 fn an_unknown_elevation_gives_no_circles() {
     assert_eq!(circles_for(&site("A", 44.0, 6.0, None), &usual()).len(), 0);
 }
