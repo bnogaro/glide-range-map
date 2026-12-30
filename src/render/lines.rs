@@ -1,30 +1,16 @@
 use super::labels::{Label, LabelPlacer, Row};
 use super::layout::Layout;
 use super::ruler::Ruler;
-use super::{BLACK, HALO, ratio_colour};
+use super::{BLACK, ratio_colour};
 use crate::canvas::{Canvas, Colour, MM, Paint};
-use crate::glide::{GlideSettings, Unit, printed_altitude};
+use crate::glide::{GlideSettings, printed_altitude};
 use crate::messages::short;
 use crate::territories::{Point, SharedLine, Territories, apart};
 
-/// Along a line shared by two sites, from the lowest altitude to the highest. Each is darker than the one before,
-/// so that the order also shows without colours.
-const LINE_COLOURS: [Colour; 6] = [
-    Colour::new(0xFF_F3_A0),
-    Colour::new(0xFF_C9_28),
-    Colour::new(0xF9_8A_1B),
-    Colour::new(0xD1_4A_12),
-    Colour::new(0x8C_22_07),
-    Colour::new(0x3F_0D_02),
-];
-pub const LINE_WIDTH: f64 = 2.3;
-const SCALE_STEPS: [i64; 12] = [10, 20, 50, 100, 200, 300, 400, 500, 1000, 2000, 3000, 5000];
 /// Lines that meet do not end at the very same point, because each is measured in whole millimetres.
 const SAME_PLACE_MM: f64 = 3.0;
 /// Two points closer than this say nearly the same, and crowd the map.
 const POINT_SPACING_MM: usize = 12;
-/// The end of a line is written only when it says more than the lowest point does.
-const LEAST_RISE_M: f64 = 30.0;
 const POINT_RADIUS: f64 = 2.6;
 const POINT_GAP: f64 = 5.0;
 
@@ -35,47 +21,6 @@ pub struct Stretch {
     pub points: Vec<Point>,
     /// At the glide ratio of the line, with the margin, in metres.
     pub altitudes: Vec<f64>,
-}
-
-/// One colour for each band of altitudes. A band is named by its top, which is enough in all of it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct LineColours {
-    tops: Vec<i64>,
-}
-
-impl LineColours {
-    pub fn covering(altitudes_m: impl Iterator<Item = f64>, unit: Unit) -> Self {
-        let (lowest, highest) = altitudes_m
-            .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), value| (low.min(value), high.max(value)));
-        if lowest > highest {
-            return Self { tops: Vec::new() };
-        }
-        let band = |altitude: i64, step: i64| altitude.div_euclid(step) + i64::from(altitude.rem_euclid(step) > 0);
-        let bands = |step| (band(printed_altitude(lowest, unit), step), band(printed_altitude(highest, unit), step));
-        let step = SCALE_STEPS
-            .into_iter()
-            .find(|&step| {
-                let (first, last) = bands(step);
-                last - first < LINE_COLOURS.len() as i64
-            })
-            .unwrap_or(SCALE_STEPS[SCALE_STEPS.len() - 1]);
-        let (first, last) = bands(step);
-        Self { tops: (first..=last).map(|number| step * number).collect() }
-    }
-
-    pub fn shown(&self) -> impl Iterator<Item = (i64, Colour)> {
-        // A short scale uses colours far apart.
-        let last = (self.tops.len().max(2) - 1) as f64;
-        self.tops.iter().enumerate().map(move |(number, top)| {
-            let place = (number as f64 * (LINE_COLOURS.len() - 1) as f64 / last).round_ties_even() as usize;
-            (*top, LINE_COLOURS[place.min(LINE_COLOURS.len() - 1)])
-        })
-    }
-
-    fn colour_of(&self, altitude: i64) -> Colour {
-        let found = self.shown().find(|(top, _)| altitude <= *top);
-        found.map_or(LINE_COLOURS[LINE_COLOURS.len() - 1], |(_, colour)| colour)
-    }
 }
 
 /// A place on shared lines where the altitudes are written.
@@ -131,53 +76,15 @@ fn paths_on_map(layout: &Layout, line: &[Point]) -> Vec<Vec<Point>> {
         .collect()
 }
 
-/// Colour each line by the altitude needed along it, on a dark edge that keeps it apart from the chart.
-pub fn draw_shared_lines(
-    canvas: &mut Canvas,
-    layout: &Layout,
-    stretches: &[Stretch],
-    colours: &LineColours,
-    unit: Unit,
-) {
-    let paths: Vec<Vec<(f64, f64)>> = stretches
-        .iter()
-        .map(|stretch| stretch.points.iter().map(|&point| layout.from_plane(point)).collect())
-        .collect();
-    canvas.round_joins(true);
-    for (colour, width) in [(HALO, LINE_WIDTH + 3.0), (BLACK, LINE_WIDTH + 1.2)] {
-        canvas.line_colour(colour);
-        canvas.line_width(width);
-        for path in &paths {
-            canvas.line(path, false);
-        }
-    }
-    canvas.line_width(LINE_WIDTH);
-    for (stretch, path) in stretches.iter().zip(&paths) {
-        // Each piece has the colour of its higher end.
-        let pieces: Vec<Colour> = stretch
-            .altitudes
-            .windows(2)
-            .map(|ends| colours.colour_of(printed_altitude(ends[0].max(ends[1]), unit)))
-            .collect();
-        let mut start = 0;
-        for same in pieces.chunk_by(|one, next| one == next) {
-            canvas.line_colour(same[0]);
-            canvas.line(&path[start..=start + same.len()], false);
-            start += same.len();
-        }
-    }
-    canvas.round_joins(false);
-}
-
-/// The lowest point of each line, and its ends, where it is highest. Lines that meet share one point.
+/// The lowest point of each line, and its ends when there are too many bars to count up to them.
 ///
-/// On a ruler, the bars give the altitude at an end, unless there are too many of them to count.
+/// Lines that meet share one point.
 pub fn marked_points(
     layout: &Layout,
     territories: &Territories,
     stretches: &[Stretch],
     settings: &GlideSettings,
-    ruler: Option<Ruler>,
+    ruler: Ruler,
 ) -> Vec<MarkedPoint> {
     /// A stretch and one of its points.
     type Spot = (usize, usize);
@@ -189,21 +96,10 @@ pub fn marked_points(
     for (number, stretch) in stretches.iter().enumerate() {
         let last = stretch.points.len() - 1;
         let low = (0..=last).min_by(|&a, &b| stretch.altitudes[a].total_cmp(&stretch.altitudes[b])).unwrap_or(0);
-        if let Some(ruler) = ruler {
-            spots.push((number, low));
-            for end in [0, last].into_iter().filter(|&end| end != low) {
-                let is_far = ruler.is_far(stretch.altitudes[low], stretch.altitudes[end]);
-                if is_far { &mut ends } else { &mut quiet_ends }.push((number, end));
-            }
-            continue;
-        }
-        // A line that only rises has its lowest point at the place where it meets others: that one is an end.
-        if POINT_SPACING_MM <= low && low + POINT_SPACING_MM <= last {
-            spots.push((number, low));
-            let rises = |&end: &usize| stretch.altitudes[end] - stretch.altitudes[low] >= LEAST_RISE_M;
-            ends.extend([0, last].into_iter().filter(rises).map(|end| (number, end)));
-        } else {
-            ends.extend([(number, 0), (number, last)]);
+        spots.push((number, low));
+        for end in [0, last].into_iter().filter(|&end| end != low) {
+            let is_far = ruler.is_far(stretch.altitudes[low], stretch.altitudes[end]);
+            if is_far { &mut ends } else { &mut quiet_ends }.push((number, end));
         }
     }
     let altitude = |(number, index): Spot| stretches[number].altitudes[index];
@@ -301,32 +197,8 @@ pub fn draw_dot(canvas: &mut Canvas, (x, y): (f64, f64)) {
 mod tests {
     use super::super::layout::tests::{page, sheet};
     use super::*;
+    use crate::glide::Unit;
     use crate::territories::Contender;
-
-    #[test]
-    fn the_colour_of_a_line_never_says_too_little() {
-        for unit in [Unit::Metres, Unit::Feet] {
-            for (lowest, highest) in
-                [(580.0, 2430.0), (900.0, 900.0), (747.0, 1210.0), (300.0, 9000.0), (1000.0, 1200.0)]
-            {
-                let colours = LineColours::covering([highest, lowest].into_iter(), unit);
-                let shown: Vec<(i64, Colour)> = colours.shown().collect();
-                assert!((1..=LINE_COLOURS.len()).contains(&shown.len()));
-                for (number, (_, colour)) in shown.iter().enumerate() {
-                    assert!(shown[number + 1..].iter().all(|(_, other)| other != colour));
-                }
-                for part in 0..=10 {
-                    let altitude = printed_altitude(lowest + (highest - lowest) * f64::from(part) / 10.0, unit);
-                    let colour = colours.colour_of(altitude);
-                    let (top, _) = *shown.iter().find(|(_, other)| *other == colour).unwrap();
-                    assert!(top >= altitude, "{top} {altitude}");
-                    // And it is the lowest band that is enough.
-                    assert!(!shown.iter().any(|(other, _)| altitude <= *other && *other < top));
-                }
-            }
-        }
-        assert_eq!(LineColours::covering(std::iter::empty(), Unit::Metres).shown().count(), 0);
-    }
 
     /// Three sites around a place where their lines meet.
     #[test]
@@ -337,7 +209,7 @@ mod tests {
         let layout = Layout::new(&page(), &sheet());
         let territories = Territories::new(sites.to_vec(), &settings.sharing_ratios(), 20.0);
         let stretches = shared_stretches(&layout, &territories, &settings);
-        let points = marked_points(&layout, &territories, &stretches, &settings, None);
+        let points = marked_points(&layout, &territories, &stretches, &settings, Ruler::new(&layout, &settings));
         assert!(points.len() >= 3, "{points:?}");
         for (number, marked) in points.iter().enumerate() {
             let place = layout.to_plane(marked.place);

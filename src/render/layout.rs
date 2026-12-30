@@ -1,7 +1,6 @@
 use jiff::civil::Date;
 
 use super::labels::Lettering;
-use super::ruler::LineStyle;
 use crate::airspace::Airspace;
 use crate::canvas::MM;
 use crate::charts::{ChartSheet, METRES_PER_POINT};
@@ -72,8 +71,6 @@ pub struct PageSettings {
     pub overlap: bool,
     /// Without overlap, whether to write beside each name the altitude good for all of that site's ground.
     pub whole_area: bool,
-    /// Without overlap, how the lines between sites look.
-    pub line_style: LineStyle,
     pub lettering: Lettering,
     /// Cuts the circles where the terrain blocks the glide.
     pub ground: Option<Ground>,
@@ -116,7 +113,7 @@ impl Layout {
     pub fn new(page: &PageSettings, sheet: &ChartSheet) -> Self {
         let (short, long) = page.paper.sides();
         let page_size = if page.landscape { (long, short) } else { (short, long) };
-        // The colours of the lines take one more row, and with them there is none left for the terrain.
+        // The bars of the lines take one more row, and with them there is none left for the terrain.
         let lines = if page.overlap { 0 } else { 1 + usize::from(page.ground.is_some()) };
         let more_rows = lines + usize::from(page.airspace().is_some());
         let legend = PAGE_MARGIN + LEGEND_HEIGHT + more_rows as f64 * LEGEND_ROW;
@@ -215,7 +212,6 @@ pub mod tests {
             language: Language::English,
             overlap: false,
             whole_area: false,
-            line_style: LineStyle::Colours,
             lettering: Lettering::default(),
             ground: None,
         }

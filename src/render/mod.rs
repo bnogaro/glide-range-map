@@ -10,9 +10,9 @@ mod ruler;
 
 pub use labels::{LETTER_SIZES, LetterWidth, Lettering};
 pub use layout::{Centre, Layout, PageSettings, Paper};
-pub use lines::{LineColours, MarkedPoint, Stretch, marked_points, shared_stretches};
+pub use lines::{MarkedPoint, Stretch, marked_points, shared_stretches};
 pub use map::{MapRequest, render_map};
-pub use ruler::{LineStyle, Ruler};
+pub use ruler::Ruler;
 
 use crate::canvas::{Colour, Opacity};
 use crate::glide::GlideSettings;

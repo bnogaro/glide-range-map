@@ -87,7 +87,7 @@ written on that circle, would pass too close to the ground. The clearance is 50 
 unless you change it, and cannot be more than the margin.
 
 - Dotted parts are good only for the glide ratios written on them, usually the
-  lowest, which starts higher. The same goes for the dots on the coloured lines.
+  lowest, which starts higher. The same goes for the dots on the lines between sites.
 - A cut means "not from this altitude": from higher up, or around the ridge, the
   site may still be in reach.
 - Without overlap, the ground behind a ridge goes to the next site that can be
@@ -179,24 +179,19 @@ positioned yet is refused here, because misplaced circles would look right and
 be wrong: place it in the window instead. Leaving out `--site` draws every site of the file on the map.
 
 With several sites, add `--no-overlap` to keep the map readable. Each place
-then belongs to the site that needs the least altitude there, and coloured lines
+then belongs to the site that needs the least altitude there, and grey lines
 show where two sites need the same altitude: from there, it is enough to reach
 either of them, so you can change your mind. The altitude grows along the line,
 away from the two sites:
 
-- The colour gives it everywhere on the line, rounded up to the number in the
-  legend.
-- Black dots give it exactly where they are, at the lowest point of the line and
-  at its ends. A dot without room for its altitudes is left out.
+- Bars across the line are at round altitudes: every 100 m, for example, with a longer
+  one every 500 m, which has its altitude in small letters where there is room. The
+  legend gives the step. Between two bars, you need the higher one.
+- A black dot gives the altitude at its lowest point, and at an end that is many bars
+  higher. Count the bars from there. Where a dot has no room for its altitudes, one of
+  the bars has them instead, and a line without room for any gets a warning.
 
-With `--line-style ruler`, or "Ruler" in the window, the lines are grey instead, with a
-bar across them at each round altitude: every 100 m, for example, and a longer one every
-500 m, with its altitude in small letters where there is room. The legend gives the step. Find a black dot, which has its altitude written, and
-count the bars from there: the altitude rises away from the lowest point of the line, and
-between two bars you need the higher one. The bars are only for the glide ratio of the
-lines. A line without room for any altitude gets a warning.
-
-The lines depend on the glide ratio, so they and their colours are for one of those
+The lines depend on the glide ratio, so they and their bars are for one of those
 you print: the first, unless you choose another with `--line-glide`, or under "Glide
 ratio of the middle lines" in the window. The circles stop on these lines. For the
 other glide ratios, the two sites do not need the same altitude on the line, and the
@@ -229,7 +224,7 @@ make package       # the download for your system, in dist/
 make release       # opens the pull request of the next version
 ```
 
-`tests/maps.rs` compares eleven maps, text by text and line by line, with the
+`tests/maps.rs` compares ten maps, text by text and line by line, with the
 expected ones. `tests/window.rs` clicks through the window without a screen. All
 their files are made up.
 

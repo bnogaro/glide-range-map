@@ -1,4 +1,4 @@
-//! Lines between sites drawn like a ruler: bars across them at round altitudes, instead of colours.
+//! Lines between sites drawn like a ruler: bars across them at round altitudes.
 
 use super::labels::{Label, LabelPlacer, Lettering, Row};
 use super::layout::Layout;
@@ -7,28 +7,6 @@ use super::ratio_colour;
 use crate::canvas::{Canvas, Colour, MM};
 use crate::glide::{GlideSettings, Unit};
 use crate::messages::short;
-
-/// How the lines between sites show the altitude along them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LineStyle {
-    Colours,
-    Ruler,
-}
-
-impl LineStyle {
-    pub const ALL: [Self; 2] = [Self::Colours, Self::Ruler];
-
-    pub fn from_code(code: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|style| style.code() == code)
-    }
-
-    pub fn code(self) -> &'static str {
-        match self {
-            Self::Colours => "colours",
-            Self::Ruler => "ruler",
-        }
-    }
-}
 
 const STEPS: [i64; 4] = [100, 200, 500, 1000];
 /// Bars closer than this cannot be counted.
@@ -41,6 +19,7 @@ const RULER_WIDTH: f64 = 1.5;
 /// To each side of the line.
 const SHORT_BAR: f64 = 2.8;
 const LONG_BAR: f64 = 5.2;
+pub const SAMPLE_WIDTH: f64 = 63.0;
 const LABEL_GAP: f64 = 7.0;
 /// Of the altitudes at the long bars, compared with the other letters.
 const SMALL: f64 = 0.65;
@@ -120,12 +99,11 @@ impl Ruler {
         vec![(bar.place.0 - x, bar.place.1 - y), (bar.place.0 + x, bar.place.1 + y)]
     }
 
-    /// A piece of ruler for the legend, with its middle on this height.
+    /// A piece of ruler as long as `SAMPLE_WIDTH` for the legend, with its middle on this height.
     pub fn draw_sample(self, canvas: &mut Canvas, x: f64, y: f64) {
-        const SPACING: f64 = 9.0;
-        let mut paths = vec![vec![(x, y), (x + 7.0 * SPACING, y)]];
+        let mut paths = vec![vec![(x, y), (x + SAMPLE_WIDTH, y)]];
         paths.extend((1..=6).map(|number| {
-            let place = (x + f64::from(number) * SPACING, y);
+            let place = (x + f64::from(number) * SAMPLE_WIDTH / 7.0, y);
             self.across(&Bar { altitude: i64::from(number) * self.step, place, along: (1.0, 0.0) })
         }));
         draw_paths(canvas, &paths);
@@ -280,7 +258,7 @@ mod tests {
         let ruler = Ruler::new(&layout, &settings);
         let territories = territories(&settings);
         let stretches = shared_stretches(&layout, &territories, &settings);
-        let marked = marked_points(&layout, &territories, &stretches, &settings, Some(ruler));
+        let marked = marked_points(&layout, &territories, &stretches, &settings, ruler);
         let all: Vec<usize> = (0..stretches.len()).collect();
         assert!(all.iter().all(|number| marked.iter().any(|point| point.stretches.contains(number))));
 

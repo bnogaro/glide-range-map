@@ -27,7 +27,7 @@ The compiler is the one of `rust-toolchain.toml`. Single test: `cargo test --tes
 - `territories.rs`: which site needs the least altitude at a point, and the lines where two need the same
 - `terrain.rs`: reads the heights of an XCSoar map file, and finds how far the ground lets a glider reach a site
 - `airspace.rs`: reads OpenAir files, and finds where a glide enters airspace that is not allowed
-- `render/`: draws circles, labels and legend over the vector chart (`lines.rs` and `ruler.rs` the two styles of the lines between sites); `canvas.rs` and `pdf.rs` write and read the PDF, `fonts.rs` has its fonts and the widths of their letters
+- `render/`: draws circles, labels and legend over the vector chart (`lines.rs` and `ruler.rs` the lines between sites); `canvas.rs` and `pdf.rs` write and read the PDF, `fonts.rs` has its fonts and the widths of their letters
 - `form.rs`: the settings, saved as JSON; `library.rs`: kept files, with the position of placed charts; `preview.rs`: draws the PDF and its picture
 - `messages.rs`: `Message`, a text that keeps its template so that the window can translate it; `texts.rs`: the words on the map
 - `cli.rs`, `main.rs`: the `glide-range-map` command
