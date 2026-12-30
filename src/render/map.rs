@@ -10,7 +10,7 @@ use super::legend::{Contents, Legend, draw_back, title};
 use super::lines::{Stretch, draw_marked_points, marked_points, shared_stretches};
 use super::rings::{CIRCLE_POINTS, Ring, altitudes, draw_circle_labels, rings_of};
 use super::ruler::Ruler;
-use super::{BLACK, CIRCLE_COLOUR, HALO, RATIO_COLOURS};
+use super::{BLACK, CHART_NUMBER, CIRCLE_COLOUR, HALO, RATIO_COLOURS};
 use crate::canvas::{Canvas, Colour, Paint};
 use crate::charts::ChartSheet;
 use crate::fonts::Font;
@@ -46,6 +46,8 @@ struct Scene<'a> {
     /// Only when the circles do not overlap.
     territories: Option<Territories>,
     ruler: Ruler,
+    /// The code of an airfield, and the number of its chart in a booklet.
+    charts: &'a [(String, String)],
 }
 
 pub struct Map {
@@ -75,7 +77,7 @@ pub struct Drawn {
 }
 
 pub fn render_map(request: &MapRequest<'_>) -> Result<Map, Error> {
-    let Drawn { chart, title, under, drawing, font, layout, warnings } = draw_map(request)?;
+    let Drawn { chart, title, under, drawing, font, layout, warnings } = draw_map(request, &[])?;
     let back = request.page.paper.explains_on_back().then(|| back_of(request, &Contents::default()));
     let sheet =
         Sheet { title: &title, size: layout.page_size, under: &under, drawing: &drawing, font, back: back.as_deref() };
@@ -116,7 +118,8 @@ fn arrange(request: &MapRequest<'_>) -> (Explained, Layout) {
     }
 }
 
-pub fn draw_map(request: &MapRequest<'_>) -> Result<Drawn, Error> {
+/// A site whose code is among these has the number of its chart before its name.
+pub fn draw_map(request: &MapRequest<'_>, charts: &[(String, String)]) -> Result<Drawn, Error> {
     let MapRequest { chart, sheet, sites, settings, page } = *request;
     page.check()?;
     if settings.glide_ratios().len() > RATIO_COLOURS.len() {
@@ -129,7 +132,7 @@ pub fn draw_map(request: &MapRequest<'_>) -> Result<Drawn, Error> {
     if !sheet.shows(page.centre.lon, page.centre.lat) {
         warnings.push(Message::plain("the centre is outside the chart: the map shows the part nearest to it"));
     }
-    let scene = Scene::new(&layout, sites, settings, page)?;
+    let scene = Scene::new(&layout, sites, settings, page, charts)?;
     let about = |template, site: &LandingSite| Message::new(template, vec![("site", site.name.as_str().into())]);
     let is_hidden = |site: &&LandingSite| layout.hides(layout.from_geographic(site.lon, site.lat));
     for site in without_repeats(sites).into_iter().filter(is_hidden) {
@@ -193,6 +196,7 @@ impl<'a> Scene<'a> {
         sites: &'a [LandingSite],
         settings: &'a GlideSettings,
         page: &'a PageSettings,
+        charts: &'a [(String, String)],
     ) -> Result<Self, Error> {
         let in_frame = |site: &&LandingSite| layout.contains(layout.from_geographic(site.lon, site.lat));
         let sites: Vec<&LandingSite> = without_repeats(sites).into_iter().filter(in_frame).collect();
@@ -218,7 +222,7 @@ impl<'a> Scene<'a> {
             territories = Some(shared);
         }
         let ruler = Ruler::new(page.scale, settings);
-        Ok(Self { layout, settings, page, sites, grounds, numbers, territories, ruler })
+        Ok(Self { layout, settings, page, sites, grounds, numbers, territories, ruler, charts })
     }
 
     fn rings(&self) -> Vec<Ring> {
@@ -332,6 +336,7 @@ impl<'a> Scene<'a> {
         let mut warnings = Vec::new();
         for (n, site) in self.sites.iter().enumerate() {
             let mut rows = vec![name_row(site, self.settings)];
+            let chart = self.charts.iter().find(|(code, _)| *code == site.code).map(|(_, number)| number.as_str());
             let own: Vec<&Ring> = rings.iter().filter(|ring| ring.site == n).collect();
             let about = |template| Message::new(template, vec![("site", site.name.as_str().into())]);
             if let Some(ground) = self.grounds[n].as_ref().filter(|_| own.is_empty()) {
@@ -344,7 +349,7 @@ impl<'a> Scene<'a> {
                     Some(extent) => rows.extend(self.whole_area(site, extent, &own, self.grounds[n].is_some())),
                 }
             }
-            if !draw_site_name(canvas, placer, places[n], &rows) {
+            if !draw_site_name(canvas, placer, places[n], &rows, chart) {
                 warnings.push(about("{site}: no room for its name, which may cover another label"));
             }
         }
@@ -408,8 +413,14 @@ fn name_row(site: &LandingSite, settings: &GlideSettings) -> Row {
 }
 
 /// Write the name beside its site, where it hides no other name. False when there is no such place.
-fn draw_site_name(canvas: &mut Canvas, placer: &mut LabelPlacer<'_>, place: (f64, f64), rows: &[Row]) -> bool {
-    let labels = Label::new(rows, placer.lettering, place).beside(NAME_GAP);
+fn draw_site_name(
+    canvas: &mut Canvas,
+    placer: &mut LabelPlacer<'_>,
+    place: (f64, f64),
+    rows: &[Row],
+    chart: Option<&str>,
+) -> bool {
+    let labels = Label::new(rows, placer.lettering, place).numbered(chart, CHART_NUMBER).beside(NAME_GAP);
     let free = labels.iter().find(|label| placer.fits(label, Some(place)));
     let label = free.or_else(|| labels.iter().find(|label| !placer.is_split(label))).unwrap_or(&labels[0]);
     label.draw(canvas);

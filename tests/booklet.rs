@@ -124,8 +124,13 @@ fn a_booklet_has_the_map_then_the_landing_chart_then_the_checklists() {
 
         let maps = if first == 4 { vec![2, 3] } else { vec![1] };
         assert!(maps.iter().all(|&page| content(&document, page).contains("/Chart Do")));
+        // Only the airfield with a chart has a number, and both pages of the checklist have its letter.
+        assert_eq!(content(&document, maps[0]).matches("(1) Tj").count(), 1);
+        for (page, mark) in [(first, "(1) Tj"), (first + 1, "(A) Tj"), (first + 2, "(A) Tj")] {
+            assert!(content(&document, page).contains(mark));
+        }
         let explained = content(&document, if first == 4 { 1 } else { 2 });
-        for text in ["(LFMG Montagne Noire) Tj", "(Before take off) Tj", &format!("({}) Tj", first + 1), "Cartes VAC"] {
+        for text in ["(LFMG Montagne Noire) Tj", "(Before take off) Tj", "(1) Tj", "(A) Tj", "Cartes VAC"] {
             assert!(explained.contains(text), "{text} is not in {explained}");
         }
     }

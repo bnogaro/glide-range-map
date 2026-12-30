@@ -205,8 +205,9 @@ printing of your PDF reader:
 2. The first landing chart ("carte VAC") of each airfield on the map, downloaded from the
    [SIA](https://www.sia.aviation-civile.gouv.fr/) in the version of the day, at its own
    scale. `--all-vac-pages` adds its other pages, with the instructions of the airfield. Other sites,
-   such as ultralight fields and outlanding fields, have no such chart.
-3. Your checklists, without their white margins and as large as the page allows.
+   such as ultralight fields and outlanding fields, have no such chart. The charts are numbered
+   from 1, and the map has the same number before the name of the airfield.
+3. Your checklists, without their white margins and as large as the page allows, with letters from A.
 
 The page with the explanations has the contents, and until when the VAC charts are in force:
 make the booklet again after that. If a chart cannot be downloaded, there is no booklet.

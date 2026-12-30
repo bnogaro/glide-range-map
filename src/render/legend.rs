@@ -1,3 +1,4 @@
+use super::labels::Badge;
 use super::layout::{Layout, PAGE_MARGIN, PageSettings};
 use super::ruler::{Ruler, SAMPLE_WIDTH};
 use super::{BLACK, ratio_colour};
@@ -26,6 +27,8 @@ const BACK_GAP: f64 = 0.6;
 pub const LINE: f64 = 1.15;
 /// From row to row of the contents, in sizes of the letters.
 const ENTRY: f64 = 1.5;
+/// For the number of an entry, in sizes of the letters.
+const MARK_ROOM: f64 = 2.2;
 const COLUMN_GAP: f64 = 6.0 * MM;
 const GAP: f64 = 6.0;
 const LONGEST_BAR: f64 = 60.0 * MM;
@@ -193,8 +196,21 @@ pub fn ratio_text(page: &PageSettings, ratio: f64) -> String {
 pub struct Contents {
     /// About the charts of the airfields.
     pub note: Option<String>,
-    /// What there is, and on which page.
-    pub entries: Vec<(String, usize)>,
+    /// What there is, in its order.
+    pub entries: Vec<Entry>,
+}
+
+/// One thing in a booklet, with the number or letter that is on its pages.
+pub struct Entry {
+    pub mark: String,
+    pub name: String,
+    pub colour: Colour,
+}
+
+impl Entry {
+    fn badge(&self, size: f64) -> Badge<'_> {
+        Badge { text: &self.mark, font: Font::Bold, size, colour: self.colour }
+    }
 }
 
 /// The instructions of the page on the back, with all the explanations.
@@ -223,7 +239,7 @@ pub fn draw_back(
         let lines: usize = paragraphs.iter().map(|(_, lines)| lines.len()).sum();
         let used = TITLE_SIZE + (LINE * lines as f64 + BACK_GAP * paragraphs.len() as f64 + ENTRY * rows as f64) * size;
         let fits = |(font, lines): &(Font, Vec<String>)| lines.iter().all(|line| font.width(line, size) <= width);
-        let is_short = |(name, number): &(String, usize)| entry_width(name, *number, size) <= column;
+        let is_short = |entry: &Entry| MARK_ROOM * size + Font::Regular.width(&entry.name, size) <= column;
         if used <= height && paragraphs.iter().all(fits) && entries.iter().all(is_short) {
             break paragraphs;
         }
@@ -244,19 +260,15 @@ pub fn draw_back(
         y -= 2.0 * ENTRY * size;
         canvas.text(PAGE_MARGIN, y, Font::Bold, size, page.language.texts().contents);
     }
-    for (n, (name, number)) in entries.iter().enumerate() {
+    for (n, entry) in entries.iter().enumerate() {
         let (side, row) = (n / (rows - 2), n % (rows - 2));
         let left = PAGE_MARGIN + side as f64 * (column + COLUMN_GAP);
         let y = y - ENTRY * size * (row + 1) as f64;
-        let number = number.to_string();
-        canvas.text(left, y, Font::Regular, size, name);
-        canvas.text(left + column - Font::Bold.width(&number, size), y, Font::Bold, size, &number);
+        entry.badge(size).draw(&mut canvas, left, y - 0.2 * size);
+        canvas.fill_colour(BLACK);
+        canvas.text(left + MARK_ROOM * size, y, Font::Regular, size, &entry.name);
     }
     canvas.into_content()
-}
-
-fn entry_width(name: &str, number: usize, size: f64) -> f64 {
-    Font::Regular.width(name, size) + GAP + Font::Bold.width(&number.to_string(), size)
 }
 
 pub fn warning(page: &PageSettings) -> &'static str {

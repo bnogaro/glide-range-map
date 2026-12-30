@@ -11,17 +11,18 @@ use crate::internet::Internet;
 use crate::messages::{Error, Message, fill};
 use crate::pdf::{Binding, Leaf, Pages, bind};
 use crate::preview::{Paper as Preview, Picture};
-use crate::render::{Contents, Drawn, INNER_MARGIN, MapRequest, Paper, back_of, draw_map, sites_in_frame};
+use crate::render::{
+    Badge, CHART_NUMBER, Contents, Drawn, Entry, INNER_MARGIN, MapRequest, Paper, back_of, draw_map, sites_in_frame,
+};
 use crate::vac::{Cycle, code_of, read_chart, read_codes};
 
 const PAGE: (f64, f64) = (148.0 * MM, 210.0 * MM);
-/// White around a checklist: what most printers need. The number of the page is under it.
+/// White around a checklist: what most printers need. Its letter is under it.
 const MARGIN: f64 = 5.0 * MM;
-const FOOT: f64 = 9.0 * MM;
-const NUMBER_SIZE: f64 = 8.0;
-const NUMBER_HEIGHT: f64 = 5.0 * MM;
-/// White on the outside of a chart, where the number of the page is. The rest of its white is for the binding.
-const OUTSIDE: f64 = 10.0 * MM;
+const FOOT: f64 = 12.5 * MM;
+const MARK_SIZE: f64 = 17.0;
+/// White on the outside of a chart, where its number is. The rest of its white is for the binding.
+const OUTSIDE: f64 = 14.0 * MM;
 /// Paper cut by hand and rounded sizes: no reason to make a chart smaller.
 const TOLERANCE: f64 = 1.02;
 
@@ -42,8 +43,9 @@ pub struct Booklet {
 
 /// A page of another file.
 struct Added {
-    /// Only of the first page of each thing.
-    title: Option<String>,
+    /// The number of a chart, or the letter of a checklist. All of its pages have it.
+    mark: String,
+    title: String,
     /// A file with this page only.
     file: Vec<u8>,
     size: (f64, f64),
@@ -68,42 +70,66 @@ enum Kind {
     Checklist,
 }
 
+impl Kind {
+    fn colour(self) -> Colour {
+        match self {
+            Self::Chart => CHART_NUMBER,
+            Self::Checklist => Colour::new(0x11_11_11),
+        }
+    }
+}
+
 /// The whole booklet, or an error: never one that lacks a chart without a word.
 pub fn make_booklet(request: &MapRequest<'_>, extras: Extras<'_>, internet: &dyn Internet) -> Result<Booklet, Error> {
     // First, because they are the most likely to fail.
     let mut added = Vec::new();
-    for path in extras.checklists {
+    for (n, path) in extras.checklists.iter().enumerate() {
         let title = path.file_stem().unwrap_or_default().to_string_lossy().replace('_', " ");
         let pages = &mut Pages::open(path)?;
         for page in 0..pages.sizes.len() {
-            added.push(add(pages, page, (page == 0).then(|| title.clone()), Kind::Checklist)?);
+            added.push(add(pages, page, (letter(n), title.clone()), Kind::Checklist)?);
         }
     }
-    let Charts { pages: mut charts, note, warnings: chart_warnings } = charts(request, extras, internet)?;
+    let Charts { pages: mut charts, numbers, note, warnings: chart_warnings } = charts(request, extras, internet)?;
     charts.append(&mut added);
     let added = charts;
 
-    let drawn = draw_map(request)?;
+    let drawn = draw_map(request, &numbers)?;
     let mut warnings = drawn.warnings.clone();
     warnings.extend(chart_warnings);
     let first = if request.page.paper == Paper::FacingA5 { 4 } else { 3 };
-    let entries =
-        added.iter().enumerate().filter_map(|(n, page)| Some((page.title.clone()?, first + n))).collect::<Vec<_>>();
+    // Pages of the same thing follow each other.
+    let entries = added
+        .chunk_by(|one, other| one.mark == other.mark)
+        .map(|pages| Entry {
+            mark: pages[0].mark.clone(),
+            name: pages[0].title.clone(),
+            colour: pages[0].kind.colour(),
+        })
+        .collect();
     let back = back_of(request, &Contents { note, entries });
     let pdf = write(&drawn, request.page.paper, &back, &added, first)
         .ok_or_else(|| Error::plain("a page of the booklet could not be written"))?;
     Ok(Booklet { pdf, pages: first - 1 + added.len(), warnings })
 }
 
-fn add(pages: &mut Pages, number: usize, title: Option<String>, kind: Kind) -> Result<Added, Error> {
+fn add(pages: &mut Pages, number: usize, (mark, title): (String, String), kind: Kind) -> Result<Added, Error> {
     let file = pages.extract(number, "").ok_or_else(|| Error::plain("a page of the booklet could not be read"))?;
     let size = pages.sizes[number];
     let part = shown_part(&file, size)?;
-    Ok(Added { title, file, size, part, kind })
+    Ok(Added { mark, title, file, size, part, kind })
+}
+
+/// A, B, C... Few people have more checklists than there are letters: then A2, B2...
+fn letter(n: usize) -> String {
+    let letter = char::from(b'A' + (n % 26) as u8);
+    if n < 26 { letter.to_string() } else { format!("{letter}{}", n / 26 + 1) }
 }
 
 struct Charts {
     pages: Vec<Added>,
+    /// The code of each airfield, and the number of its chart.
+    numbers: Vec<(String, String)>,
     /// For the page with the explanations.
     note: Option<String>,
     warnings: Vec<Message>,
@@ -114,7 +140,7 @@ fn charts(request: &MapRequest<'_>, extras: Extras<'_>, internet: &dyn Internet)
     sites.retain(|site| code_of(site).is_some());
     sites.sort_by(|one, other| one.code.cmp(&other.code));
     sites.dedup_by(|one, other| code_of(one) == code_of(other));
-    let mut charts = Charts { pages: Vec::new(), note: None, warnings: Vec::new() };
+    let mut charts = Charts { pages: Vec::new(), numbers: Vec::new(), note: None, warnings: Vec::new() };
     if sites.is_empty() {
         return Ok(charts);
     }
@@ -128,7 +154,8 @@ fn charts(request: &MapRequest<'_>, extras: Extras<'_>, internet: &dyn Internet)
         .par_iter()
         .map(|site| read_chart(internet, cycle, code_of(site).unwrap_or_default()))
         .collect::<Result<_, _>>()?;
-    for (site, mut chart) in there.iter().zip(read) {
+    for (n, (site, mut chart)) in there.iter().zip(read).enumerate() {
+        let number = (n + 1).to_string();
         if chart.landing.is_none() && !extras.all_vac_pages {
             let template =
                 "{site}: no page says that it is a landing chart, so the first page of its VAC chart is used";
@@ -141,9 +168,10 @@ fn charts(request: &MapRequest<'_>, extras: Extras<'_>, internet: &dyn Internet)
         };
         let name =
             if site.name.contains(&chart.code) { site.name.clone() } else { format!("{} {}", chart.code, site.name) };
-        for (n, page) in wanted.into_iter().enumerate() {
-            charts.pages.push(add(&mut chart.pages, page, (n == 0).then(|| name.clone()), Kind::Chart)?);
+        for page in wanted {
+            charts.pages.push(add(&mut chart.pages, page, (number.clone(), name.clone()), Kind::Chart)?);
         }
+        charts.numbers.push((site.code.clone(), number));
     }
     if !charts.pages.is_empty() {
         let texts = request.page.language.texts();
@@ -178,7 +206,7 @@ fn window(left: f64, width: f64) -> String {
     format!("{} 0 {} {} re W n\n", number(left), number(width), number(PAGE.1))
 }
 
-/// Instructions that draw an added page, with its number on the outside of the booklet.
+/// Instructions that draw an added page, with its number or letter on the outside of the booklet.
 fn place(page: &Added, n: usize, page_number: usize) -> Vec<u8> {
     let is_left = page_number.is_multiple_of(2);
     let (shown, zoom, left, bottom) = match page.kind {
@@ -214,11 +242,9 @@ fn place(page: &Added, n: usize, page_number: usize) -> Vec<u8> {
         number(shown.height),
     )
     .into_bytes();
-    let text = page_number.to_string();
-    let x = if is_left { MARGIN } else { PAGE.0 - MARGIN - Font::Bold.width(&text, NUMBER_SIZE) };
+    let badge = Badge { text: &page.mark, font: Font::Bold, size: MARK_SIZE, colour: page.kind.colour() };
     let mut canvas = Canvas::default();
-    canvas.fill_colour(Colour::new(0));
-    canvas.text(x, NUMBER_HEIGHT, Font::Bold, NUMBER_SIZE, &text);
+    badge.draw(&mut canvas, if is_left { MARGIN } else { PAGE.0 - MARGIN - badge.width() }, MARGIN);
     drawing.extend(canvas.into_content());
     drawing
 }

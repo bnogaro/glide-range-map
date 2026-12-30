@@ -72,8 +72,8 @@ static FRENCH: Texts = Texts {
     back: "Explications au dos : à lire avant d'utiliser la carte.",
     before: "Explications en page 1 : à lire avant d'utiliser la carte.",
     contents: "Sommaire",
-    vac: "Cartes VAC : SIA, en vigueur du {from:%d/%m/%Y} au {until:%d/%m/%Y}. Consulter les NOTAM et les SUP \
-        AIP avant le vol.",
+    vac: "Cartes VAC : SIA, en vigueur du {from:%d/%m/%Y} au {until:%d/%m/%Y}. Sur la carte, le numéro devant \
+        un terrain est celui de sa carte VAC. Consulter les NOTAM et les SUP AIP avant le vol.",
     vac_first: "Seule la première carte d'atterrissage de chaque terrain est ici, sans les consignes.",
     warning: "Les cercles ignorent le relief, le vent et les espaces aériens. Ne remplace pas la carte \
         officielle en vigueur.",
@@ -106,8 +106,8 @@ static ENGLISH: Texts = Texts {
     back: "Explanations on the back: read them before you use the map.",
     before: "Explanations on page 1: read them before you use the map.",
     contents: "Contents",
-    vac: "VAC charts: SIA, in force from {from:%Y-%m-%d} to {until:%Y-%m-%d}. Read the NOTAM and the SUP AIP \
-        before the flight.",
+    vac: "VAC charts: SIA, in force from {from:%Y-%m-%d} to {until:%Y-%m-%d}. On the map, the number before \
+        an airfield is that of its VAC chart. Read the NOTAM and the SUP AIP before the flight.",
     vac_first: "Only the first landing chart of each airfield is here, without its instructions.",
     warning: "Circles ignore terrain, wind and airspace. This map does not replace the current official \
         chart.",
