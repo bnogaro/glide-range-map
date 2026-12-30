@@ -2,7 +2,7 @@ use std::path::Path;
 
 use rayon::prelude::*;
 
-use super::labels::{Label, LabelPlacer, MARK_RADIUS, Row};
+use super::labels::{Corners, Label, LabelPlacer, MARK_RADIUS, Row};
 use super::layout::{Layout, PageSettings};
 use super::legend::{draw_legend, title};
 use super::lines::{LineColours, Stretch, draw_marked_points, draw_shared_lines, marked_points, shared_stretches};
@@ -53,8 +53,8 @@ pub fn render_map(request: &MapRequest<'_>) -> Result<(Vec<u8>, Vec<Message>), E
     }
     let layout = Layout::new(page, sheet);
     let mut warnings = Vec::new();
-    if !layout.covered_by(sheet) {
-        warnings.push(Message::plain("the chart does not cover the whole map: part of it is blank"));
+    if !sheet.shows(page.centre.lon, page.centre.lat) {
+        warnings.push(Message::plain("the centre is outside the chart: the map shows the part nearest to it"));
     }
     let scene = Scene::new(&layout, sites, settings, page)?;
     let about = |template, site: &LandingSite| Message::new(template, vec![("site", site.name.as_str().into())]);
@@ -80,6 +80,7 @@ pub fn render_map(request: &MapRequest<'_>) -> Result<(Vec<u8>, Vec<Message>), E
         size: layout.page_size,
         under: &place_chart(sheet, &layout),
         drawing: &canvas.into_content(),
+        font: page.lettering.font(),
     };
     Ok((write_page(&form, &sheet), warnings))
 }
@@ -151,9 +152,16 @@ impl<'a> Scene<'a> {
 
     fn draw(&self, canvas: &mut Canvas, stretches: &[Stretch], colours: &LineColours) -> Vec<Message> {
         let layout = self.layout;
-        canvas.save();
-        canvas.clip(layout.left, layout.bottom, layout.width, layout.height);
         let rings = self.rings();
+        let (labels, places, warnings) = self.labels(&rings, stretches);
+        let frame = (layout.left, layout.bottom, layout.width, layout.height);
+        canvas.save();
+        canvas.clip(frame.0, frame.1, frame.2, frame.3);
+        canvas.save();
+        if !self.page.lettering.background {
+            // A line through an altitude could make it look like another one.
+            canvas.clip_around(frame, &places);
+        }
         for (colour, width) in [(HALO, 3.2), (CIRCLE_COLOUR, 1.3)] {
             canvas.line_width(width);
             canvas.line_colour(colour);
@@ -167,9 +175,21 @@ impl<'a> Scene<'a> {
         }
         canvas.dashes(&[]);
         draw_shared_lines(canvas, layout, stretches, colours, self.settings.unit());
+        canvas.restore();
+        canvas.append(&labels);
+        canvas.restore();
+        canvas.line_colour(BLACK);
+        canvas.line_width(0.8);
+        canvas.rectangle(layout.left, layout.bottom, layout.width, layout.height, Paint::Stroke);
+        warnings
+    }
 
-        let mut placer = LabelPlacer::new(layout);
-        let mut warnings = self.draw_marks_and_names(canvas, &mut placer, &rings);
+    /// Marks, names and altitudes, with the corners of each label.
+    fn labels(&self, rings: &[Ring], stretches: &[Stretch]) -> (Canvas, Vec<Corners>, Vec<Message>) {
+        let layout = self.layout;
+        let mut canvas = Canvas::default();
+        let mut placer = LabelPlacer::new(layout, self.page.lettering);
+        let mut warnings = self.draw_marks_and_names(&mut canvas, &mut placer, rings);
         let marked = self
             .territories
             .as_ref()
@@ -182,7 +202,7 @@ impl<'a> Scene<'a> {
         let mut smallest_first: Vec<&Ring> = rings.iter().collect();
         smallest_first.sort_by(|a, b| a.circle.radius_km.total_cmp(&b.circle.radius_km));
         for ring in smallest_first {
-            if !draw_circle_labels(canvas, &mut placer, ring, self.settings) {
+            if !draw_circle_labels(&mut canvas, &mut placer, ring, self.settings) {
                 warnings.push(Message::new(
                     "{site}: no room for the altitudes on the {radius:g} km circle",
                     vec![
@@ -193,12 +213,8 @@ impl<'a> Scene<'a> {
             }
         }
         // Last, because the circles are needed on every map.
-        draw_marked_points(canvas, &mut placer, &marked, stretches, self.settings);
-        canvas.restore();
-        canvas.line_colour(BLACK);
-        canvas.line_width(0.8);
-        canvas.rectangle(layout.left, layout.bottom, layout.width, layout.height, Paint::Stroke);
-        warnings
+        draw_marked_points(&mut canvas, &mut placer, &marked, stretches, self.settings);
+        (canvas, placer.labels, warnings)
     }
 
     fn draw_marks_and_names(&self, canvas: &mut Canvas, placer: &mut LabelPlacer<'_>, rings: &[Ring]) -> Vec<Message> {
@@ -296,7 +312,7 @@ fn name_row(site: &LandingSite, settings: &GlideSettings) -> Row {
 
 /// Write the name beside its site, where it hides no other name. False when there is no such place.
 fn draw_site_name(canvas: &mut Canvas, placer: &mut LabelPlacer<'_>, place: (f64, f64), rows: &[Row]) -> bool {
-    let labels = Label::new(rows, place).beside(NAME_GAP);
+    let labels = Label::new(rows, placer.lettering, place).beside(NAME_GAP);
     let free = labels.iter().find(|label| placer.fits(label, Some(place)));
     let label = free.unwrap_or(&labels[0]);
     label.draw(canvas);

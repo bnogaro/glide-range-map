@@ -16,6 +16,7 @@ mkdir -p dist
 # Put the licences in this folder.
 add_licences() {
   cp LICENSE "$1/LICENSE.txt"
+  cp assets/*-OFL.txt "$1/"
   cargo about generate --locked --fail about.hbs --output-file "$1/THIRD-PARTY-LICENSES.txt"
 }
 

@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use glide_range_map::fonts::Font;
 use glide_range_map::form::Form;
 use glide_range_map::library::{Library, read_placed};
 use glide_range_map::pdf::ChartForm;
@@ -30,6 +31,7 @@ fn other_files_are_not_settings() {
         json!({"language": "de"}),
         json!({"paper": "a5"}),
         json!({"scale": 123}),
+        json!({"letter_width": "gothic"}),
         json!({"spacing_km": 3}),
         json!({"feet": 1}),
         json!({"kinds": [1]}),
@@ -113,7 +115,13 @@ fn an_unusual_chart_is_copied_whole() {
     let path = folder.path().join("chart.pdf");
     unusual_chart().save(&path).unwrap();
     let chart = ChartForm::read(&path, 0).unwrap();
-    let sheet = glide_range_map::pdf::Sheet { title: "A map", size: (100.0, 200.0), under: "/Chart Do", drawing: b"" };
+    let sheet = glide_range_map::pdf::Sheet {
+        title: "A map",
+        size: (100.0, 200.0),
+        under: "/Chart Do",
+        drawing: b"",
+        font: Font::Bold,
+    };
     let copy = Document::load_mem(&glide_range_map::pdf::write_page(&chart, &sheet)).unwrap();
     let forms: Vec<&Stream> = copy.objects.values().filter_map(|object| object.as_stream().ok()).collect();
     let form = forms.into_iter().find(|stream| stream.dict.has(b"BBox")).unwrap();

@@ -1,4 +1,4 @@
-use super::labels::{Label, LabelPlacer, Row, row_width, widest};
+use super::labels::{Label, LabelPlacer, Lettering, Row};
 use super::layout::Layout;
 use super::ratio_colour;
 use crate::canvas::{Canvas, MM};
@@ -149,11 +149,15 @@ pub fn draw_circle_labels(
 ) -> bool {
     let parts = altitudes(&ring.circle, settings);
     let radius = ring.radius();
+    let lettering = placer.lettering;
     // A label longer than the radius would leave the circle at both ends:
     // put the altitudes above each other instead.
-    let rows: Vec<Row> =
-        if row_width(&parts) <= radius { vec![parts] } else { parts.into_iter().map(|part| vec![part]).collect() };
-    let width = widest(&rows);
+    let rows: Vec<Row> = if lettering.row_width(&parts) <= radius {
+        vec![parts]
+    } else {
+        parts.into_iter().map(|part| vec![part]).collect()
+    };
+    let width = lettering.widest(&rows);
 
     // The longest arc is the easiest to find.
     let mut arcs: Vec<(usize, &Vec<usize>)> =
@@ -163,7 +167,7 @@ pub fn draw_circle_labels(
         let half_label = ((width / 2.0 / radius).asin().to_degrees() * POINTS_PER_DEGREE as f64).ceil() as usize;
         for (_, arc) in &arcs {
             for position in label_positions(ring, arc, half_label) {
-                let label = label_on(ring, arc[position], &rows);
+                let label = label_on(ring, arc[position], &rows, lettering);
                 if placer.fits(&label, None) {
                     label.draw(canvas);
                     placer.take(&label);
@@ -196,9 +200,9 @@ fn label_positions(ring: &Ring, arc: &[usize], half_label: usize) -> Vec<usize> 
         .collect()
 }
 
-fn label_on<'a>(ring: &Ring, index: usize, rows: &'a [Row]) -> Label<'a> {
+fn label_on<'a>(ring: &Ring, index: usize, rows: &'a [Row], lettering: Lettering) -> Label<'a> {
     let (x, y) = ring.points[index];
     // Along the circle, and never upside down.
     let angle = (y - ring.centre.1).atan2(x - ring.centre.0).to_degrees() - 90.0;
-    Label::new(rows, (x, y)).turned((angle + 90.0).rem_euclid(180.0) - 90.0)
+    Label::new(rows, lettering, (x, y)).turned((angle + 90.0).rem_euclid(180.0) - 90.0)
 }

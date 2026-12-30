@@ -52,6 +52,7 @@ fn drawn(pdf: &[u8]) -> Drawn {
     let content = Content::decode(&document.get_page_content(page)).unwrap();
     let (mut texts, mut lines) = (Vec::new(), Vec::new());
     let (mut stack, mut place) = (Vec::new(), [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+    let mut is_edge = false;
     let (mut text_at, mut points) = ((0.0, 0.0), Vec::new());
     for operation in content.operations {
         let numbers: Vec<f64> = operation
@@ -75,6 +76,9 @@ fn drawn(pdf: &[u8]) -> Drawn {
                 place = [right.0, right.1, up.0, up.1, x, y];
             }
             "Td" => text_at = (numbers[0], numbers[1]),
+            "Tr" => is_edge = numbers[0] == 1.0,
+            // The white edge of letters is the same text again.
+            "Tj" if is_edge => {}
             "Tj" => {
                 let text = encoding_rs::WINDOWS_1252.decode(operation.operands[0].as_str().unwrap()).0.into_owned();
                 let (x, y) = moved(text_at.0, text_at.1);
@@ -213,6 +217,8 @@ fn a_map_is_never_drawn_without_what_was_asked() {
             json!({"terrain": "made-up.xcm", "clearance_m": 301}),
             "the clearance above the ground must be between zero and the margin",
         ),
+        (json!({"letter_size": null}), "the size of the letters is missing"),
+        (json!({"letter_size": 4}), "the size of the letters must be between 5 and 12 points"),
         (json!({"margin_m": null}), "the margin is missing"),
         (json!({"margin_m": -1}), "the margin cannot be negative"),
         (json!({"largest_km": 201}), "a circle cannot be larger than 200 km"),
@@ -265,9 +271,31 @@ fn the_map_can_be_centred_on_a_site() {
 }
 
 #[test]
-fn a_part_of_the_map_off_the_chart_is_noted() {
+fn a_map_centred_beside_the_chart_shows_the_nearest_part_of_it() {
     let outcome = map(&form("one-site", &json!({"centre_point": [1.0, 45.1]})));
-    assert_eq!(outcome.warnings[0].to_string(), "the chart does not cover the whole map: part of it is blank");
+    let warning = "the centre is outside the chart: the map shows the part nearest to it";
+    assert_eq!(outcome.warnings[0].to_string(), warning);
+    let layout = outcome.drawing.unwrap().layout;
+    let (_, top) = layout.to_projected(layout.left, layout.bottom + layout.height);
+    // The top of the chart.
+    assert!((top - 6_379_263.27).abs() < 0.01, "{top}");
+}
+
+/// Instructions of the page, as text.
+fn instructions(changes: &Value) -> String {
+    let drawing = map(&form("one-site", changes)).drawing.unwrap();
+    let document = Document::load_mem(&drawing.pdf).unwrap();
+    String::from_utf8(document.get_page_content(document.get_pages()[&1])).unwrap()
+}
+
+#[test]
+fn letters_without_a_background_have_an_edge_and_stop_the_lines() {
+    let (without, with) = (instructions(&json!({})), instructions(&json!({"label_background": true})));
+    // The lines are drawn around the labels, and each text has its edge under it.
+    assert!(without.contains("W* n") && !with.contains("W* n"));
+    let name = "(Montagne Noire  447 m) Tj";
+    assert_eq!((without.matches(name).count(), with.matches(name).count()), (2, 1));
+    assert!(without.find("W* n") < without.find(name));
 }
 
 #[test]

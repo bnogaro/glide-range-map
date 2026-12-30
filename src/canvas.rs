@@ -2,6 +2,8 @@
 
 use std::fmt::Write as _;
 
+use crate::fonts::{Font, encode};
+
 pub const MM: f64 = 72.0 / 25.4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -59,47 +61,6 @@ impl Colour {
     fn operands(self) -> String {
         [self.red, self.green, self.blue].map(|part| number(f64::from(part) / 255.0)).join(" ")
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Font {
-    Regular,
-    Bold,
-}
-
-impl Font {
-    pub const ALL: [Self; 2] = [Self::Regular, Self::Bold];
-
-    /// One of the fonts that every PDF reader has.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Regular => "Helvetica",
-            Self::Bold => "Helvetica-Bold",
-        }
-    }
-
-    pub fn width(self, text: &str, size: f64) -> f64 {
-        let widths = match self {
-            Self::Regular => &REGULAR_WIDTHS,
-            Self::Bold => &BOLD_WIDTHS,
-        };
-        let total: u32 = encode(text).iter().map(|&byte| u32::from(widths[usize::from(byte) - 32])).sum();
-        f64::from(total) * 0.001 * size
-    }
-}
-
-/// The text in the encoding of the page. These fonts have western European letters only: others become a question mark.
-pub fn encode(text: &str) -> Vec<u8> {
-    text.chars()
-        .map(|letter| {
-            let mut buffer = [0; 4];
-            let (bytes, _, missing) = encoding_rs::WINDOWS_1252.encode(letter.encode_utf8(&mut buffer));
-            match (missing, &bytes[..]) {
-                (false, [byte]) if *byte >= b' ' => *byte,
-                _ => b'?',
-            }
-        })
-        .collect()
 }
 
 /// A number as PDF has it, to a ten-thousandth of a point.
@@ -160,6 +121,11 @@ impl Canvas {
         self.content.into_bytes()
     }
 
+    /// Draw another canvas over this one.
+    pub fn append(&mut self, other: &Self) {
+        self.content.push_str(&other.content);
+    }
+
     fn write(&mut self, operands: &[f64], operator: &str) {
         for operand in operands {
             push_number(&mut self.content, *operand);
@@ -180,6 +146,18 @@ impl Canvas {
     /// Everything until the state is restored shows only inside this rectangle.
     pub fn clip(&mut self, x: f64, y: f64, width: f64, height: f64) {
         self.write(&[x, y, width, height], "re W n");
+    }
+
+    /// Everything until the state is restored leaves these shapes empty, which are inside this rectangle.
+    pub fn clip_around(&mut self, (x, y, width, height): (f64, f64, f64, f64), shapes: &[[(f64, f64); 4]]) {
+        self.write(&[x, y, width, height], "re");
+        for shape in shapes {
+            for (n, (x, y)) in shape.iter().enumerate() {
+                self.write(&[*x, *y], if n == 0 { "m" } else { "l" });
+            }
+            self.write(&[], "h");
+        }
+        self.write(&[], "W* n");
     }
 
     /// Move to a point and turn by an angle in degrees, until the state is restored.
@@ -250,6 +228,15 @@ impl Canvas {
         self.rounded_rectangle(x - radius, y - radius, 2.0 * radius, 2.0 * radius, radius, paint);
     }
 
+    /// A thin edge around letters, to be drawn before them.
+    pub fn text_edge(&mut self, x: f64, y: f64, font: Font, size: f64, text: &str) {
+        self.round_joins(true);
+        self.write(&[1.0], "Tr");
+        self.text(x, y, font, size, text);
+        self.write(&[0.0], "Tr");
+        self.round_joins(false);
+    }
+
     pub fn text(&mut self, x: f64, y: f64, font: Font, size: f64, text: &str) {
         let _ = write!(self.content, "BT /{} {} Tf {} {} Td (", font.name(), number(size), number(x), number(y));
         for byte in encode(text) {
@@ -268,42 +255,6 @@ impl Canvas {
     }
 }
 
-/// Adobe's widths of each letter of the encoding, from the space on, in thousandths of the size.
-#[rustfmt::skip]
-const REGULAR_WIDTHS: [u16; 224] = [
-    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278,
-    556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
-    1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
-    667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,
-    333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556,
-    556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584, 350,
-    556, 350, 222, 556, 333, 1000, 556, 556, 333, 1000, 667, 333, 1000, 350, 611, 350,
-    350, 222, 222, 333, 333, 350, 556, 1000, 333, 1000, 500, 333, 944, 350, 500, 667,
-    278, 333, 556, 556, 556, 556, 260, 556, 333, 737, 370, 556, 584, 333, 737, 333,
-    400, 584, 333, 333, 333, 556, 537, 278, 333, 333, 365, 556, 834, 834, 834, 611,
-    667, 667, 667, 667, 667, 667, 1000, 722, 667, 667, 667, 667, 278, 278, 278, 278,
-    722, 722, 778, 778, 778, 778, 778, 584, 778, 722, 722, 722, 722, 667, 667, 611,
-    556, 556, 556, 556, 556, 556, 889, 500, 556, 556, 556, 556, 278, 278, 278, 278,
-    556, 556, 556, 556, 556, 556, 556, 584, 611, 556, 556, 556, 556, 500, 556, 500,
-];
-#[rustfmt::skip]
-const BOLD_WIDTHS: [u16; 224] = [
-    278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278,
-    556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611,
-    975, 722, 722, 722, 722, 667, 611, 778, 722, 278, 556, 722, 611, 833, 722, 778,
-    667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 333, 278, 333, 584, 556,
-    333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611,
-    611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584, 350,
-    556, 350, 278, 556, 500, 1000, 556, 556, 333, 1000, 667, 333, 1000, 350, 611, 350,
-    350, 278, 278, 500, 500, 350, 556, 1000, 333, 1000, 556, 333, 944, 350, 500, 667,
-    278, 333, 556, 556, 556, 556, 280, 556, 333, 737, 370, 556, 584, 333, 737, 333,
-    400, 584, 333, 333, 333, 611, 556, 278, 333, 333, 365, 556, 834, 834, 834, 611,
-    722, 722, 722, 722, 722, 722, 1000, 722, 667, 667, 667, 667, 278, 278, 278, 278,
-    722, 722, 778, 778, 778, 778, 778, 584, 778, 722, 722, 722, 722, 667, 667, 611,
-    556, 556, 556, 556, 556, 556, 889, 556, 556, 556, 556, 556, 278, 278, 278, 278,
-    611, 611, 611, 611, 611, 611, 611, 584, 611, 611, 611, 611, 611, 556, 611, 556,
-];
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -315,12 +266,6 @@ mod tests {
         {
             assert_eq!(number(value), text);
         }
-    }
-
-    #[test]
-    fn widths_are_those_of_the_font() {
-        assert!((Font::Bold.width("Aé", 10.0) - (7.22 + 5.56)).abs() < 1e-9);
-        assert!((Font::Regular.width("i", 10.0) - 2.22).abs() < 1e-9);
     }
 
     #[test]

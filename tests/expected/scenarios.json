@@ -7,12 +7,13 @@
     "allowed_zones": [], "qnh_hpa": 1013, "centre_site": "", "centre_point": [1.98917, 43.40638],
     "paper": "a3", "landscape": true, "scale": 250000, "spacing_km": 5, "largest_km": 20, "radii": [],
     "glide_ratios": [10, 20, null], "margin_m": 300, "feet": false, "overlap": true, "whole_area": false,
+    "letter_width": "narrow", "letter_size": 7.5, "label_background": false,
     "kinds": [2, 3, 4, 5], "all_sites": true, "hidden": [], "shown": [], "elevations_m": {}
   },
   "scenarios": {
     "one-site": {"all_sites": false, "shown": ["Montagne Noire (43.4064, 1.9892)"]},
-    "overlap": {},
-    "split": {"overlap": false},
+    "overlap": {"letter_width": "wide", "label_background": true},
+    "split": {"overlap": false, "letter_width": "medium", "letter_size": 6.5},
     "terrain": {"terrain": "made-up.xcm"},
     "split-terrain": {"overlap": false, "terrain": "made-up.xcm"},
     "airspace": {

@@ -1,27 +1,97 @@
 use super::layout::Layout;
 use super::{BLACK, LABEL_BACKGROUND};
-use crate::canvas::{Canvas, Colour, Font, Paint};
+use crate::canvas::{Canvas, Colour, Paint};
+use crate::fonts::Font;
+use crate::messages::Error;
 
-pub const LABEL_SIZE: f64 = 7.5;
 const LABEL_PADDING: f64 = 2.0;
+/// Without a background, lines stop this close to the letters.
+const LINE_GAP: f64 = 1.0;
+/// Of the edge around letters without a background. Half of it is under the letter.
+const EDGE_WIDTH: f64 = 2.0;
 pub const MARK_RADIUS: f64 = 2.8;
 
 /// Texts of one row, each in its colour.
 pub type Row = Vec<(String, Colour)>;
 
-pub fn row_width(row: &[(String, Colour)]) -> f64 {
-    let texts: f64 = row.iter().map(|(text, _)| Font::Bold.width(text, LABEL_SIZE)).sum();
-    texts + LABEL_SIZE * (row.len() as f64 - 1.0)
+/// How wide the letters of the labels are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LetterWidth {
+    Narrow,
+    Medium,
+    Wide,
 }
 
-pub fn widest(rows: &[Row]) -> f64 {
-    rows.iter().map(|row| row_width(row)).fold(0.0, f64::max)
+impl LetterWidth {
+    pub const ALL: [Self; 3] = [Self::Narrow, Self::Medium, Self::Wide];
+
+    pub fn from_code(code: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|width| width.code() == code)
+    }
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Narrow => "narrow",
+            Self::Medium => "medium",
+            Self::Wide => "wide",
+        }
+    }
 }
 
-/// Rows of coloured text on a white background, centred on a point.
+/// How names and altitudes are written on the map.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lettering {
+    pub width: LetterWidth,
+    /// In points.
+    pub size: f64,
+    /// White, which hides the chart. Without it, letters only have a thin white edge.
+    pub background: bool,
+}
+
+/// Smaller cannot be read in flight, and larger leaves no room for the chart.
+pub const LETTER_SIZES: std::ops::RangeInclusive<f64> = 5.0..=12.0;
+
+impl Default for Lettering {
+    fn default() -> Self {
+        Self { width: LetterWidth::Narrow, size: 7.5, background: false }
+    }
+}
+
+impl Lettering {
+    pub fn check(&self) -> Result<(), Error> {
+        if LETTER_SIZES.contains(&self.size) {
+            return Ok(());
+        }
+        let values = vec![("smallest", (*LETTER_SIZES.start()).into()), ("largest", (*LETTER_SIZES.end()).into())];
+        Err(Error::new("the size of the letters must be between {smallest} and {largest} points", values))
+    }
+
+    pub fn font(&self) -> Font {
+        match self.width {
+            LetterWidth::Narrow => Font::Condensed,
+            LetterWidth::Medium => Font::Narrow,
+            LetterWidth::Wide => Font::Bold,
+        }
+    }
+
+    pub fn row_width(&self, row: &[(String, Colour)]) -> f64 {
+        let texts: f64 = row.iter().map(|(text, _)| self.font().width(text, self.size)).sum();
+        texts + self.size * (row.len() as f64 - 1.0)
+    }
+
+    pub fn widest(&self, rows: &[Row]) -> f64 {
+        rows.iter().map(|row| self.row_width(row)).fold(0.0, f64::max)
+    }
+}
+
+/// Of a label that can be turned.
+pub type Corners = [(f64, f64); 4];
+
+/// Rows of coloured text, centred on a point.
 #[derive(Clone, Debug)]
 pub struct Label<'a> {
     rows: &'a [Row],
+    lettering: Lettering,
     pub x: f64,
     pub y: f64,
     /// In degrees.
@@ -31,8 +101,8 @@ pub struct Label<'a> {
 }
 
 impl<'a> Label<'a> {
-    pub fn new(rows: &'a [Row], (x, y): (f64, f64)) -> Self {
-        Self { rows, x, y, angle: 0.0, framed: false, width: widest(rows) }
+    pub fn new(rows: &'a [Row], lettering: Lettering, (x, y): (f64, f64)) -> Self {
+        Self { rows, lettering, x, y, angle: 0.0, framed: false, width: lettering.widest(rows) }
     }
 
     pub fn turned(self, angle: f64) -> Self {
@@ -44,7 +114,16 @@ impl<'a> Label<'a> {
     }
 
     fn height(&self) -> f64 {
-        LABEL_SIZE * self.rows.len() as f64
+        self.lettering.size * self.rows.len() as f64
+    }
+
+    /// The corners of the place that lines leave free.
+    fn corners(&self) -> Corners {
+        let padding = if self.framed { LABEL_PADDING } else { LINE_GAP };
+        let (aside, above) = (self.width / 2.0 + padding, self.height() / 2.0 + padding / 2.0);
+        let (sin, cos) = self.angle.to_radians().sin_cos();
+        [(-aside, -above), (aside, -above), (aside, above), (-aside, above)]
+            .map(|(right, up)| (self.x + right * cos - up * sin, self.y + right * sin + up * cos))
     }
 
     /// Cover the label with a row of discs, to compare its position with others.
@@ -70,25 +149,37 @@ impl<'a> Label<'a> {
         let (width, height) = (self.width, self.height());
         canvas.save();
         canvas.go_to(self.x, self.y, self.angle);
-        canvas.fill_colour(LABEL_BACKGROUND);
-        if self.framed {
-            canvas.line_width(0.8);
-        }
         let (left, bottom) = (-width / 2.0 - LABEL_PADDING, -height / 2.0 - LABEL_PADDING / 2.0);
         let (across, up) = (width + 2.0 * LABEL_PADDING, height + LABEL_PADDING);
-        canvas.rounded_rectangle(left, bottom, across, up, 2.0, Paint::Fill);
+        if self.lettering.background {
+            canvas.fill_colour(LABEL_BACKGROUND);
+            canvas.rounded_rectangle(left, bottom, across, up, 2.0, Paint::Fill);
+        }
         if self.framed {
+            canvas.line_width(0.8);
             canvas.line_colour(BLACK);
             canvas.rounded_rectangle(left, bottom, across, up, 2.0, Paint::Stroke);
         }
+        let (font, size) = (self.lettering.font(), self.lettering.size);
+        let mut texts = Vec::new();
         for (number, row) in self.rows.iter().enumerate() {
-            let mut x = -row_width(row) / 2.0;
-            let y = height / 2.0 - LABEL_SIZE * (number as f64 + 0.86);
+            let mut x = -self.lettering.row_width(row) / 2.0;
+            let y = height / 2.0 - size * (number as f64 + 0.86);
             for (text, colour) in row {
-                canvas.fill_colour(*colour);
-                canvas.text(x, y, Font::Bold, LABEL_SIZE, text);
-                x += Font::Bold.width(text, LABEL_SIZE) + LABEL_SIZE;
+                texts.push((x, y, text, *colour));
+                x += font.width(text, size) + size;
             }
+        }
+        if !self.lettering.background {
+            canvas.line_colour(Colour::WHITE);
+            canvas.line_width(EDGE_WIDTH);
+            for (x, y, text, _) in &texts {
+                canvas.text_edge(*x, *y, font, size, text);
+            }
+        }
+        for (x, y, text, colour) in texts {
+            canvas.fill_colour(colour);
+            canvas.text(x, y, font, size, text);
         }
         canvas.restore();
     }
@@ -122,12 +213,15 @@ struct Disc {
 /// Keeps labels inside the map and off each other.
 pub struct LabelPlacer<'a> {
     pub layout: &'a Layout,
+    pub lettering: Lettering,
     taken: Vec<Disc>,
+    /// The corners of each label.
+    pub labels: Vec<Corners>,
 }
 
 impl<'a> LabelPlacer<'a> {
-    pub fn new(layout: &'a Layout) -> Self {
-        Self { layout, taken: Vec::new() }
+    pub fn new(layout: &'a Layout, lettering: Lettering) -> Self {
+        Self { layout, lettering, taken: Vec::new(), labels: Vec::new() }
     }
 
     /// Whether there is room. The mark that the label belongs to, if any, is not in its way.
@@ -141,6 +235,7 @@ impl<'a> LabelPlacer<'a> {
 
     pub fn take(&mut self, label: &Label<'_>) {
         self.taken.extend(label.discs());
+        self.labels.push(label.corners());
     }
 
     pub fn take_mark(&mut self, (x, y): (f64, f64)) {
@@ -157,11 +252,12 @@ mod tests {
     #[test]
     fn labels_do_not_overlap_or_leave_the_map() {
         let layout = Layout::new(&page(), &sheet());
-        let mut placer = LabelPlacer::new(&layout);
+        let lettering = Lettering::default();
+        let mut placer = LabelPlacer::new(&layout, lettering);
         let rows = [vec![("10: 1750".to_owned(), BLACK)]];
-        placer.take(&Label::new(&rows, (500.0, 400.0)));
-        assert!(!placer.fits(&Label::new(&rows, (510.0, 400.0)).turned(90.0), None));
-        assert!(placer.fits(&Label::new(&rows, (500.0, 430.0)), None));
-        assert!(!placer.fits(&Label::new(&rows, (layout.left, 430.0)), None));
+        placer.take(&Label::new(&rows, lettering, (500.0, 400.0)));
+        assert!(!placer.fits(&Label::new(&rows, lettering, (510.0, 400.0)).turned(90.0), None));
+        assert!(placer.fits(&Label::new(&rows, lettering, (500.0, 430.0)), None));
+        assert!(!placer.fits(&Label::new(&rows, lettering, (layout.left, 430.0)), None));
     }
 }

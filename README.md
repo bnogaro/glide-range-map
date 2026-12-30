@@ -65,6 +65,10 @@ the countries around, where openAIP has it. The chart is not included, because t
 wants an account. "Where to find it?", beside each kind of file, links to the pages to
 download it by hand. Nothing else in the program uses the internet.
 
+Names and altitudes are written in narrow letters, straight on the chart, with only a thin
+white edge. In the "Map" section, you can choose wider letters, their size, and a white
+background, which is easier to read but hides the chart.
+
 The preview is a picture of the PDF that you save. Files and settings stay on your
 computer, and the next start finds them again. The small menu above the sections
 has the language, the units, and "Save the settings", which writes them to a file,
@@ -164,6 +168,11 @@ Add a chart to draw a map instead:
 $ cargo run --release -- sites.cup --site LFMG --chart carte_toulouse_edition_02_2026.pdf --output map.pdf
 ```
 
+The map stays on the chart: near an edge of it, the centre you chose is no longer in the
+middle of the page, and a chart smaller than the page gives a smaller map. `--letters`,
+`--letter-size` and `--label-background` change how names and altitudes are written, as in
+the "Map" section of the window.
+
 Print the PDF at 100%, without fitting it to the page, or the scale is wrong.
 The chart itself is not included here. A chart or edition that has not been
 positioned yet is refused here, because misplaced circles would look right and
@@ -226,5 +235,7 @@ Commit messages follow [Conventional Commits](https://www.conventionalcommits.or
 
 ## Licence
 
-GPL-3.0 or later. The font of the window, [Inter](https://rsms.me/inter/), has its own
-licence, in `assets/Inter-OFL.txt`.
+GPL-3.0 or later. The fonts have their own licence, the OFL, in `assets/`:
+[Inter](https://rsms.me/inter/) in the window, and
+[Barlow Condensed](https://github.com/jpt/barlow) and
+[Archivo Narrow](https://github.com/Omnibus-Type/ArchivoNarrow) on the map.

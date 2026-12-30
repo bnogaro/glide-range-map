@@ -8,7 +8,7 @@ use crate::charts::ChartSheet;
 use crate::glide::{GlideSettings, Unit, spaced_radii};
 use crate::library::Library;
 use crate::messages::{Error, Message};
-use crate::render::{Centre, PageSettings, Paper};
+use crate::render::{Centre, LetterWidth, Lettering, PageSettings, Paper};
 use crate::sites::{LandingSite, SiteKind, add_sites, read_sites};
 use crate::terrain::{CLEARANCE_M, Ground};
 use crate::texts::Language;
@@ -54,6 +54,10 @@ pub struct Form {
     pub feet: bool,
     pub overlap: bool,
     pub whole_area: bool,
+    pub letter_width: LetterWidth,
+    /// In points.
+    pub letter_size: Option<f64>,
+    pub label_background: bool,
     pub kinds: Vec<SiteKind>,
     /// Either all sites but the hidden ones are drawn, or only the shown ones, wherever the map moves.
     pub all_sites: bool,
@@ -65,6 +69,7 @@ pub struct Form {
 
 impl Default for Form {
     fn default() -> Self {
+        let lettering = Lettering::default();
         Self {
             language: Language::French,
             chart: String::new(),
@@ -88,6 +93,9 @@ impl Default for Form {
             feet: false,
             overlap: true,
             whole_area: false,
+            letter_width: lettering.width,
+            letter_size: Some(lettering.size),
+            label_background: lettering.background,
             kinds: SiteKind::ALL.to_vec(),
             all_sites: true,
             hidden: Vec::new(),
@@ -128,6 +136,9 @@ impl Form {
             "feet": self.feet,
             "overlap": self.overlap,
             "whole_area": self.whole_area,
+            "letter_width": self.letter_width.code(),
+            "letter_size": optional(self.letter_size),
+            "label_background": self.label_background,
             "kinds": self.kinds.iter().map(|kind| *kind as i64).collect::<Vec<_>>(),
             "all_sites": self.all_sites,
             "hidden": self.hidden,
@@ -183,6 +194,9 @@ impl Form {
             "feet" => self.feet = value.as_bool()?,
             "overlap" => self.overlap = value.as_bool()?,
             "whole_area" => self.whole_area = value.as_bool()?,
+            "letter_width" => self.letter_width = LetterWidth::from_code(value.as_str()?)?,
+            "letter_size" => self.letter_size = optional(value)?,
+            "label_background" => self.label_background = value.as_bool()?,
             "kinds" => {
                 let kind = |value: &Value| value.as_i64().and_then(SiteKind::from_style);
                 self.kinds = value.as_array()?.iter().map(kind).collect::<Option<_>>()?;
@@ -238,6 +252,7 @@ impl Form {
     }
 
     pub fn page_settings(&self, library: &Library, centre: Centre, created: Date) -> Result<PageSettings, Error> {
+        let size = self.letter_size.ok_or_else(|| Error::plain("the size of the letters is missing"))?;
         Ok(PageSettings {
             centre,
             created,
@@ -247,6 +262,7 @@ impl Form {
             language: self.language,
             overlap: self.overlap,
             whole_area: self.whole_area && !self.overlap,
+            lettering: Lettering { width: self.letter_width, size, background: self.label_background },
             ground: self.ground(library)?,
         })
     }
