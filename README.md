@@ -219,6 +219,9 @@ $ cargo run --release -- sites.cup --chart carte_toulouse_edition_02_2026.pdf --
     --booklet 1,2 --scale 125000,500000 --spacing 5,10 --largest 10,40 --output booklet.pdf
 ```
 
+`--north 0,15` moves the second map 15 km to the north, for an airfield where every flight leaves that way,
+and `--east` does the same to the east. Below zero, they move it to the south and to the west.
+
 A small map is then the first page, and the explanations come after the large one. An airfield has
 the same VAC number on both maps.
 

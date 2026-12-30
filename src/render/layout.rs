@@ -77,7 +77,10 @@ impl From<&LandingSite> for Centre {
 #[derive(Clone, Debug)]
 #[expect(clippy::struct_excessive_bools, reason = "each of these is an option of the map")]
 pub struct PageSettings {
+    /// The point that the map is about. It is in the middle of the map, unless the map is moved.
     pub centre: Centre,
+    /// How far the middle of the map is to the east and to the north of that point, in kilometres.
+    pub moved_km: (f64, f64),
     pub created: Date,
     pub paper: Paper,
     pub landscape: bool,
@@ -96,10 +99,13 @@ pub struct PageSettings {
 
 impl PageSettings {
     pub fn check(&self) -> Result<(), Error> {
-        if self.scale > 0.0 && self.scale.is_finite() {
-            return self.lettering.check();
+        if !(self.scale > 0.0 && self.scale.is_finite()) {
+            return Err(Error::plain("the scale must be above zero"));
         }
-        Err(Error::plain("the scale must be above zero"))
+        if !(self.moved_km.0.is_finite() && self.moved_km.1.is_finite()) {
+            return Err(Error::plain("the map must move by a number of kilometres"));
+        }
+        self.lettering.check()
     }
 
     /// In points.
@@ -197,7 +203,9 @@ impl Layout {
         let frame = (page_size.0 - 2.0 * PAGE_MARGIN, page_size.1 - legend_height - 2.0 * PAGE_MARGIN);
         let metres_per_point = page.scale * METRES_PER_POINT;
         let projection = sheet.projection.clone();
-        let wanted = projection.forward(page.centre.lon, page.centre.lat);
+        let about = projection.forward(page.centre.lon, page.centre.lat);
+        let kilometre = 1000.0 * projection.stretch(page.centre.lat);
+        let wanted = (about.0 + page.moved_km.0 * kilometre, about.1 + page.moved_km.1 * kilometre);
         let (east, north) = sheet.nearest_centre(wanted, (0.0, 0.0));
         // A projection stretches distances, web maps by 1.4 in France: without this, the scale would be wrong.
         let projected_per_point = metres_per_point * projection.stretch(projection.inverse(east, north).1);
@@ -368,6 +376,7 @@ pub mod tests {
     pub fn page() -> PageSettings {
         PageSettings {
             centre: Centre { name: "Montagne Noire".to_owned(), lat: 43.40638, lon: 1.98917 },
+            moved_km: (0.0, 0.0),
             created: "2026-12-29".parse().unwrap(),
             paper: Paper::A3,
             landscape: true,
@@ -402,6 +411,17 @@ pub mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_moved_map_shows_its_centre_on_the_other_side() {
+        let page = PageSettings { moved_km: (-3.0, 10.0), ..page() };
+        let layout = layout(&page, &sheet());
+        let (x, y) = layout.from_geographic(page.centre.lon, page.centre.lat);
+        let kilometres =
+            layout.to_plane((x - layout.left - layout.width / 2.0, y - layout.bottom - layout.height / 2.0));
+        assert!((kilometres.0 - 3.0).abs() < 0.02 && (kilometres.1 + 10.0).abs() < 0.02, "{kilometres:?}");
+        assert!(PageSettings { moved_km: (0.0, f64::NAN), ..page }.check().is_err());
     }
 
     #[test]

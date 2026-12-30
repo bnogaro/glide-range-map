@@ -59,6 +59,13 @@ struct MapArguments {
     /// Name or code of the site at the centre [default: the first site]
     #[arg(long)]
     centre: Option<String>,
+    /// Kilometres to move the map to the north, or to the south below zero. In a booklet with two maps, one for both
+    /// or one for each: 0,15 moves only the second
+    #[arg(long, value_name = "KM", value_delimiter = ',', default_value = "0", allow_hyphen_values = true)]
+    north: Vec<f64>,
+    /// The same to the east, or to the west below zero
+    #[arg(long, value_name = "KM", value_delimiter = ',', default_value = "0", allow_hyphen_values = true)]
+    east: Vec<f64>,
     #[arg(long, default_value = "a3", value_parser = ["a5", "a4", "a3"])]
     paper: String,
     /// In a booklet, only for a map over two pages: turn the booklet to read it
@@ -132,8 +139,11 @@ impl Arguments {
         let fits = |values: usize| values <= 1 || values == maps;
         if maps > 2 {
             Some("--booklet makes at most two maps")
-        } else if !(fits(map.scale.len()) && fits(self.spacing.len()) && fits(self.largest.len())) {
-            Some("--scale, --spacing and --largest take one value, or one for each map of --booklet")
+        } else if ![map.scale.len(), self.spacing.len(), self.largest.len(), map.north.len(), map.east.len()]
+            .into_iter()
+            .all(fits)
+        {
+            Some("--scale, --spacing, --largest, --north and --east take one value, or one for each map of --booklet")
         } else if map.portrait && !map.booklet.is_empty() && !map.booklet.contains(&2) {
             Some("in a booklet, --portrait is for a map over two pages")
         } else if maps == 2 && map.scale.len() < 2 {
@@ -259,6 +269,7 @@ fn write_map(
     };
     let page_of = |n: usize| PageSettings {
         centre: Centre::from(centre),
+        moved_km: (of_map(&map.east, n), of_map(&map.north, n)),
         created: jiff::ZonedDateTime::now().date(),
         // The command line has refused anything else.
         paper: match map.booklet.get(n) {

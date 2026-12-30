@@ -285,6 +285,7 @@ impl Form {
             language: self.language,
             overlap: self.overlap,
             whole_area: self.whole_area && !self.overlap,
+            moved_km: (0.0, 0.0),
             middle_lines: self.middle_lines,
             lettering: Lettering { width: self.letter_width, size, background: self.label_background },
             ground: self.ground(library)?,

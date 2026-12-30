@@ -163,6 +163,20 @@ fn a_booklet_can_have_two_maps() {
 }
 
 #[test]
+fn each_map_of_a_booklet_can_move() {
+    let sia = sia(&[(LIST.0, LIST.1.to_vec()), ("AD-2.LFMG.pdf", pdf((420, 595), &VAC))]);
+    let maps = |moves: &[&str]| {
+        let options = [&["--centre", "lfmg", "--booklet", "1,1", "--scale", "125000,250000"], moves].concat();
+        let (said, code, document) = booklet(&options, &sia);
+        assert_eq!(code, 0, "{}", said.notes);
+        [1, 2].map(|page| content(document.as_ref().unwrap(), page))
+    };
+    let [local, large] = maps(&[]);
+    let [same, moved] = maps(&["--north", "0,2", "--east", "-0,-1"]);
+    assert!(local == same && large != moved);
+}
+
+#[test]
 fn a_map_over_two_pages_can_be_turned() {
     let sia = sia(&[(LIST.0, LIST.1.to_vec()), ("AD-2.LFMG.pdf", pdf((420, 595), &VAC))]);
     let (said, code, document) = booklet(&["--booklet", "1,2", "--scale", "125000,250000", "--portrait"], &sia);
@@ -229,6 +243,7 @@ fn options_of_a_booklet_need_one() {
         &["--booklet", "1,1,1"],
         &["--booklet", "1", "--scale", "125000,250000"],
         &["--spacing", "5,10"],
+        &["--booklet", "1", "--north", "0,15"],
     ] {
         assert_eq!(booklet(options, &sia(&[])).1, 2, "{options:?}");
     }
