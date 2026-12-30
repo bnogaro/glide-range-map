@@ -16,6 +16,8 @@ const FRANCE: &str = "https://raw.githubusercontent.com/XCSoar/xcsoar-data-conte
                       16b6d536cf55204725884f678e4e45c13c61ab7d/data/content/waypoint/country";
 const AIRSPACE: &str =
     "https://raw.githubusercontent.com/planeur-net/airspace/4d4ab576364ca8f2b886efbb2fa2bc7ef669d96a";
+/// Published again each day.
+const OPENAIP: &str = "https://storage.openaip.net/openaip-system-exports";
 /// `XCSoar` publishes only the current version.
 const TERRAIN: &str = "https://download.xcsoar.org/source/map/region";
 
@@ -90,11 +92,30 @@ fn the_pages_of_the_tips_are_there_and_name_the_files() {
     for role in [Role::Chart, Role::Sites, Role::Terrain, Role::Airspace] {
         let source = source(role).unwrap();
         let pages: String = source.pages.iter().map(|(_, address)| page(address)).collect();
+        // openAIP lists its files over many pages. Another test reads two of them.
         let files = source.tip.split([' ', ',']).map(|word| word.trim_end_matches('.'));
-        for file in files.filter(|word| [".cup", ".xcm", ".txt"].iter().any(|kind| word.ends_with(kind))) {
+        for file in files
+            .filter(|word| !word.starts_with("de_") && [".cup", ".xcm", ".txt"].iter().any(|kind| word.ends_with(kind)))
+        {
             assert!(pages.contains(file), "{file}");
         }
     }
+}
+
+#[test]
+#[ignore = "downloads"]
+fn the_files_of_openaip_are_read_whole() {
+    let germany = sites(OPENAIP, "de_apt.cup");
+    assert!(germany.sites.len() > 700 && germany.skipped.is_empty(), "{}", germany.sites.len());
+
+    let (_folder, path) = download(OPENAIP, "de_asp_v2.txt");
+    let zones = read_airspace(&path).unwrap();
+    assert!(zones.len() > 600, "{}", zones.len());
+    // The whole north of the country, for information only.
+    assert_eq!(zones.iter().find(|zone| zone.name == "EDWW").unwrap().group, "G");
+
+    let (_folder, path) = download(OPENAIP, "de_asp_v1.txt");
+    assert!(read_airspace(&path).is_err());
 }
 
 fn page(address: &str) -> String {

@@ -77,6 +77,11 @@ Add an airspace file in the OpenAir format, such as `france.txt` from
 [planeur.net](https://github.com/planeur-net/airspace), and a terrain file, because
 some airspace limits are heights above the ground.
 
+Outside France, [openAIP](https://www.openaip.net/data/exports) has the airspace of most
+countries: take the OpenAIR Version 2 file (`de_asp_v2.txt` for Germany), because
+version 1 does not say what some zones are and is refused. It is not made for gliding:
+check which zones are blocked. Aerodrome traffic zones are, until you allow them by name.
+
 A circle is then also cut where the same straight glide would enter airspace that
 is not allowed. Classes E and G and radio zones (RMZ) are allowed at first. You can
 allow other classes, or single zones by name.

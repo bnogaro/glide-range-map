@@ -11,6 +11,9 @@ pub struct Source {
     pub pages: &'static [(&'static str, &'static str)],
 }
 
+/// The whole world, but not made for gliding.
+const OPENAIP: (&str, &str) = ("openAIP: every country", "https://www.openaip.net/data/exports");
+
 const CHART: Source = Source {
     question: "Where to find a chart",
     tip: "The 1:250 000 charts are free in the shop of the SIA, as PDF files. An account, also free, is needed.",
@@ -22,10 +25,12 @@ const CHART: Source = Source {
 
 const SITES: Source = Source {
     question: "Where to find site files",
-    tip: "For France: FR-WPT-National-XCSoar.cup. For the Alps, add guide_aires_securite.cup, the safety guide.",
+    tip: "For France: FR-WPT-National-XCSoar.cup. For the Alps, add guide_aires_securite.cup, the safety guide. \
+          Elsewhere, openAIP also has the airfields of each country, as de_apt.cup for Germany, but not the fields.",
     pages: &[
         ("XCSoar: sites by country", "https://download.xcsoar.org/content/waypoint/country/"),
         ("planeur.net: fields in the Alps", "https://github.com/planeur-net/outlanding"),
+        OPENAIP,
     ],
 };
 
@@ -37,9 +42,9 @@ const TERRAIN: Source = Source {
 
 const AIRSPACE: Source = Source {
     question: "Where to find the airspace",
-    tip: "For France: france.txt. If the browser shows it as text, save that page. It is updated often: take the \
-          latest one.",
-    pages: &[("planeur.net: airspace", "https://github.com/planeur-net/airspace")],
+    tip: "For France: france.txt, made for gliders. Elsewhere, openAIP: the file of the country in OpenAIR Version 2, \
+          as de_asp_v2.txt for Germany. If the browser shows text, save that page. Take the latest file each time.",
+    pages: &[("planeur.net: airspace", "https://github.com/planeur-net/airspace"), OPENAIP],
 };
 
 /// Settings are the only kind that is not downloaded.

@@ -248,9 +248,11 @@ const FRENCH: &[(&str, &str)] = &[
     ("SIA shop: 1:250 000 charts", "Boutique du SIA : cartes au 1:250 000"),
     ("Where to find site files", "Où trouver des fichiers de terrains"),
     (
-        "For France: FR-WPT-National-XCSoar.cup. For the Alps, add guide_aires_securite.cup, the safety guide.",
+        "For France: FR-WPT-National-XCSoar.cup. For the Alps, add guide_aires_securite.cup, the safety guide. \
+         Elsewhere, openAIP also has the airfields of each country, as de_apt.cup for Germany, but not the fields.",
         "Pour la France : FR-WPT-National-XCSoar.cup. Pour les Alpes, ajoutez guide_aires_securite.cup, le guide des \
-         aires de sécurité.",
+         aires de sécurité. Ailleurs, openAIP a aussi les aérodromes de chaque pays, comme de_apt.cup pour \
+         l'Allemagne, mais pas les champs.",
     ),
     ("XCSoar: sites by country", "XCSoar : terrains par pays"),
     ("planeur.net: fields in the Alps", "planeur.net : champs des Alpes"),
@@ -263,10 +265,16 @@ const FRENCH: &[(&str, &str)] = &[
     ("XCSoar: maps by region", "XCSoar : cartes par région"),
     ("Where to find the airspace", "Où trouver les espaces aériens"),
     (
-        "For France: france.txt. If the browser shows it as text, save that page. It is updated often: take the \
-         latest one.",
-        "Pour la France : france.txt. Si le navigateur l'affiche comme du texte, enregistrez cette page. Il est \
-         souvent mis à jour : prenez le dernier.",
+        "For France: france.txt, made for gliders. Elsewhere, openAIP: the file of the country in OpenAIR Version 2, \
+         as de_asp_v2.txt for Germany. If the browser shows text, save that page. Take the latest file each time.",
+        "Pour la France : france.txt, fait pour les planeurs. Ailleurs, openAIP : le fichier du pays en OpenAIR \
+         Version 2, comme de_asp_v2.txt pour l'Allemagne. Si le navigateur affiche du texte, enregistrez cette page. \
+         Prenez chaque fois le dernier fichier.",
+    ),
+    ("openAIP: every country", "openAIP : tous les pays"),
+    (
+        "{file}: this version of openAIP's file hides what some zones are, take the one in _asp_v2.txt",
+        "{file} : cette version du fichier d'openAIP cache la nature de certaines zones, prenez celle en _asp_v2.txt",
     ),
     ("planeur.net: airspace", "planeur.net : espaces aériens"),
     ("Needed", "Nécessaire"),

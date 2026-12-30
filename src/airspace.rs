@@ -24,7 +24,9 @@ const OTHER: &str = "OTHER";
 pub const GROUPS: [&str; 15] =
     ["A", "B", "C", "D", "E", "F", "G", "RMZ", "TMZ", "ASRA", "GSEC", "Q", "R", "P", "OTHER"];
 /// Types that say nothing more than their class.
-const PLAIN_TYPES: [&str; 5] = ["", "CTR", "TMA", "CTA", "AWY"];
+const PLAIN_TYPES: [&str; 6] = ["", "NONE", "CTR", "TMA", "CTA", "AWY"];
+/// Only who gives information there, often over a whole country: whatever is closed inside has its own zone.
+const INFORMATION: [&str; 3] = ["FIR", "UIR", "FIS"];
 /// No clearance and no transponder needed.
 pub const ALLOWED: [&str; 3] = ["E", "G", "RMZ"];
 
@@ -37,6 +39,9 @@ static COORDINATE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static HEIGHT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^([0-9]+(?:\.[0-9]+)?)\s*(FT|M|F)?\s*(AMSL|MSL|AGL|ASFC|SFC|GND)?$").unwrap());
+/// `openAIP` has no types in its files of version 1, where a danger area or a traffic zone is only "class G".
+static FIRST_OPENAIP: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)^(?:\*.*\s+)*\*\s*VERSION:\s*1\..*\s+\*\s*WRITTEN_BY:\s*OpenAIP").unwrap());
 static LEVEL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^FL\s*([0-9]+)$").unwrap());
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -204,8 +209,15 @@ impl Draft {
 
 fn group(kind: &str, kind_type: &str) -> &'static str {
     let named = |names: &[&'static str], text: &str| names.iter().copied().find(|name| *name == text);
+    // A clearance is needed there, whatever the type adds to it.
+    if let (Some(class), "RMZ" | "TMZ") = (named(&CONTROLLED, kind), kind_type) {
+        return class;
+    }
     if let Some(found) = named(&TYPES, kind_type) {
         return found;
+    }
+    if INFORMATION.contains(&kind_type) {
+        return if kind == "UNC" { "G" } else { named(&CLASSES, kind).unwrap_or(OTHER) };
     }
     // Older files have no type, and write it in place of the class.
     match kind {
@@ -251,6 +263,11 @@ pub fn read_airspace(path: &Path) -> Result<Vec<Zone>, Error> {
         let values = vec![("file", name.as_str().into()), ("number", number.into())];
         Error::new("{file}: the zone before line {number} cannot be read", values)
     };
+    if FIRST_OPENAIP.is_match(&text) {
+        let values = vec![("file", name.as_str().into())];
+        let reason = "{file}: this version of openAIP's file hides what some zones are, take the one in _asp_v2.txt";
+        return Err(Error::new(reason, values));
+    }
     let mut zones = Vec::new();
     let mut draft: Option<Draft> = None;
     let mut number = 0;
