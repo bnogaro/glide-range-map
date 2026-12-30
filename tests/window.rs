@@ -618,6 +618,24 @@ fn an_unknown_elevation_can_be_typed() {
 }
 
 #[test]
+fn glides_go_around_the_terrain_or_the_circles_are_cut() {
+    let mut window = Window::new(&centred());
+    window.wait_for_map();
+    window.open("Circles");
+    assert!(!window.has("When the terrain is in the way"));
+    let mut window = Window::new(&Form { terrain: "made-up.xcm".to_owned(), ..centred() });
+    window.wait_for_map();
+    window.open("Circles");
+    assert!(window.form().detours);
+    window.click("Cut the circles");
+    assert!(!window.form().detours);
+    window.wait_for_map();
+    window.click("Go around it");
+    assert!(window.form().detours);
+    window.wait_for_map();
+}
+
+#[test]
 fn airspace_is_allowed_by_class_and_zone_by_zone() {
     let form =
         Form { terrain: "made-up.xcm".to_owned(), airspace: "made-up.txt".to_owned(), overlap: false, ..centred() };

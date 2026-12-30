@@ -3,7 +3,8 @@
   "created": "2026-12-29",
   "base": {
     "language": "fr", "chart": "blank.pdf", "site_files": ["made-up.cup"],
-    "terrain": "", "clearance_m": 50, "airspace": "", "allowed": ["E", "G", "RMZ"],
+    "terrain": "", "clearance_m": 50, "detours": false, "airspace": "",
+    "allowed": ["E", "G", "RMZ"],
     "allowed_zones": [], "qnh_hpa": 1013, "centre_site": "", "centre_point": [1.98917, 43.40638],
     "paper": "a3", "landscape": true, "scale": 250000, "spacing_km": 5, "largest_km": 20, "radii": [],
     "glide_ratios": [10, 20, null], "margin_m": 300, "feet": false, "overlap": true, "whole_area": false,
@@ -27,6 +28,11 @@
     },
     "split-terrain-line-ratio": {
       "overlap": false, "whole_area": true, "terrain": "made-up.xcm", "line_ratio_number": 2
+    },
+    "detours": {"terrain": "made-up.xcm", "detours": true},
+    "split-detours": {"overlap": false, "whole_area": true, "terrain": "made-up.xcm", "detours": true},
+    "split-airspace-detours": {
+      "overlap": false, "terrain": "made-up.xcm", "airspace": "made-up.txt", "detours": true, "language": "en"
     },
     "english-feet-three-ratios": {
       "language": "en", "feet": true, "glide_ratios": [15, 25, 35], "spacing_km": 0, "radii": ["2,5", "10", "30"],

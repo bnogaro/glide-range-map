@@ -187,7 +187,7 @@ fn a_file_that_cannot_be_used_is_refused() {
 
 #[test]
 fn enough_ground_is_read_for_all_circles() {
-    let ground = Ground { path: made_up(), clearance_m: 50.0, airspace: None };
+    let ground = Ground { path: made_up(), clearance_m: 50.0, airspace: None, detours: false };
     let (known, unknown) = (montagne_noire(), site("Unknown", 43.4, 2.0, None));
     let found = ground.limits(&[&known, &unknown], &usual(), 360).unwrap();
     let whole = find_reach(&known, &read_terrain(&made_up(), None).unwrap(), &usual(), 50.0, 360, None);

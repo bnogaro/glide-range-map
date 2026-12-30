@@ -4,6 +4,7 @@ pub mod airspace;
 pub mod canvas;
 pub mod charts;
 pub mod cli;
+pub mod detours;
 pub mod fonts;
 pub mod form;
 pub mod geo;

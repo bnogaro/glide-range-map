@@ -83,6 +83,9 @@ struct MapArguments {
     /// Metres above the terrain
     #[arg(long, default_value_t = CLEARANCE_M)]
     clearance: f64,
+    /// With --terrain, only count with straight glides, and cut the circles instead of going around obstacles
+    #[arg(long)]
+    straight: bool,
     /// `OpenAir` file, to cut the circles where the glide enters blocked airspace; needs --terrain
     #[arg(long)]
     airspace: Option<PathBuf>,
@@ -121,6 +124,8 @@ impl Arguments {
             Some("--line-glide only works with --no-overlap")
         } else if map.terrain.is_some() && map.chart.is_none() {
             Some("--terrain only works with --chart")
+        } else if map.straight && map.terrain.is_none() {
+            Some("--straight only works with --terrain")
         } else if map.airspace.is_some() && map.terrain.is_none() {
             Some("--airspace needs --terrain, because some of its limits are heights above the ground")
         } else {
@@ -220,7 +225,12 @@ fn write_map(
         .ok_or_else(|| Error::plain("no site to put at the centre of the map"))?;
     let ground = match &map.terrain {
         None => None,
-        Some(path) => Some(Ground { path: path.clone(), clearance_m: map.clearance, airspace: airspace(map)? }),
+        Some(path) => Some(Ground {
+            path: path.clone(),
+            clearance_m: map.clearance,
+            airspace: airspace(map)?,
+            detours: !map.straight,
+        }),
     };
     let page = PageSettings {
         centre: Centre::from(centre),

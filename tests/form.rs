@@ -37,6 +37,7 @@ fn other_files_are_not_settings() {
         json!({"spacing_km": 3}),
         json!({"feet": 1}),
         json!({"middle_lines": 1}),
+        json!({"detours": "yes"}),
         json!({"kinds": [1]}),
         json!({"allowed": ["H"]}),
         json!({"glide_ratios": [10, 20]}),

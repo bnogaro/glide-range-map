@@ -1,3 +1,4 @@
+use super::contours::contours_of;
 use super::labels::{Label, LabelPlacer, Lettering, Row};
 use super::layout::Layout;
 use super::ratio_colour;
@@ -12,14 +13,25 @@ use crate::territories::runs;
 /// Where labels are tried: around a whole circle, or outwards from the middle of an arc.
 const CIRCLE_LABEL_STEP_DEGREES: usize = 15;
 const ARC_LABEL_STEP_DEGREES: usize = 5;
+/// Between places tried along a line that is not a circle, in points.
+const LINE_LABEL_STEP: f64 = 3.0;
 /// An arc shorter than this many labels may go without one.
 const SHORT_ARC_LABELS: f64 = 2.0;
 /// Terrain can leave crumbs of a circle that nobody could read.
-const SHORTEST_ARC_MM: f64 = 2.0;
+pub const SHORTEST_ARC_MM: f64 = 2.0;
 
 /// Circles are cut at one of their points, so these are close together: 0.35 mm for 20 km at 1:250 000.
 const POINTS_PER_DEGREE: usize = 4;
 pub const CIRCLE_POINTS: usize = 360 * POINTS_PER_DEGREE;
+
+/// How a line that is not a circle is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Style {
+    /// Whether it comes back to its start.
+    pub closed: bool,
+    /// Whether it only follows the side of a mountain that is higher.
+    pub faint: bool,
+}
 
 /// A circle on the page, with the arcs of it that are drawn.
 #[derive(Clone, Debug)]
@@ -27,9 +39,13 @@ pub struct Ring {
     /// The number of its site.
     pub site: usize,
     pub circle: Circle,
-    centre: (f64, f64),
+    pub centre: (f64, f64),
     pub points: Vec<(f64, f64)>,
     pub arcs: Vec<Vec<usize>>,
+    /// How to draw each arc, when it is not a true circle.
+    pub styles: Vec<Style>,
+    /// Whether it is a true circle. With detours, a line can have any shape.
+    pub is_round: bool,
     /// Whether the ground blocks some of the glide ratios here, so that only the others are written.
     pub partial: bool,
 }
@@ -40,7 +56,14 @@ impl Ring {
     }
 
     pub fn is_whole(&self, arc: &[usize]) -> bool {
-        arc.len() == self.points.len()
+        self.is_round && arc.len() == self.points.len()
+    }
+
+    pub fn lines(&self) -> impl Iterator<Item = (&Vec<usize>, Style)> {
+        self.arcs.iter().enumerate().map(|(number, arc)| {
+            let round = Style { closed: self.is_whole(arc), faint: false };
+            (arc, self.styles.get(number).copied().unwrap_or(round))
+        })
     }
 
     fn points_shown(&self, layout: &Layout, arc: &[usize]) -> usize {
@@ -61,6 +84,9 @@ pub fn rings_of(
     ground: Option<&Reach>,
     owns: impl Fn((f64, f64)) -> bool,
 ) -> Vec<Ring> {
+    if let Some(ground) = ground.filter(|ground| !ground.detours.is_empty()) {
+        return contours_of(layout, number, site, settings, ground, owns);
+    }
     let circles = circles_for(site, settings);
     if circles.is_empty() {
         return Vec::new();
@@ -78,7 +104,16 @@ pub fn rings_of(
                 layout.from_geographic(lon, lat)
             })
             .collect();
-        let whole = Ring { site: number, circle, centre, points, arcs: Vec::new(), partial: false };
+        let whole = Ring {
+            site: number,
+            circle,
+            centre,
+            points,
+            arcs: Vec::new(),
+            styles: Vec::new(),
+            is_round: true,
+            partial: false,
+        };
         match ground {
             None => {
                 let owned: Vec<bool> = whole.points.iter().map(|&point| owns(point)).collect();
@@ -147,6 +182,9 @@ pub fn draw_circle_labels(
     ring: &Ring,
     settings: &GlideSettings,
 ) -> bool {
+    if !ring.is_round {
+        return draw_line_label(canvas, placer, ring, settings);
+    }
     let parts = altitudes(&ring.circle, settings);
     let radius = ring.radius();
     let lettering = placer.lettering;
@@ -180,6 +218,72 @@ pub fn draw_circle_labels(
     let length = *longest as f64 * std::f64::consts::TAU * radius / ring.points.len() as f64;
     let needed = *longest > 0 && (ring.is_whole(arc) || length > SHORT_ARC_LABELS * width);
     !needed
+}
+
+/// Whether a part of a line is faint, its length, and its points on the map.
+type ShownPart = (bool, f64, Vec<(f64, f64)>);
+
+/// The same on a line of any shape, where it is the straightest.
+fn draw_line_label(canvas: &mut Canvas, placer: &mut LabelPlacer<'_>, ring: &Ring, settings: &GlideSettings) -> bool {
+    let rows = [altitudes(&ring.circle, settings)];
+    let lettering = placer.lettering;
+    let width = lettering.widest(&rows);
+    let mut arcs: Vec<ShownPart> = Vec::new();
+    for (arc, Style { closed, faint }) in ring.lines() {
+        let mut points: Vec<(f64, f64)> = arc.iter().map(|&index| ring.points[index]).collect();
+        points.extend(closed.then(|| points[0]));
+        for shown in points.split(|&point| !placer.layout.contains(point)).filter(|shown| shown.len() > 1) {
+            let length = shown.windows(2).map(|ends| (ends[0].0 - ends[1].0).hypot(ends[0].1 - ends[1].1)).sum();
+            arcs.push((faint, length, shown.to_vec()));
+        }
+    }
+    // The lines beside a mountain only when there is no other.
+    arcs.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)));
+    for (_, length, points) in arcs.iter().filter(|(_, length, _)| *length >= width) {
+        let spaced = every_point(points, *length);
+        let half = (width / 2.0 / LINE_LABEL_STEP).ceil() as usize;
+        let mut places: Vec<(f64, usize)> = (half..spaced.len().saturating_sub(half))
+            .map(|at| {
+                // How far the line goes from the straight letters, and then how far these are from its middle.
+                let (from, to) = (spaced[at - half], spaced[at + half]);
+                let (x, y) = (to.0 - from.0, to.1 - from.1);
+                let long = x.hypot(y).max(1e-9);
+                let aside = |point: &(f64, f64)| ((point.0 - from.0) * y - (point.1 - from.1) * x).abs() / long;
+                let bend = spaced[at - half..=at + half].iter().map(aside).fold(0.0, f64::max);
+                let bent = (bend / lettering.size * 2.0).ceil() + if long < width * 0.8 { 9.0 } else { 0.0 };
+                (bent + at.abs_diff(spaced.len() / 2) as f64 / spaced.len() as f64, at)
+            })
+            .collect();
+        places.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, at) in places {
+            let (from, to) = (spaced[at - half], spaced[at + half]);
+            let angle = (to.1 - from.1).atan2(to.0 - from.0).to_degrees();
+            let label = Label::new(&rows, lettering, spaced[at]).turned((angle + 90.0).rem_euclid(180.0) - 90.0);
+            if placer.fits(&label, None) {
+                label.draw(canvas);
+                placer.take(&label);
+                return true;
+            }
+        }
+    }
+    arcs.first().is_none_or(|(faint, longest, _)| *faint || *longest <= SHORT_ARC_LABELS * width)
+}
+
+/// Points of a line at regular distances along it.
+fn every_point(points: &[(f64, f64)], length: f64) -> Vec<(f64, f64)> {
+    let mut found = Vec::with_capacity((length / LINE_LABEL_STEP) as usize + 1);
+    let mut next = 0.0;
+    for ends in points.windows(2) {
+        let (from, to) = (ends[0], ends[1]);
+        let long = (to.0 - from.0).hypot(to.1 - from.1);
+        while next < long {
+            let share = next / long;
+            found.push((from.0 + (to.0 - from.0) * share, from.1 + (to.1 - from.1) * share));
+            next += LINE_LABEL_STEP;
+        }
+        next -= long;
+    }
+    found
 }
 
 /// Positions along an arc where a label can go, best first.
