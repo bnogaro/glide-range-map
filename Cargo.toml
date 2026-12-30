@@ -11,7 +11,7 @@ default-run = "glide-range-map"
 
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
-dirs = "6"
+dirs = "7"
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "wayland", "x11"] }
 encoding_rs = "0.8"
 flate2 = "1"
@@ -27,7 +27,7 @@ rfd = "0.18"
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.11"
 # Only to turn on drawing with several threads in the version that hayro uses.
-vello_cpu = { version = "0.4", features = ["multithreading"] }
+vello_cpu = { version = "0.5", features = ["multithreading"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 # Direct3D, for a computer whose graphics driver has no OpenGL 2, and for remote desktops.
