@@ -1,11 +1,11 @@
 use super::layout::{Layout, PAGE_MARGIN, PageSettings};
-use super::lines::{LINE_WIDTH, LineColours};
+use super::ruler::{Ruler, SAMPLE_WIDTH};
 use super::{BLACK, ratio_colour};
 use crate::airspace::{Airspace, GROUPS};
 use crate::canvas::{Canvas, Colour, MM, Paint};
 use crate::charts::{ChartSheet, METRES_PER_POINT};
 use crate::fonts::Font;
-use crate::glide::{GlideSettings, printed_altitude};
+use crate::glide::GlideSettings;
 use crate::messages::{Value, fill, short};
 use crate::sites::LandingSite;
 
@@ -23,9 +23,8 @@ const LEAST_HEIGHT: f64 = 27.0 * MM;
 const BACK_SIZE: f64 = 9.0;
 /// Between two paragraphs of the back, and from line to line, in sizes of the letters.
 const BACK_GAP: f64 = 0.6;
-const LINE: f64 = 1.15;
+pub const LINE: f64 = 1.15;
 const GAP: f64 = 6.0;
-const COLOUR_BOX: f64 = 16.0;
 const LONGEST_BAR: f64 = 60.0 * MM;
 
 pub fn title(page: &PageSettings) -> String {
@@ -36,9 +35,6 @@ pub fn title(page: &PageSettings) -> String {
 /// The legend explains everything on the map. Its height decides the room left for the map, so it is made first.
 pub struct Legend {
     title_size: f64,
-    /// Whether the glide ratios, and the colours of the lines, are under their title instead of beside it.
-    ratios_under: bool,
-    colours_under: bool,
     paragraphs: Vec<Paragraph>,
     /// In points.
     pub height: f64,
@@ -53,30 +49,17 @@ struct Paragraph {
 impl Legend {
     pub fn new(sheet: &ChartSheet, sites: &[LandingSite], settings: &GlideSettings, page: &PageSettings) -> Self {
         let width = page.legend_width();
-        let title_room = width - bar_km(page.scale) * kilometre(page.scale) - GAP;
-        let ratios: f64 = settings.glide_ratios().iter().map(|&ratio| ratio_width(&ratio_text(page, ratio))).sum();
-        let ratios_under =
-            Font::Bold.width(&altitude_title(settings, page), SIZE) + GAP + ratios + scale_width(page.scale) > width;
-        let colours_under = !page.overlap
-            && Font::Bold.width(&line_title(settings, page), SIZE) + most_colours(sites, settings) > width;
-        let on_back = page.paper.explains_on_back();
-        // What nobody may miss stays beside the map.
-        let texts = if on_back {
-            let back = page.language.texts().back.to_owned();
-            vec![(Font::Bold, warning(page).to_owned()), (Font::Regular, back)]
-        } else {
-            explanations(sheet, sites, settings, page)
-        };
-        let paragraphs: Vec<Paragraph> =
-            texts.into_iter().map(|(font, text)| Paragraph::fitted(font, &text, width)).collect();
-        let rows = 1 + usize::from(ratios_under) + usize::from(!page.overlap) + usize::from(colours_under);
+        let title_room = width - bar_km(page.scale, LONGEST_BAR) * kilometre(page.scale) - GAP;
+        let paragraphs: Vec<Paragraph> = explanations(sheet, sites, settings, page)
+            .into_iter()
+            .map(|(font, text)| Paragraph::fitted(font, &text, width))
+            .collect();
+        let rows = 1 + usize::from(!page.overlap);
         let text: f64 = paragraphs.iter().map(Paragraph::height).sum();
         Self {
             title_size: TITLE_SIZE.min(TITLE_SIZE * title_room / Font::Bold.width(&title(page), TITLE_SIZE)),
-            ratios_under,
-            colours_under,
             paragraphs,
-            height: (ABOVE + rows as f64 * ROW + text + BELOW).max(if on_back { 0.0 } else { LEAST_HEIGHT }),
+            height: (ABOVE + rows as f64 * ROW + text + BELOW).max(LEAST_HEIGHT),
         }
     }
 
@@ -86,42 +69,36 @@ impl Legend {
         layout: &Layout,
         settings: &GlideSettings,
         page: &PageSettings,
-        colours: &LineColours,
+        ruler: Ruler,
     ) {
-        let left = layout.left;
+        let (left, right) = (layout.left, layout.left + page.legend_width());
         let mut y = layout.bottom - ABOVE;
         canvas.fill_colour(BLACK);
         canvas.text(left, y, Font::Bold, self.title_size, &title(page));
-        draw_scale_bar(canvas, left + page.legend_width(), y, page.scale);
+        draw_bar(canvas, right - bar_km(page.scale, LONGEST_BAR) * kilometre(page.scale), y, page.scale, LONGEST_BAR);
+        let scale = scale_text(page.scale, LONGEST_BAR);
+        canvas.text(right - Font::Bold.width(&scale, SIZE), y - 3.5 * MM, Font::Bold, SIZE, &scale);
 
         y -= ROW;
-        let mut x = left;
         let altitude = altitude_title(settings, page);
-        canvas.text(x, y, Font::Bold, SIZE, &altitude);
-        if self.ratios_under {
-            y -= ROW;
-        } else {
-            x += Font::Bold.width(&altitude, SIZE) + GAP;
-        }
+        canvas.text(left, y, Font::Bold, SIZE, &altitude);
+        let mut x = left + Font::Bold.width(&altitude, SIZE) + GAP;
         for &ratio in settings.glide_ratios() {
             let text = ratio_text(page, ratio);
             canvas.fill_colour(ratio_colour(settings, ratio));
             canvas.text(x, y, Font::Bold, SIZE, &text);
-            x += ratio_width(&text);
+            x += Font::Bold.width(&text, SIZE) + 10.0;
         }
 
         canvas.fill_colour(BLACK);
         y -= ROW;
         if !page.overlap {
-            let title = line_title(settings, page);
-            canvas.text(left, y, Font::Bold, SIZE, &title);
-            let mut x = left;
-            if self.colours_under {
-                y -= ROW;
-            } else {
-                x += Font::Bold.width(&title, SIZE) + GAP;
-            }
-            draw_line_colours(canvas, x, y, colours);
+            let title = line_title(settings, page, ruler);
+            let room = page.legend_width() - SAMPLE_WIDTH - GAP;
+            let size = SIZE * (room / Font::Bold.width(&title, SIZE)).min(1.0);
+            canvas.text(left, y, Font::Bold, size, &title);
+            ruler.draw_sample(canvas, left + Font::Bold.width(&title, size) + GAP, y + 0.35 * SIZE);
+            canvas.fill_colour(BLACK);
             y -= ROW;
         }
         for paragraph in &self.paragraphs {
@@ -170,9 +147,17 @@ impl Paragraph {
     }
 }
 
-fn wrapped(font: Font, text: &str, size: f64, width: f64) -> Vec<String> {
-    let mut lines: Vec<String> = Vec::new();
+pub fn wrapped(font: Font, text: &str, size: f64, width: f64) -> Vec<String> {
+    // French has a space before a colon, which still stays with its word.
+    let mut words: Vec<String> = Vec::new();
     for word in text.split(' ') {
+        match words.last_mut() {
+            Some(last) if word == ":" => last.push_str(" :"),
+            _ => words.push(word.to_owned()),
+        }
+    }
+    let mut lines: Vec<String> = Vec::new();
+    for word in words {
         if let Some(line) = lines.last_mut() {
             let longer = format!("{line} {word}");
             if font.width(&longer, size) <= width {
@@ -180,40 +165,24 @@ fn wrapped(font: Font, text: &str, size: f64, width: f64) -> Vec<String> {
                 continue;
             }
         }
-        lines.push(word.to_owned());
+        lines.push(word);
     }
     lines
 }
 
-fn altitude_title(settings: &GlideSettings, page: &PageSettings) -> String {
+pub fn altitude_title(settings: &GlideSettings, page: &PageSettings) -> String {
     fill(page.language.texts().altitude, &[("unit", settings.unit().symbol().into())])
 }
 
-fn line_title(settings: &GlideSettings, page: &PageSettings) -> String {
-    let values = [("unit", settings.unit().symbol().into()), ("ratio", settings.lowest_ratio().into())];
+pub fn line_title(settings: &GlideSettings, page: &PageSettings, ruler: Ruler) -> String {
+    let (step, long) = (ruler.step.to_string().into(), ruler.long_step().to_string().into());
+    let unit = settings.unit().symbol().into();
+    let values = [("unit", unit), ("ratio", settings.line_ratio().into()), ("step", step), ("long", long)];
     fill(page.language.texts().line, &values)
 }
 
-fn ratio_text(page: &PageSettings, ratio: f64) -> String {
+pub fn ratio_text(page: &PageSettings, ratio: f64) -> String {
     format!("{} = {} {}", short(ratio), page.language.texts().ratio, short(ratio))
-}
-
-fn ratio_width(text: &str) -> f64 {
-    Font::Bold.width(text, SIZE) + 10.0
-}
-
-/// The width of the colours of the lines, at most: the lines themselves are only known once the map has its size.
-fn most_colours(sites: &[LandingSite], settings: &GlideSettings) -> f64 {
-    let highest = sites.iter().filter_map(|site| site.elevation_m).fold(0.0, f64::max)
-        + settings.margin_m()
-        + settings.largest_km() * 1000.0 / settings.lowest_ratio();
-    // Twice, because the top of a band is above the altitudes in it.
-    let digits = (2 * printed_altitude(highest, settings.unit())).to_string().len();
-    GAP + LineColours::MOST as f64 * colour_width(&"0".repeat(digits))
-}
-
-fn colour_width(text: &str) -> f64 {
-    COLOUR_BOX + 3.0 + Font::Bold.width(text, SIZE) + 8.0
 }
 
 /// The instructions of the page on the back, with all the explanations.
@@ -249,7 +218,7 @@ pub fn draw_back(sheet: &ChartSheet, sites: &[LandingSite], settings: &GlideSett
     canvas.into_content()
 }
 
-fn warning(page: &PageSettings) -> &'static str {
+pub fn warning(page: &PageSettings) -> &'static str {
     let texts = page.language.texts();
     match (&page.ground, page.airspace()) {
         (_, Some(_)) => texts.warning_with_airspace,
@@ -311,47 +280,29 @@ fn airspace_text(airspace: &Airspace, text: &str) -> String {
     fill(text, &[("allowed", allowed.into()), ("file", airspace.name().into()), ("qnh", airspace.qnh_hpa.into())])
 }
 
-fn draw_line_colours(canvas: &mut Canvas, mut x: f64, y: f64, colours: &LineColours) {
-    canvas.line_colour(BLACK);
-    canvas.line_width(0.6);
-    for (top, colour) in colours.shown() {
-        canvas.fill_colour(colour);
-        canvas.rectangle(x, y - 0.5, COLOUR_BOX, LINE_WIDTH * 2.4, Paint::Both);
-        canvas.fill_colour(BLACK);
-        let text = top.to_string();
-        canvas.text(x + COLOUR_BOX + 3.0, y, Font::Bold, SIZE, &text);
-        x += colour_width(&text);
-    }
-}
-
 /// One kilometre on the page.
-fn kilometre(scale: f64) -> f64 {
+pub fn kilometre(scale: f64) -> f64 {
     1000.0 / (scale * METRES_PER_POINT)
 }
 
-/// How long the bar is on the ground: 10 km, or less where that would take the place of the title.
-fn bar_km(scale: f64) -> f64 {
-    [10.0, 5.0, 2.0].into_iter().find(|km| km * kilometre(scale) <= LONGEST_BAR).unwrap_or(1.0)
+/// How long the bar is on the ground: 10 km, or less where that would be longer than this on the page.
+pub fn bar_km(scale: f64, longest: f64) -> f64 {
+    [10.0, 5.0, 2.0].into_iter().find(|km| km * kilometre(scale) <= longest).unwrap_or(1.0)
 }
 
-fn scale_text(scale: f64) -> String {
-    format!("{} km   1:{}", short(bar_km(scale)), in_thousands(scale))
+pub fn scale_text(scale: f64, longest: f64) -> String {
+    format!("{} km   1:{}", short(bar_km(scale, longest)), in_thousands(scale))
 }
 
-fn scale_width(scale: f64) -> f64 {
-    Font::Bold.width(&scale_text(scale), SIZE)
-}
-
-fn draw_scale_bar(canvas: &mut Canvas, right: f64, y: f64, scale: f64) {
-    let part = bar_km(scale) / 5.0 * kilometre(scale);
+pub fn draw_bar(canvas: &mut Canvas, left: f64, y: f64, scale: f64, longest: f64) {
+    let part = bar_km(scale, longest) / 5.0 * kilometre(scale);
     canvas.line_width(0.6);
     canvas.line_colour(BLACK);
     for number in 0..5 {
         canvas.fill_colour(if number % 2 == 0 { BLACK } else { Colour::WHITE });
-        canvas.rectangle(right - f64::from(5 - number) * part, y, part, 1.5 * MM, Paint::Both);
+        canvas.rectangle(left + f64::from(number) * part, y, part, 1.5 * MM, Paint::Both);
     }
     canvas.fill_colour(BLACK);
-    canvas.text(right - scale_width(scale), y - 3.5 * MM, Font::Bold, SIZE, &scale_text(scale));
 }
 
 /// A whole number with a space between thousands.
@@ -391,6 +342,16 @@ mod tests {
     }
 
     #[test]
+    fn no_line_starts_with_a_colon() {
+        let text = "Sur la ligne : une barre";
+        for width in 20..100 {
+            let lines = wrapped(Font::Regular, text, SIZE, f64::from(width));
+            assert_eq!(lines.join(" "), text);
+            assert!(lines.iter().all(|line| !line.starts_with(':')), "{lines:?}");
+        }
+    }
+
+    #[test]
     fn the_back_holds_any_number_of_files() {
         let page = PageSettings { paper: Paper::A5, ..page() };
         let lowest = |count: usize| {
@@ -416,25 +377,13 @@ mod tests {
     #[test]
     fn the_scale_bar_leaves_room_for_the_title() {
         for (scale, km) in [(500_000.0, 10.0), (250_000.0, 10.0), (125_000.0, 5.0), (50_000.0, 2.0), (10_000.0, 1.0)] {
-            assert_eq!(bar_km(scale), km);
+            assert_eq!(bar_km(scale, LONGEST_BAR), km);
         }
-        let mut page = PageSettings { paper: Paper::A5, landscape: false, scale: 125_000.0, ..page() };
+        let mut page = PageSettings { paper: Paper::A4, landscape: false, scale: 125_000.0, ..page() };
         page.centre.name = "A site with a name that is much longer than the page is wide".to_owned();
         let legend = Legend::new(&sheet(), &[], &settings(), &page);
         let right = Font::Bold.width(&title(&page), legend.title_size);
         assert!(right + 5.0 * kilometre(page.scale) < page.legend_width());
-    }
-
-    #[test]
-    fn a_narrow_page_has_its_colours_and_ratios_on_rows_of_their_own() {
-        let legend = |paper| {
-            let legend = Legend::new(&sheet(), &[], &settings(), &PageSettings { paper, landscape: false, ..page() });
-            (legend.ratios_under, legend.colours_under, legend.height)
-        };
-        let (small, large) = (legend(Paper::A5), legend(Paper::A3));
-        assert_eq!((small.0, small.1, large.0, large.1), (true, true, false, false));
-        // Its explanations are on the back.
-        assert!(small.2 < large.2);
     }
 
     #[test]

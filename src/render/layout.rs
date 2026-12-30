@@ -1,6 +1,6 @@
 use jiff::civil::Date;
 
-use super::labels::Lettering;
+use super::labels::{Lettering, MARK_RADIUS};
 use crate::airspace::Airspace;
 use crate::canvas::MM;
 use crate::charts::{ChartSheet, METRES_PER_POINT};
@@ -125,9 +125,28 @@ pub struct Layout {
     pub projected_per_point: f64,
     projection: Projection,
     centre: (f64, f64),
+    /// What the key covers. No part of the map counts as shown there.
+    pub key: Option<Area>,
+}
+
+/// A rectangle of the page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Area {
+    pub left: f64,
+    pub bottom: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Area {
+    fn touches_disc(&self, (x, y): (f64, f64), radius: f64) -> bool {
+        let nearest = (x.clamp(self.left, self.left + self.width), y.clamp(self.bottom, self.bottom + self.height));
+        (nearest.0 - x).hypot(nearest.1 - y) <= radius
+    }
 }
 
 impl Layout {
+    /// Under the map stays room for a legend of this height.
     pub fn new(page: &PageSettings, sheet: &ChartSheet, legend_height: f64) -> Self {
         let page_size = page.page_size();
         let frame = (page_size.0 - 2.0 * PAGE_MARGIN, page_size.1 - legend_height - 2.0 * PAGE_MARGIN);
@@ -151,7 +170,41 @@ impl Layout {
             projected_per_point,
             centre: sheet.nearest_centre(wanted, half),
             projection,
+            key: None,
         }
+    }
+
+    /// Make room for a key of this size: beside a map smaller than the page, or in the corner that hides the fewest of
+    /// these sites, and never the centre.
+    #[must_use]
+    pub fn with_key(self, (width, height): (f64, f64), centre: &Centre, sites: &[LandingSite]) -> Self {
+        let (right, top) = (self.left + self.width, self.bottom + self.height);
+        let area = |left, bottom| Area { left, bottom, width, height };
+        let key = if self.bottom - height >= PAGE_MARGIN {
+            area(self.left, self.bottom - height)
+        } else if right + width <= self.page_size.0 - PAGE_MARGIN {
+            area(right, top - height)
+        } else {
+            let places: Vec<(f64, f64)> = sites.iter().map(|site| self.from_geographic(site.lon, site.lat)).collect();
+            let centre = self.from_geographic(centre.lon, centre.lat);
+            let hidden = |area: &Area| {
+                let sites = places.iter().filter(|&&place| area.touches_disc(place, MARK_RADIUS)).count();
+                (area.touches_disc(centre, MARK_RADIUS), sites)
+            };
+            let first = area(self.left, self.bottom);
+            let others = [(right - width, self.bottom), (self.left, top - height), (right - width, top - height)];
+            // The first of those that hide the same.
+            others
+                .into_iter()
+                .map(|(left, bottom)| area(left, bottom))
+                .fold(first, |best, other| if hidden(&other) < hidden(&best) { other } else { best })
+        };
+        Self { key: Some(key), ..self }
+    }
+
+    /// Whether a point would be on the map without the key.
+    pub fn hides(&self, point: (f64, f64)) -> bool {
+        self.key.is_some() && !self.contains(point) && Self { key: None, ..self.clone() }.contains(point)
     }
 
     pub fn from_projected(&self, east: f64, north: f64) -> (f64, f64) {
@@ -188,6 +241,7 @@ impl Layout {
             && x <= self.left + self.width - radius
             && self.bottom + radius <= y
             && y <= self.bottom + self.height - radius
+            && !self.key.is_some_and(|key| key.touches_disc((x, y), radius))
     }
 
     /// Page points to kilometres.
@@ -204,6 +258,7 @@ impl Layout {
 pub mod tests {
     use super::*;
     use crate::charts::known_sheets;
+    use crate::sites::SiteKind;
 
     pub fn sheet() -> ChartSheet {
         known_sheets()[0].1.clone()
@@ -250,6 +305,58 @@ pub mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_key_covers_no_site_when_a_corner_is_free() {
+        let page = PageSettings { paper: Paper::A5, ..page() };
+        let plain = Layout::new(&page, &sheet(), 0.0);
+        let (size, (right, top)) = ((180.0, 100.0), (plain.left + plain.width, plain.bottom + plain.height));
+        let site_at = |x: f64, y: f64| {
+            let (lon, lat) = plain.to_geographic(x, y);
+            LandingSite {
+                name: "Nord".to_owned(),
+                code: String::new(),
+                lat,
+                lon,
+                elevation_m: None,
+                kind: SiteKind::Outlanding,
+                description: String::new(),
+                source: String::new(),
+            }
+        };
+        let corners = [
+            (plain.left + 50.0, plain.bottom + 50.0),
+            (right - 50.0, plain.bottom + 50.0),
+            (plain.left + 50.0, top - 50.0),
+            (right - 50.0, top - 50.0),
+        ];
+        for free in 0..4 {
+            let sites: Vec<LandingSite> = (0..4)
+                .filter(|corner| *corner != free)
+                .map(|corner| site_at(corners[corner].0, corners[corner].1))
+                .collect();
+            let layout = plain.clone().with_key(size, &page.centre, &sites);
+            for (corner, &place) in corners.iter().enumerate() {
+                assert_eq!((layout.contains(place), layout.hides(place)), (corner != free, corner == free));
+            }
+        }
+        // The centre is worth more than any number of sites.
+        let near_corner = Centre::from(&site_at(corners[0].0, corners[0].1));
+        let sites: Vec<LandingSite> = (1..4).map(|corner| site_at(corners[corner].0, corners[corner].1)).collect();
+        assert!(plain.clone().with_key(size, &near_corner, &sites).contains(corners[0]));
+    }
+
+    #[test]
+    fn the_key_goes_beside_a_map_smaller_than_the_page() {
+        let page = PageSettings { paper: Paper::A5, ..page() };
+        for (width_pt, height_pt) in [(900.0, 200.0), (200.0, 900.0)] {
+            let layout = Layout::new(&page, &ChartSheet { width_pt, height_pt, ..sheet() }, 0.0);
+            let layout = layout.with_key((180.0, 100.0), &page.centre, &[]);
+            let key = layout.key.unwrap();
+            assert!(key.left >= layout.left + layout.width || key.bottom + key.height <= layout.bottom);
+            assert!(key.bottom >= PAGE_MARGIN && key.left + key.width <= layout.page_size.0 - PAGE_MARGIN);
         }
     }
 

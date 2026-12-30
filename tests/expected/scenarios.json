@@ -25,6 +25,9 @@
       "overlap": false, "terrain": "made-up.xcm", "airspace": "made-up.txt", "paper": "a5", "landscape": false,
       "scale": 125000
     },
+    "split-terrain-line-ratio": {
+      "overlap": false, "whole_area": true, "terrain": "made-up.xcm", "line_ratio_number": 2
+    },
     "english-feet-three-ratios": {
       "language": "en", "feet": true, "glide_ratios": [15, 25, 35], "spacing_km": 0, "radii": ["2,5", "10", "30"],
       "scale": 500000, "overlap": false, "elevations_m": {"Sans altitude (43.3500, 2.0667)": 350}

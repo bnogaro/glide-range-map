@@ -188,6 +188,7 @@ scenarios! {
     split_airspace: "split-airspace",
     split_whole_area: "split-whole-area-a4-portrait",
     split_airspace_a5: "split-airspace-a5-portrait",
+    split_terrain_line_ratio: "split-terrain-line-ratio",
     english_feet_three_ratios: "english-feet-three-ratios",
 }
 
@@ -216,6 +217,70 @@ fn only_a5_has_its_explanations_on_the_back() {
         assert!(text(1).contains("Ne remplace pas la carte officielle en vigueur."));
         assert_eq!(text(1).contains("Explications au dos"), paper == "a5");
     }
+}
+
+/// The terrain can block the glide ratio of the lines in a part of a site's ground, so its altitude would be too low
+/// there. The lowest one is clear in all of it.
+#[test]
+fn the_altitude_for_the_whole_area_is_that_of_the_lowest_glide_ratio() {
+    for number in [1, 2] {
+        let changes = json!({"line_ratio_number": number});
+        let drawing = map(&form("split-terrain-line-ratio", &changes)).drawing.unwrap();
+        let texts: Vec<String> = drawn(&drawing.pdf).texts.into_iter().map(|(text, _)| text).collect();
+        let after: Vec<&[String]> =
+            texts.windows(3).filter(|texts| texts[0].starts_with("toute la zone")).map(|texts| &texts[1..]).collect();
+        assert_ne!(after.len(), 0);
+        for texts in after {
+            assert!(texts[0].starts_with("10: ") && !texts[1].starts_with("20: "), "{texts:?}");
+        }
+    }
+}
+
+/// The legend says which glide ratio the lines are for.
+#[test]
+fn the_lines_are_for_the_first_glide_ratio_until_another_is_chosen() {
+    for (ratios, number, shown) in [
+        (json!([10, 20, null]), 1, "(finesse 10)"),
+        (json!([10, 20, null]), 2, "(finesse 20)"),
+        (json!([20, 10, null]), 1, "(finesse 20)"),
+        // The chosen field is empty.
+        (json!([null, 30, 10]), 1, "(finesse 30)"),
+    ] {
+        let form = form("split", &json!({"glide_ratios": ratios, "line_ratio_number": number}));
+        let texts = drawn(&map(&form).drawing.unwrap().pdf).texts;
+        assert!(texts.iter().any(|(text, _)| text.contains(shown)), "{shown} {texts:?}");
+    }
+}
+
+#[test]
+fn a_site_under_the_text_box_is_named() {
+    // Four sites in the corners of a map around a fifth: one of them must be hidden.
+    let folder = tempfile::tempdir().unwrap();
+    let files = folder.path().join("files");
+    std::fs::create_dir(&files).unwrap();
+    for name in ["blank.pdf", "blank.pdf.position.json"] {
+        std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/library/files").join(name), files.join(name))
+            .unwrap();
+    }
+    let sites = [
+        ("Middle", "4324.383N", "00159.350E"),
+        ("North-west", "4329.400N", "00155.500E"),
+        ("North-east", "4329.400N", "00203.200E"),
+        ("South-west", "4319.400N", "00155.500E"),
+        ("South-east", "4319.400N", "00203.200E"),
+    ]
+    .map(|(name, lat, lon)| format!("\"{name}\",,FR,{lat},{lon},200.0m,2\n"));
+    let sites = format!("name,code,country,lat,lon,elev,style\n{}", sites.concat());
+    std::fs::write(files.join("corners.cup"), sites).unwrap();
+    let changes = json!({"site_files": ["corners.cup"], "paper": "a5", "landscape": false, "scale": 125_000});
+    let outcome = draw(&form("overlap", &changes), &Library::new(folder.path().into()), "2026-12-29".parse().unwrap());
+    let outcome = outcome.unwrap();
+    let hidden: Vec<String> =
+        outcome.warnings.iter().map(ToString::to_string).filter(|text| text.contains("text box")).collect();
+    assert_eq!(hidden, ["South-west: under the text box, so it is not on the map"]);
+    let drawing = outcome.drawing.unwrap();
+    assert_eq!(drawing.in_frame.len(), 4);
+    assert!(!drawn(&drawing.pdf).texts.iter().any(|(text, _)| text.starts_with("South-west")));
 }
 
 fn problem(changes: &Value) -> String {

@@ -30,6 +30,7 @@ fn draws_a_map() {
     for options in [
         &["--centre", "lfmg"][..],
         &["--no-overlap", "--whole-area", "--portrait", "--paper", "a4", "--language", "en", "--scale", "200000"],
+        &["--no-overlap", "--glide", "15", "30", "--line-glide", "30"],
         &["--terrain", &terrain, "--airspace", &airspace, "--allow", "D"],
         &["--letters", "medium", "--letter-size", "6", "--label-background"],
     ] {
@@ -48,6 +49,10 @@ fn a_map_with_a_mistake_is_not_written() {
     let (terrain, airspace) = (kept("made-up.xcm"), kept("made-up.txt"));
     for (options, reason) in [
         (&["--centre", "nowhere"][..], "Error: no site to put at the centre of the map\n"),
+        (
+            &["--no-overlap", "--line-glide", "15"],
+            "Error: the lines cannot be for glide ratio 15: the circles do not have it\n",
+        ),
         (&["--terrain", "gone.xcm"], "Error: gone.xcm: "),
         (&["--letter-size", "40"], "Error: the size of the letters must be between 5 and 12 points\n"),
         (&["--terrain", &terrain, "--airspace", &airspace, "--allow-zone", "NONE"], ": no zone named NONE\n"),
@@ -132,6 +137,7 @@ fn files_that_cannot_be_used_are_errors() {
 fn options_that_do_not_go_together_are_refused() {
     for (options, reason) in [
         (&["--whole-area"][..], "--whole-area only works with --no-overlap"),
+        (&["--line-glide", "20"], "--line-glide only works with --no-overlap"),
         (&["--terrain", "a.xcm"], "--terrain only works with --chart"),
         (&["--chart", "a.pdf", "--airspace", "a.txt"], "--airspace needs --terrain"),
         (&["--paper", "a6"], "invalid value 'a6'"),

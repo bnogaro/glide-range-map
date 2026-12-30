@@ -2,11 +2,13 @@ use std::path::Path;
 
 use rayon::prelude::*;
 
+use super::key::Key;
 use super::labels::{Corners, Label, LabelPlacer, MARK_RADIUS, Row};
 use super::layout::{Layout, PageSettings};
 use super::legend::{Legend, draw_back, title};
-use super::lines::{LineColours, Stretch, draw_marked_points, draw_shared_lines, marked_points, shared_stretches};
+use super::lines::{Stretch, draw_marked_points, marked_points, shared_stretches};
 use super::rings::{CIRCLE_POINTS, Ring, altitudes, draw_circle_labels, rings_of};
+use super::ruler::Ruler;
 use super::{BLACK, CIRCLE_COLOUR, HALO, RATIO_COLOURS};
 use crate::canvas::{Canvas, Colour, Paint};
 use crate::charts::ChartSheet;
@@ -41,6 +43,7 @@ struct Scene<'a> {
     numbers: Vec<Option<usize>>,
     /// Only when the circles do not overlap.
     territories: Option<Territories>,
+    ruler: Ruler,
 }
 
 pub struct Map {
@@ -50,6 +53,13 @@ pub struct Map {
     pub warnings: Vec<Message>,
 }
 
+/// Where the page says how to read the map.
+enum Explained {
+    Under(Legend),
+    /// In a corner of the map, with the rest on the back.
+    Over(Key),
+}
+
 pub fn render_map(request: &MapRequest<'_>) -> Result<Map, Error> {
     let MapRequest { chart, sheet, sites, settings, page } = *request;
     page.check()?;
@@ -57,14 +67,26 @@ pub fn render_map(request: &MapRequest<'_>) -> Result<Map, Error> {
         let values = vec![("count", RATIO_COLOURS.len().into())];
         return Err(Error::new("a map shows at most {count} glide ratios", values));
     }
-    let legend = Legend::new(sheet, sites, settings, page);
-    let layout = Layout::new(page, sheet, legend.height);
+    let ruler = Ruler::new(page.scale, settings);
+    let (legend, layout) = if page.paper.explains_on_back() {
+        let key = Key::new(settings, page, ruler);
+        let layout = Layout::new(page, sheet, 0.0).with_key(key.size, &page.centre, sites);
+        (Explained::Over(key), layout)
+    } else {
+        let legend = Legend::new(sheet, sites, settings, page);
+        let layout = Layout::new(page, sheet, legend.height);
+        (Explained::Under(legend), layout)
+    };
     let mut warnings = Vec::new();
     if !sheet.shows(page.centre.lon, page.centre.lat) {
         warnings.push(Message::plain("the centre is outside the chart: the map shows the part nearest to it"));
     }
     let scene = Scene::new(&layout, sites, settings, page)?;
     let about = |template, site: &LandingSite| Message::new(template, vec![("site", site.name.as_str().into())]);
+    let is_hidden = |site: &&LandingSite| layout.hides(layout.from_geographic(site.lon, site.lat));
+    for site in without_repeats(sites).into_iter().filter(is_hidden) {
+        warnings.push(about("{site}: under the text box, so it is not on the map", site));
+    }
     for site in scene.sites.iter().filter(|site| site.elevation_m.is_none()) {
         warnings.push(about("{site}: elevation unknown, no circles", site));
     }
@@ -75,11 +97,16 @@ pub fn render_map(request: &MapRequest<'_>) -> Result<Map, Error> {
     }
 
     let stretches = scene.territories.as_ref().map_or(Vec::new(), |shared| shared_stretches(&layout, shared, settings));
-    let along = stretches.iter().flat_map(|stretch| stretch.altitudes.iter().copied());
-    let colours = LineColours::covering(along, settings.unit());
     let mut canvas = Canvas::default();
-    warnings.extend(scene.draw(&mut canvas, &stretches, &colours));
-    legend.draw(&mut canvas, &layout, settings, page, &colours);
+    warnings.extend(scene.draw(&mut canvas, &stretches));
+    match &legend {
+        Explained::Under(legend) => legend.draw(&mut canvas, &layout, settings, page, ruler),
+        Explained::Over(key) => {
+            if let Some(area) = layout.key {
+                key.draw(&mut canvas, area, page, ruler);
+            }
+        }
+    }
 
     let back = page.paper.explains_on_back().then(|| draw_back(sheet, sites, settings, page));
 
@@ -138,14 +165,15 @@ impl<'a> Scene<'a> {
                     contenders.push(contender(layout, site, elevation_m, grounds[n].take()));
                 }
             }
-            let shared = Territories::new(contenders, settings.glide_ratios(), settings.largest_km());
+            let shared = Territories::new(contenders, &settings.sharing_ratios(), settings.largest_km());
             // Back to one list: the ground is large, so it is kept once.
             for (ground, number) in grounds.iter_mut().zip(&numbers) {
                 *ground = number.and_then(|number| shared.contender(number).ground.clone());
             }
             territories = Some(shared);
         }
-        Ok(Self { layout, settings, page, sites, grounds, numbers, territories })
+        let ruler = Ruler::new(page.scale, settings);
+        Ok(Self { layout, settings, page, sites, grounds, numbers, territories, ruler })
     }
 
     fn rings(&self) -> Vec<Ring> {
@@ -161,7 +189,7 @@ impl<'a> Scene<'a> {
             .collect()
     }
 
-    fn draw(&self, canvas: &mut Canvas, stretches: &[Stretch], colours: &LineColours) -> Vec<Message> {
+    fn draw(&self, canvas: &mut Canvas, stretches: &[Stretch]) -> Vec<Message> {
         let layout = self.layout;
         let rings = self.rings();
         let (labels, places, warnings) = self.labels(&rings, stretches);
@@ -185,7 +213,7 @@ impl<'a> Scene<'a> {
             }
         }
         canvas.dashes(&[]);
-        draw_shared_lines(canvas, layout, stretches, colours, self.settings.unit());
+        self.ruler.draw(canvas, layout, stretches);
         canvas.restore();
         canvas.append(&labels);
         canvas.restore();
@@ -204,7 +232,7 @@ impl<'a> Scene<'a> {
         let marked = self
             .territories
             .as_ref()
-            .map_or(Vec::new(), |territories| marked_points(layout, territories, stretches, self.settings));
+            .map_or(Vec::new(), |territories| marked_points(layout, territories, stretches, self.settings, self.ruler));
         // A circle has many places for its label, and these points only one.
         for point in &marked {
             placer.take_mark(point.place);
@@ -224,8 +252,20 @@ impl<'a> Scene<'a> {
             }
         }
         // Last, because the circles are needed on every map.
-        draw_marked_points(&mut canvas, &mut placer, &marked, stretches, self.settings);
+        let written = draw_marked_points(&mut canvas, &mut placer, &marked, stretches, self.settings);
+        let without = self.ruler.label_the_others(&mut canvas, &mut placer, stretches, &written, self.settings);
+        self.ruler.number_long_bars(&mut canvas, &mut placer, stretches, self.settings);
+        warnings.extend(without.into_iter().map(|number| self.no_altitude(&stretches[number])));
         (canvas, placer.labels, warnings)
+    }
+
+    fn no_altitude(&self, stretch: &Stretch) -> Message {
+        let [site, other] = stretch.line.sites.map(|wanted| {
+            let n = self.numbers.iter().position(|number| *number == Some(wanted));
+            n.map_or("", |n| self.sites[n].name.as_str())
+        });
+        let values = vec![("site", site.into()), ("other", other.into())];
+        Message::new("{site} and {other}: no room for an altitude on the line between them", values)
     }
 
     fn draw_marks_and_names(&self, canvas: &mut Canvas, placer: &mut LabelPlacer<'_>, rings: &[Ring]) -> Vec<Message> {
@@ -269,7 +309,8 @@ impl<'a> Scene<'a> {
     /// Row of altitudes good for all of a site's ground, when the circle around that ground is not on the map.
     ///
     /// Without them, the last circle drawn would be read for the ground outside it, which is too low.
-    /// The ground is shared at the lowest glide ratio: terrain can block the others in some of it.
+    /// Terrain can block a glide ratio in some of the ground, also that of the lines. The lowest one is clear in all
+    /// of it, because its path is the highest.
     fn whole_area(&self, site: &LandingSite, extent: f64, own: &[&Ring], lowest_only: bool) -> Option<Row> {
         if !self.page.writes_whole_area() {
             return None;

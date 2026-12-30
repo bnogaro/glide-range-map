@@ -279,6 +279,29 @@ fn a_wrong_setting_hides_the_map_until_it_is_corrected() {
 }
 
 #[test]
+fn the_middle_lines_can_be_for_another_glide_ratio() {
+    let mut window = Window::new(&centred());
+    window.wait_for_map();
+    window.open("Circles");
+    let title = "Glide ratio of the middle lines";
+    assert!(!window.has(title));
+    window.click("Separate");
+    assert!(window.has(title));
+    assert_eq!(window.form().line_ratio(), Some(10.0));
+    window.click("20");
+    window.wait_for_map();
+    assert!(window.harness.state().is_ready());
+    assert_eq!(window.form().line_ratio(), Some(20.0));
+    // The choice follows its field.
+    window.fill("Glide ratio 2", "25");
+    assert_eq!(window.form().line_ratio(), Some(25.0));
+    // One glide ratio leaves no choice.
+    window.fill("Glide ratio 2", "");
+    assert!(!window.has(title));
+    assert_eq!(window.form().line_ratio(), Some(10.0));
+}
+
+#[test]
 fn the_wheel_enlarges_the_map_around_the_pointer() {
     let mut window = Window::new(&centred());
     window.wait_for_map();

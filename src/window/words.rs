@@ -146,6 +146,7 @@ const FRENCH: &[(&str, &str)] = &[
     ("Elevation of {name} (m)", "Altitude de {name} (m)"),
     ("Save the PDF…", "Enregistrer le PDF…"),
     ("Print it at 100%, without fitting it to the page.", "Imprimez-le à 100 %, sans l'ajuster à la page."),
+    ("{site}: under the text box, so it is not on the map", "{site} : sous le cadre de texte, donc absent de la carte"),
     (
         "Print on both sides: the explanations are on the back, page 2.",
         "Imprimez en recto verso : les explications sont au dos, page 2.",
@@ -275,6 +276,10 @@ const FRENCH: &[(&str, &str)] = &[
     ("the picture of the map could not be drawn", "l'image de la carte n'a pas pu être dessinée"),
     ("no site to put at the centre of the map", "aucun terrain à mettre au centre de la carte"),
     ("a map shows at most {count} glide ratios", "une carte montre au plus {count} finesses"),
+    (
+        "the lines cannot be for glide ratio {ratio:g}: the circles do not have it",
+        "les lignes ne peuvent pas être pour la finesse {ratio:g} : les cercles ne l'ont pas",
+    ),
     ("the scale must be above zero", "l'échelle doit être supérieure à zéro"),
     ("{name}: unknown map projection", "{name} : projection inconnue"),
     ("You can also drop files on this window.", "Vous pouvez aussi déposer des fichiers sur cette fenêtre."),
@@ -363,6 +368,11 @@ const FRENCH: &[(&str, &str)] = &[
     ("Above the terrain", "Au-dessus du relief"),
     ("Separate", "Séparés"),
     ("They stop at equal altitude.", "Ils s'arrêtent à égale altitude."),
+    (
+        "{site} and {other}: no room for an altitude on the line between them",
+        "{site} et {other} : pas de place pour une altitude sur la ligne entre eux",
+    ),
+    ("Glide ratio of the middle lines", "Finesse des lignes médianes"),
     (
         "Add an airspace file to stop the circles where the glide would enter a zone.",
         "Ajoutez un fichier d'espaces aériens pour arrêter les cercles là où le vol entrerait dans une zone.",

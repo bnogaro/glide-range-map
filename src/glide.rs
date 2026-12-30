@@ -37,6 +37,7 @@ impl Unit {
 pub struct GlideSettings {
     radii_km: Vec<f64>,
     glide_ratios: Vec<f64>,
+    line_ratio: f64,
     margin_m: f64,
     unit: Unit,
 }
@@ -63,7 +64,21 @@ impl GlideSettings {
                 ratios.push(*ratio);
             }
         }
-        Ok(Self { radii_km, glide_ratios: ratios, margin_m, unit })
+        Ok(Self { radii_km, line_ratio: ratios[0], glide_ratios: ratios, margin_m, unit })
+    }
+
+    /// Share the ground between sites at this glide ratio, instead of the first one.
+    ///
+    /// It must be one of the others: the altitudes on the map, and what the terrain allows, are only known for those.
+    pub fn with_line_ratio(self, line_ratio: f64) -> Result<Self, Error> {
+        if !self.glide_ratios.contains(&line_ratio) {
+            let values = vec![("ratio", line_ratio.into())];
+            return Err(Error::new(
+                "the lines cannot be for glide ratio {ratio:g}: the circles do not have it",
+                values,
+            ));
+        }
+        Ok(Self { line_ratio, ..self })
     }
 
     /// From the smallest circle to the largest.
@@ -82,6 +97,20 @@ impl GlideSettings {
     /// In the order of the user, which decides their colours.
     pub fn glide_ratios(&self) -> &[f64] {
         &self.glide_ratios
+    }
+
+    /// The one at which two sites need the same altitude on the line between them.
+    pub fn line_ratio(&self) -> f64 {
+        self.line_ratio
+    }
+
+    /// The glide ratios in the order that decides who a place belongs to: that of the lines, then from the lowest.
+    pub fn sharing_ratios(&self) -> Vec<f64> {
+        let mut others: Vec<f64> =
+            self.glide_ratios.iter().copied().filter(|ratio| *ratio != self.line_ratio).collect();
+        others.sort_by(f64::total_cmp);
+        others.insert(0, self.line_ratio);
+        others
     }
 
     pub fn lowest_ratio(&self) -> f64 {
