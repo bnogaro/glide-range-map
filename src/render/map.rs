@@ -96,7 +96,8 @@ pub fn render_map(request: &MapRequest<'_>) -> Result<Map, Error> {
         warnings.push(about("{site}: the terrain file does not cover all of its circles, so they are cut there", site));
     }
 
-    let stretches = scene.territories.as_ref().map_or(Vec::new(), |shared| shared_stretches(&layout, shared, settings));
+    let lines_of = scene.territories.as_ref().filter(|_| page.draws_lines());
+    let stretches = lines_of.map_or(Vec::new(), |shared| shared_stretches(&layout, shared, settings));
     let mut canvas = Canvas::default();
     warnings.extend(scene.draw(&mut canvas, &stretches));
     match &legend {

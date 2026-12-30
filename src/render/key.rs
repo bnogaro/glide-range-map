@@ -76,7 +76,7 @@ impl Key {
         altitudes.push(ratios);
         parts.push(altitudes);
 
-        if !page.overlap {
+        if page.draws_lines() {
             let mut lines = rows_of(Font::Bold, &line_title(settings, page, ruler), SIZE);
             if lines.last().is_none_or(|last| last.width() + SAMPLE_WIDTH > ROOM) {
                 lines.push(Row::new(Font::Bold, SIZE, Vec::new()));

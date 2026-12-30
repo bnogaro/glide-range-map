@@ -67,6 +67,7 @@ impl From<&LandingSite> for Centre {
 }
 
 #[derive(Clone, Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "each of these is an option of the map")]
 pub struct PageSettings {
     pub centre: Centre,
     pub created: Date,
@@ -78,6 +79,8 @@ pub struct PageSettings {
     pub overlap: bool,
     /// Without overlap, whether to write beside each name the altitude good for all of that site's ground.
     pub whole_area: bool,
+    /// Without overlap, whether to draw the lines where the circles of two sites stop.
+    pub middle_lines: bool,
     pub lettering: Lettering,
     /// Cuts the circles where the terrain blocks the glide.
     pub ground: Option<Ground>,
@@ -104,6 +107,10 @@ impl PageSettings {
 
     pub fn airspace(&self) -> Option<&Airspace> {
         self.ground.as_ref()?.airspace.as_ref()
+    }
+
+    pub fn draws_lines(&self) -> bool {
+        self.middle_lines && !self.overlap
     }
 
     pub fn writes_whole_area(&self) -> bool {
@@ -280,6 +287,7 @@ pub mod tests {
             language: Language::English,
             overlap: false,
             whole_area: false,
+            middle_lines: true,
             lettering: Lettering::default(),
             ground: None,
         }

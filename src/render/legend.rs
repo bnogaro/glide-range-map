@@ -54,7 +54,7 @@ impl Legend {
             .into_iter()
             .map(|(font, text)| Paragraph::fitted(font, &text, width))
             .collect();
-        let rows = 1 + usize::from(!page.overlap);
+        let rows = 1 + usize::from(page.draws_lines());
         let text: f64 = paragraphs.iter().map(Paragraph::height).sum();
         Self {
             title_size: TITLE_SIZE.min(TITLE_SIZE * title_room / Font::Bold.width(&title(page), TITLE_SIZE)),
@@ -92,7 +92,7 @@ impl Legend {
 
         canvas.fill_colour(BLACK);
         y -= ROW;
-        if !page.overlap {
+        if page.draws_lines() {
             let title = line_title(settings, page, ruler);
             let room = page.legend_width() - SAMPLE_WIDTH - GAP;
             let size = SIZE * (room / Font::Bold.width(&title, SIZE)).min(1.0);
@@ -244,7 +244,7 @@ fn explanations(
         reading.push(texts.beyond);
     }
     let mut rows = vec![(Font::Regular, reading.join(" "))];
-    if !page.overlap {
+    if page.draws_lines() {
         rows.push((Font::Regular, texts.switch.to_owned()));
     }
     if let Some(ground) = ground {

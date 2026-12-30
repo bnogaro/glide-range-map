@@ -372,6 +372,8 @@ const FRENCH: &[(&str, &str)] = &[
         "{site} and {other}: no room for an altitude on the line between them",
         "{site} et {other} : pas de place pour une altitude sur la ligne entre eux",
     ),
+    ("Middle lines", "Lignes médianes"),
+    ("Glide ratio where the circles stop", "Finesse pour l'arrêt des cercles"),
     ("Glide ratio of the middle lines", "Finesse des lignes médianes"),
     (
         "Add an airspace file to stop the circles where the glide would enter a zone.",
