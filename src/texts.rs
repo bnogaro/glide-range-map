@@ -43,6 +43,10 @@ pub struct Texts {
     pub beyond: &'static str,
     pub margin: &'static str,
     pub back: &'static str,
+    pub before: &'static str,
+    pub contents: &'static str,
+    pub vac: &'static str,
+    pub vac_first: &'static str,
     pub warning: &'static str,
     pub warning_with_ground: &'static str,
     pub ground: &'static str,
@@ -66,6 +70,11 @@ static FRENCH: Texts = Texts {
     beyond: "Au-delà du dernier cercle visible, il faut plus haut.",
     margin: "Marge de {margin:g} m au-dessus du terrain. Cercles à {radii} km.",
     back: "Explications au dos : à lire avant d'utiliser la carte.",
+    before: "Explications en page 1 : à lire avant d'utiliser la carte.",
+    contents: "Sommaire",
+    vac: "Cartes VAC : SIA, en vigueur du {from:%d/%m/%Y} au {until:%d/%m/%Y}. Consulter les NOTAM et les SUP \
+        AIP avant le vol.",
+    vac_first: "Seule la première carte d'atterrissage de chaque terrain est ici, sans les consignes.",
     warning: "Les cercles ignorent le relief, le vent et les espaces aériens. Ne remplace pas la carte \
         officielle en vigueur.",
     warning_with_ground: "Les cercles ignorent le vent et les espaces aériens. Ne remplace pas la carte officielle en \
@@ -95,6 +104,11 @@ static ENGLISH: Texts = Texts {
     beyond: "Beyond the last visible circle, more altitude is needed.",
     margin: "Margin of {margin:g} m above the field. Circles at {radii} km.",
     back: "Explanations on the back: read them before you use the map.",
+    before: "Explanations on page 1: read them before you use the map.",
+    contents: "Contents",
+    vac: "VAC charts: SIA, in force from {from:%Y-%m-%d} to {until:%Y-%m-%d}. Read the NOTAM and the SUP AIP \
+        before the flight.",
+    vac_first: "Only the first landing chart of each airfield is here, without its instructions.",
     warning: "Circles ignore terrain, wind and airspace. This map does not replace the current official \
         chart.",
     warning_with_ground: "Circles ignore wind and airspace. This map does not replace the current official chart.",

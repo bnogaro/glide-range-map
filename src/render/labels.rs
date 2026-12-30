@@ -233,6 +233,14 @@ impl<'a> LabelPlacer<'a> {
             })
     }
 
+    /// Whether a part of the label would be on the next page.
+    pub fn is_split(&self, label: &Label<'_>) -> bool {
+        let sides = label.corners().map(|(x, _)| x);
+        let (left, right) =
+            (sides.iter().copied().fold(f64::MAX, f64::min), sides.iter().copied().fold(f64::MIN, f64::max));
+        self.layout.crosses_fold(f64::midpoint(left, right), (right - left) / 2.0)
+    }
+
     pub fn take(&mut self, label: &Label<'_>) {
         self.taken.extend(label.discs());
         self.labels.push(label.corners());
@@ -247,6 +255,7 @@ impl<'a> LabelPlacer<'a> {
 mod tests {
     use super::super::BLACK;
     use super::super::layout::tests::{layout, page, sheet};
+    use super::super::layout::{PageSettings, Paper};
     use super::*;
 
     #[test]
@@ -259,5 +268,24 @@ mod tests {
         assert!(!placer.fits(&Label::new(&rows, lettering, (510.0, 400.0)).turned(90.0), None));
         assert!(placer.fits(&Label::new(&rows, lettering, (500.0, 430.0)), None));
         assert!(!placer.fits(&Label::new(&rows, lettering, (layout.left, 430.0)), None));
+    }
+
+    #[test]
+    fn no_label_crosses_the_fold() {
+        let page = PageSettings { paper: Paper::FacingA5, ..page() };
+        let layout = Layout::new(&page, &sheet(), 0.0);
+        let lettering = Lettering::default();
+        let placer = LabelPlacer::new(&layout, lettering);
+        let rows = [vec![("10: 1750".to_owned(), BLACK)]];
+        let (fold, y) = (layout.page_size.0 / 2.0, layout.page_size.1 / 2.0);
+        let half = lettering.widest(&rows) / 2.0;
+        for aside in 0..60 {
+            for side in [-1.0, 1.0] {
+                let label = Label::new(&rows, lettering, (fold + side * f64::from(aside), y));
+                let crosses = f64::from(aside) < half;
+                assert!(!crosses || (placer.is_split(&label) && !placer.fits(&label, None)), "{aside}");
+                assert!(f64::from(aside) < half + 8.0 || placer.fits(&label, None), "{aside}");
+            }
+        }
     }
 }

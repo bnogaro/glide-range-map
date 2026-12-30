@@ -4,7 +4,8 @@ use std::collections::HashMap;
 use std::io::{Cursor, Read};
 use std::sync::Mutex;
 
-use glide_range_map::window::downloads::{Area, Internet, Progress, fetch, read_areas};
+use glide_range_map::internet::{Internet, Progress};
+use glide_range_map::window::downloads::{Area, fetch, read_areas};
 use glide_range_map::window::files::Role;
 
 /// Sites that hold these texts, and the addresses that were read.

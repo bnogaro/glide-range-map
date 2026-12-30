@@ -6,10 +6,12 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use glide_range_map::airspace::read_airspace;
+use glide_range_map::internet::{Progress, Web};
 use glide_range_map::library::Library;
 use glide_range_map::sites::{SiteFile, find_duplicates, read_sites};
 use glide_range_map::terrain::{Area, read_terrain};
-use glide_range_map::window::downloads::{Progress, Web, fetch, read_areas};
+use glide_range_map::vac::{Cycle, read_chart, read_codes};
+use glide_range_map::window::downloads::{fetch, read_areas};
 use glide_range_map::window::files::{Role, add};
 use glide_range_map::window::sources::source;
 
@@ -146,4 +148,17 @@ fn the_files_of_corsica_are_downloaded() {
     }
     // Of Italy too.
     assert!(read_airspace(&files[0].1).unwrap().len() > 2500);
+}
+
+#[test]
+#[ignore = "downloads"]
+fn the_landing_chart_is_found_in_the_files_of_the_sia() {
+    let cycle = Cycle::on(jiff::ZonedDateTime::now().date());
+    let codes = read_codes(&Web, cycle).unwrap();
+    assert!(codes.len() > 350, "{}", codes.len());
+    // Carcassonne has an approach chart before it.
+    for (code, landing) in [("LFMG", 0), ("LFMK", 1)] {
+        assert!(codes.iter().any(|known| known == code));
+        assert_eq!(read_chart(&Web, cycle, code).unwrap().landing, Some(landing), "{code}");
+    }
 }

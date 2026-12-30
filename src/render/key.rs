@@ -1,6 +1,6 @@
 //! The key of a small page: what the colours and lines mean, in a box over a corner of the map.
 
-use super::layout::{Area, PageSettings};
+use super::layout::{Area, PageSettings, Paper};
 use super::legend::{
     LINE, altitude_title, bar_km, draw_bar, kilometre, line_title, ratio_text, scale_text, title, warning, wrapped,
 };
@@ -87,7 +87,9 @@ impl Key {
             parts.push(lines);
         }
         parts.push(rows_of(Font::Bold, warning(page), SIZE));
-        parts.push(rows_of(Font::Regular, page.language.texts().back, SIZE));
+        let texts = page.language.texts();
+        let explained = if page.paper == Paper::FacingA5 { texts.before } else { texts.back };
+        parts.push(rows_of(Font::Regular, explained, SIZE));
         for part in parts.iter_mut().skip(1) {
             part[0].height += GAP;
         }

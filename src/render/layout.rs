@@ -11,9 +11,14 @@ use crate::terrain::Ground;
 use crate::texts::Language;
 
 pub const PAGE_MARGIN: f64 = 8.0 * MM;
+/// Between two facing pages, on each side of the fold. Most printers leave more than 4 mm of the paper white, and what
+/// is lost there would be missing from the map.
+pub const INNER_MARGIN: f64 = 5.0 * MM;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Paper {
+    /// Two A5 pages side by side, each with its own margin on the inside. Only for a booklet.
+    FacingA5,
     A5,
     A4,
     A3,
@@ -31,6 +36,7 @@ impl Paper {
 
     pub fn code(self) -> &'static str {
         match self {
+            Self::FacingA5 => "facing-a5",
             Self::A5 => "a5",
             Self::A4 => "a4",
             Self::A3 => "a3",
@@ -39,12 +45,13 @@ impl Paper {
 
     /// Whether the explanations go on the back, because under the map they would take too much of its place.
     pub fn explains_on_back(self) -> bool {
-        self == Self::A5
+        matches!(self, Self::A5 | Self::FacingA5)
     }
 
     /// The short side and the long one, in points.
     fn sides(self) -> (f64, f64) {
         match self {
+            Self::FacingA5 => (210.0 * MM, 2.0 * (148.0 * MM - INNER_MARGIN)),
             Self::A5 => (148.0 * MM, 210.0 * MM),
             Self::A4 => (210.0 * MM, 297.0 * MM),
             Self::A3 => (297.0 * MM, 420.0 * MM),
@@ -97,7 +104,12 @@ impl PageSettings {
     /// In points.
     pub fn page_size(&self) -> (f64, f64) {
         let (short, long) = self.paper.sides();
-        if self.landscape { (long, short) } else { (short, long) }
+        if self.landscape || self.paper == Paper::FacingA5 { (long, short) } else { (short, long) }
+    }
+
+    /// Of the page with the explanations.
+    pub fn back_size(&self) -> (f64, f64) {
+        if self.paper == Paper::FacingA5 { Paper::A5.sides() } else { self.page_size() }
     }
 
     /// The map can be narrower than the page, and the legend is not.
@@ -134,6 +146,8 @@ pub struct Layout {
     centre: (f64, f64),
     /// What the key covers. No part of the map counts as shown there.
     pub key: Option<Area>,
+    /// Where two facing pages meet. No label crosses it: half of an altitude would be read as another one.
+    fold: Option<f64>,
 }
 
 /// A rectangle of the page.
@@ -178,7 +192,36 @@ impl Layout {
             centre: sheet.nearest_centre(wanted, half),
             projection,
             key: None,
+            fold: (page.paper == Paper::FacingA5).then_some(page_size.0 / 2.0),
         }
+    }
+
+    /// Move the map aside, as little as it takes, so that its centre is not in the fold and that the fold cuts the
+    /// fewest of these sites. Without a fold, nothing changes.
+    #[must_use]
+    pub fn clear_of_fold(self, sheet: &ChartSheet, centre: &Centre, sites: &[LandingSite]) -> Self {
+        const STEP: f64 = 2.0 * MM;
+        const STEPS: i32 = 20;
+        /// From the centre to the fold.
+        const ROOM: f64 = 15.0 * MM;
+        let Some(fold) = self.fold else { return self };
+        let half = (self.width / 2.0 * self.projected_per_point, self.height / 2.0 * self.projected_per_point);
+        let moved = |step: i32| {
+            let aside = f64::from(step) * STEP * self.projected_per_point;
+            Self { centre: sheet.nearest_centre((self.centre.0 + aside, self.centre.1), half), ..self.clone() }
+        };
+        let cuts = |layout: &Self| {
+            let from_fold = |lon, lat| (layout.from_geographic(lon, lat).0 - fold).abs();
+            // The edge of the paper is not exact either.
+            let cut = sites.iter().filter(|site| {
+                let is_in_height = layout.contains((layout.left, layout.from_geographic(site.lon, site.lat).1));
+                is_in_height && from_fold(site.lon, site.lat) < 2.0 * MARK_RADIUS
+            });
+            (from_fold(centre.lon, centre.lat) < ROOM, cut.count())
+        };
+        // The first of those that cut the same, so the least moved.
+        let steps = (0..=STEPS).flat_map(|step| [step, -step]);
+        steps.map(moved).min_by_key(cuts).unwrap_or(self)
     }
 
     /// Make room for a key of this size: beside a map smaller than the page, or in the corner that hides the fewest of
@@ -189,7 +232,9 @@ impl Layout {
         let area = |left, bottom| Area { left, bottom, width, height };
         let key = if self.bottom - height >= PAGE_MARGIN {
             area(self.left, self.bottom - height)
-        } else if right + width <= self.page_size.0 - PAGE_MARGIN {
+        } else if right + width <= self.page_size.0 - PAGE_MARGIN
+            && self.fold.is_none_or(|fold| right >= fold || right + width <= fold)
+        {
             area(right, top - height)
         } else {
             let places: Vec<(f64, f64)> = sites.iter().map(|site| self.from_geographic(site.lon, site.lat)).collect();
@@ -249,6 +294,11 @@ impl Layout {
             && self.bottom + radius <= y
             && y <= self.bottom + self.height - radius
             && !self.key.is_some_and(|key| key.touches_disc((x, y), radius))
+            && !self.crosses_fold(x, radius)
+    }
+
+    pub fn crosses_fold(&self, x: f64, radius: f64) -> bool {
+        self.fold.is_some_and(|fold| (x - fold).abs() < radius)
     }
 
     /// Page points to kilometres.
@@ -354,6 +404,35 @@ pub mod tests {
         let near_corner = Centre::from(&site_at(corners[0].0, corners[0].1));
         let sites: Vec<LandingSite> = (1..4).map(|corner| site_at(corners[corner].0, corners[corner].1)).collect();
         assert!(plain.clone().with_key(size, &near_corner, &sites).contains(corners[0]));
+    }
+
+    #[test]
+    fn the_fold_is_not_at_the_centre_and_cuts_no_site() {
+        let page = PageSettings { paper: Paper::FacingA5, ..page() };
+        let plain = Layout::new(&page, &sheet(), 0.0);
+        let (fold, middle) = (plain.page_size.0 / 2.0, plain.bottom + plain.height / 2.0);
+        assert!(!plain.contains_disc((fold + 3.0, middle), 4.0) && plain.contains_disc((fold + 5.0, middle), 4.0));
+        // Where the fold would be after the shortest move to each side.
+        let aside = |millimetres: f64| {
+            let (lon, lat) = plain.to_geographic(fold + millimetres * MM, middle);
+            Centre { lon, lat, name: String::new() }
+        };
+        let site = |centre: Centre| LandingSite {
+            name: "Nord".to_owned(),
+            code: String::new(),
+            lat: centre.lat,
+            lon: centre.lon,
+            elevation_m: None,
+            kind: SiteKind::Outlanding,
+            description: String::new(),
+            source: String::new(),
+        };
+        let sites = [site(aside(16.0)), site(aside(-16.0))];
+        let layout = plain.clone().clear_of_fold(&sheet(), &page.centre, &sites);
+        let from_fold = |lon, lat| (layout.from_geographic(lon, lat).0 - fold).abs() / MM;
+        assert!((15.0..20.0).contains(&from_fold(page.centre.lon, page.centre.lat)));
+        assert!(sites.iter().all(|site| from_fold(site.lon, site.lat) > 1.9));
+        assert_eq!(layout.page_size, plain.page_size);
     }
 
     #[test]

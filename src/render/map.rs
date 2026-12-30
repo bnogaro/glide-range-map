@@ -1,17 +1,19 @@
 use std::path::Path;
+use std::sync::Arc;
 
 use rayon::prelude::*;
 
 use super::key::Key;
 use super::labels::{Corners, Label, LabelPlacer, MARK_RADIUS, Row};
 use super::layout::{Layout, PageSettings};
-use super::legend::{Legend, draw_back, title};
+use super::legend::{Contents, Legend, draw_back, title};
 use super::lines::{Stretch, draw_marked_points, marked_points, shared_stretches};
 use super::rings::{CIRCLE_POINTS, Ring, altitudes, draw_circle_labels, rings_of};
 use super::ruler::Ruler;
 use super::{BLACK, CIRCLE_COLOUR, HALO, RATIO_COLOURS};
 use crate::canvas::{Canvas, Colour, Paint};
 use crate::charts::ChartSheet;
+use crate::fonts::Font;
 use crate::glide::{Circle, GlideSettings, circles_for};
 use crate::messages::{Error, Message};
 use crate::pdf::{ChartForm, Sheet, write_page};
@@ -60,7 +62,61 @@ enum Explained {
     Over(Key),
 }
 
+/// A map that is not in a file yet.
+pub struct Drawn {
+    pub chart: Arc<ChartForm>,
+    pub title: String,
+    /// The instructions of the page.
+    pub under: String,
+    pub drawing: Vec<u8>,
+    pub font: Font,
+    pub layout: Layout,
+    pub warnings: Vec<Message>,
+}
+
 pub fn render_map(request: &MapRequest<'_>) -> Result<Map, Error> {
+    let Drawn { chart, title, under, drawing, font, layout, warnings } = draw_map(request)?;
+    let back = request.page.paper.explains_on_back().then(|| back_of(request, &Contents::default()));
+    let sheet =
+        Sheet { title: &title, size: layout.page_size, under: &under, drawing: &drawing, font, back: back.as_deref() };
+    let pdf = write_page(&chart, &sheet);
+    Ok(Map { pdf, layout, warnings })
+}
+
+/// The instructions of the page that explains the map.
+pub fn back_of(request: &MapRequest<'_>, contents: &Contents) -> Vec<u8> {
+    draw_back(request.sheet, request.sites, request.settings, request.page, contents)
+}
+
+/// The sites on the map, and those that its key hides.
+pub fn sites_in_frame<'a>(request: &MapRequest<'a>) -> Result<Vec<&'a LandingSite>, Error> {
+    request.page.check()?;
+    let (_, layout) = arrange(request);
+    let is_there = |site: &&LandingSite| {
+        let place = layout.from_geographic(site.lon, site.lat);
+        layout.contains(place) || layout.hides(place)
+    };
+    Ok(without_repeats(request.sites).into_iter().filter(is_there).collect())
+}
+
+fn arrange(request: &MapRequest<'_>) -> (Explained, Layout) {
+    let MapRequest { sheet, sites, settings, page, .. } = *request;
+    if page.paper.explains_on_back() {
+        let key = Key::new(settings, page, Ruler::new(page.scale, settings));
+        let layout = Layout::new(page, sheet, 0.0).clear_of_fold(sheet, &page.centre, sites).with_key(
+            key.size,
+            &page.centre,
+            sites,
+        );
+        (Explained::Over(key), layout)
+    } else {
+        let legend = Legend::new(sheet, sites, settings, page);
+        let layout = Layout::new(page, sheet, legend.height);
+        (Explained::Under(legend), layout)
+    }
+}
+
+pub fn draw_map(request: &MapRequest<'_>) -> Result<Drawn, Error> {
     let MapRequest { chart, sheet, sites, settings, page } = *request;
     page.check()?;
     if settings.glide_ratios().len() > RATIO_COLOURS.len() {
@@ -68,15 +124,7 @@ pub fn render_map(request: &MapRequest<'_>) -> Result<Map, Error> {
         return Err(Error::new("a map shows at most {count} glide ratios", values));
     }
     let ruler = Ruler::new(page.scale, settings);
-    let (legend, layout) = if page.paper.explains_on_back() {
-        let key = Key::new(settings, page, ruler);
-        let layout = Layout::new(page, sheet, 0.0).with_key(key.size, &page.centre, sites);
-        (Explained::Over(key), layout)
-    } else {
-        let legend = Legend::new(sheet, sites, settings, page);
-        let layout = Layout::new(page, sheet, legend.height);
-        (Explained::Under(legend), layout)
-    };
+    let (legend, layout) = arrange(request);
     let mut warnings = Vec::new();
     if !sheet.shows(page.centre.lon, page.centre.lat) {
         warnings.push(Message::plain("the centre is outside the chart: the map shows the part nearest to it"));
@@ -109,19 +157,15 @@ pub fn render_map(request: &MapRequest<'_>) -> Result<Map, Error> {
         }
     }
 
-    let back = page.paper.explains_on_back().then(|| draw_back(sheet, sites, settings, page));
-
-    let form = ChartForm::read(chart, sheet.page)?;
-    let sheet = Sheet {
-        title: &title(page),
-        size: layout.page_size,
-        under: &place_chart(sheet, &layout),
-        drawing: &canvas.into_content(),
+    Ok(Drawn {
+        chart: ChartForm::read(chart, sheet.page)?,
+        title: title(page),
+        under: place_chart(sheet, &layout),
+        drawing: canvas.into_content(),
         font: page.lettering.font(),
-        back: back.as_deref(),
-    };
-    let pdf = write_page(&form, &sheet);
-    Ok(Map { pdf, layout, warnings })
+        layout,
+        warnings,
+    })
 }
 
 /// Instructions that draw the chart where the map needs it.
@@ -367,7 +411,7 @@ fn name_row(site: &LandingSite, settings: &GlideSettings) -> Row {
 fn draw_site_name(canvas: &mut Canvas, placer: &mut LabelPlacer<'_>, place: (f64, f64), rows: &[Row]) -> bool {
     let labels = Label::new(rows, placer.lettering, place).beside(NAME_GAP);
     let free = labels.iter().find(|label| placer.fits(label, Some(place)));
-    let label = free.unwrap_or(&labels[0]);
+    let label = free.or_else(|| labels.iter().find(|label| !placer.is_split(label))).unwrap_or(&labels[0]);
     label.draw(canvas);
     placer.take(label);
     free.is_some()

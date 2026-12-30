@@ -1,15 +1,26 @@
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use glide_range_map::charts::identify_chart;
 use glide_range_map::cli::{Said, run};
+use glide_range_map::internet::Internet;
 use glide_range_map::library::read_placed;
 
 fn kept(name: &str) -> String {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/library/files").join(name).display().to_string()
 }
 
+/// The commands that make no booklet read nothing from it.
+struct Offline;
+
+impl Internet for Offline {
+    fn open(&self, address: &str) -> Result<(Box<dyn Read>, Option<u64>), String> {
+        panic!("{address}")
+    }
+}
+
 fn command(arguments: &[&str]) -> (Said, u8) {
-    run(["glide-range-map"].iter().chain(arguments).map(Into::into), identify_chart)
+    run(["glide-range-map"].iter().chain(arguments).map(Into::into), identify_chart, &Offline)
 }
 
 /// The same, with a made-up chart as the known sheet.
@@ -18,8 +29,11 @@ fn map_command(options: &[&str]) -> (Said, u8, bool) {
     let output = folder.path().join("map.pdf");
     let (sites, chart) = (kept("made-up.cup"), kept("blank.pdf"));
     let always = ["glide-range-map", &sites, "--chart", &chart, "--output", output.to_str().unwrap()];
-    let (said, code) =
-        run(always.iter().chain(options).map(Into::into), |chart, digest| Ok(read_placed(chart, digest).unwrap()));
+    let (said, code) = run(
+        always.iter().chain(options).map(Into::into),
+        |chart, digest| Ok(read_placed(chart, digest).unwrap()),
+        &Offline,
+    );
     let written = std::fs::read(output).is_ok_and(|pdf| pdf.starts_with(b"%PDF-"));
     (said, code, written)
 }

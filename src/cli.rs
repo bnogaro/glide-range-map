@@ -8,9 +8,11 @@ use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser};
 
 use crate::airspace::{ALLOWED, Airspace, GROUPS, read_airspace};
+use crate::booklet::{Booklet, Extras, make_booklet};
 use crate::charts::{ChartSheet, file_digest, identify_chart};
 use crate::glide::{GlideSettings, Unit, circles_for, spaced_radii};
-use crate::messages::{Error, short};
+use crate::internet::{Internet, Web};
+use crate::messages::{Error, Message, short};
 use crate::render::{Centre, LetterWidth, Lettering, Map, MapRequest, PageSettings, Paper, render_map};
 use crate::sites::{LandingSite, add_sites, read_sites};
 use crate::terrain::{CLEARANCE_M, Ground};
@@ -61,6 +63,17 @@ struct MapArguments {
     paper: String,
     #[arg(long)]
     portrait: bool,
+    /// Make a booklet of A5 pages, with the map on one page or over two facing ones, then the VAC chart of each
+    /// airfield on the map, downloaded from the SIA, then the checklists
+    #[arg(long, value_name = "MAP PAGES", value_parser = clap::value_parser!(u8).range(1..=2),
+        conflicts_with_all = ["paper", "portrait"])]
+    booklet: Option<u8>,
+    /// With --booklet, every page of the VAC charts, not only the first landing chart of each airfield
+    #[arg(long, requires = "booklet")]
+    all_vac_pages: bool,
+    /// With --booklet, PDF files to put at its end, without their white margins
+    #[arg(long, num_args = 1.., value_name = "PDF", requires = "booklet")]
+    checklist: Vec<PathBuf>,
     /// For example 250000 [default: the scale of the chart]
     #[arg(long)]
     scale: Option<u32>,
@@ -119,6 +132,8 @@ impl Arguments {
             Some("--no-lines only works with --no-overlap")
         } else if map.line_glide.is_some() && !map.no_overlap {
             Some("--line-glide only works with --no-overlap")
+        } else if map.booklet.is_some() && map.chart.is_none() {
+            Some("--booklet only works with --chart")
         } else if map.terrain.is_some() && map.chart.is_none() {
             Some("--terrain only works with --chart")
         } else if map.airspace.is_some() && map.terrain.is_none() {
@@ -149,7 +164,7 @@ impl Said {
 }
 
 pub fn main() -> ExitCode {
-    let (said, code) = run(std::env::args_os(), identify_chart);
+    let (said, code) = run(std::env::args_os(), identify_chart, &Web);
     print!("{}", said.results);
     eprint!("{}", said.notes);
     ExitCode::from(code)
@@ -159,7 +174,7 @@ pub fn main() -> ExitCode {
 pub type Identify = fn(&Path, &str) -> Result<ChartSheet, Error>;
 
 /// Run the command, and return what it says with its exit code.
-pub fn run(arguments: impl IntoIterator<Item = OsString>, identify: Identify) -> (Said, u8) {
+pub fn run(arguments: impl IntoIterator<Item = OsString>, identify: Identify, internet: &dyn Internet) -> (Said, u8) {
     let mut said = Said::default();
     let arguments = Arguments::try_parse_from(arguments).and_then(|arguments| match arguments.conflict() {
         Some(problem) => Err(Arguments::command().error(ErrorKind::ArgumentConflict, problem)),
@@ -177,7 +192,7 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>, identify: Identify) ->
             return (said, u8::try_from(error.exit_code()).unwrap_or(2));
         }
     };
-    match answer(&arguments, identify, &mut said) {
+    match answer(&arguments, identify, internet, &mut said) {
         Ok(()) => (said, 0),
         Err(error) => {
             said.note(&format!("Error: {error}"));
@@ -186,7 +201,7 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>, identify: Identify) ->
     }
 }
 
-fn answer(arguments: &Arguments, identify: Identify, said: &mut Said) -> Result<(), Error> {
+fn answer(arguments: &Arguments, identify: Identify, internet: &dyn Internet, said: &mut Said) -> Result<(), Error> {
     let radii = spaced_radii(arguments.spacing, arguments.largest)?;
     let unit = if arguments.feet { Unit::Feet } else { Unit::Metres };
     let mut settings = GlideSettings::new(&radii, &arguments.glide, arguments.margin, unit)?;
@@ -199,7 +214,7 @@ fn answer(arguments: &Arguments, identify: Identify, said: &mut Said) -> Result<
     }
     if let Some(chart) = &arguments.map.chart {
         let sheet = identify(chart, &file_digest(chart)?)?;
-        return write_map(&arguments.map, (chart, &sheet), &sites, &settings, said);
+        return write_map(&arguments.map, (chart, &sheet), &sites, &settings, internet, said);
     }
     for site in &sites {
         say_site(site, &settings, said);
@@ -212,6 +227,7 @@ fn write_map(
     (chart, sheet): (&Path, &ChartSheet),
     sites: &[LandingSite],
     settings: &GlideSettings,
+    internet: &dyn Internet,
     said: &mut Said,
 ) -> Result<(), Error> {
     let centre = sites
@@ -226,8 +242,12 @@ fn write_map(
         centre: Centre::from(centre),
         created: jiff::ZonedDateTime::now().date(),
         // The command line has refused anything else.
-        paper: Paper::from_code(&map.paper).unwrap_or(Paper::A3),
-        landscape: !map.portrait,
+        paper: match map.booklet {
+            None => Paper::from_code(&map.paper).unwrap_or(Paper::A3),
+            Some(1) => Paper::A5,
+            Some(_) => Paper::FacingA5,
+        },
+        landscape: !map.portrait && map.booklet.is_none(),
         scale: map.scale.map_or(sheet.scale.round(), f64::from),
         language: Language::from_code(&map.language).unwrap_or(Language::French),
         overlap: !map.no_overlap,
@@ -240,14 +260,28 @@ fn write_map(
         },
         ground,
     };
-    let Map { pdf, warnings, .. } = render_map(&MapRequest { chart, sheet, sites, settings, page: &page })?;
-    std::fs::write(&map.output, pdf).map_err(Error::on(&map.output))?;
-    for warning in warnings {
-        said.note(&format!("Warning: {warning}"));
+    let request = MapRequest { chart, sheet, sites, settings, page: &page };
+    if map.booklet.is_some() {
+        let extras = Extras { all_vac_pages: map.all_vac_pages, checklists: &map.checklist };
+        let Booklet { pdf, pages, warnings } = make_booklet(&request, extras, internet)?;
+        write(&map.output, &pdf, &warnings, said)?;
+        said.result(&format!("{} written, with {pages} pages of A5", map.output.display()));
+        said.result("Print it at 100% on both sides of A5 paper, or as a booklet on A4 paper");
+        return Ok(());
     }
+    let Map { pdf, warnings, .. } = render_map(&request)?;
+    write(&map.output, &pdf, &warnings, said)?;
     said.result(&format!("{} written: print it at 100%, without fitting it to the page", map.output.display()));
     if page.paper.explains_on_back() {
         said.result("Print on both sides: the explanations are on the back, page 2");
+    }
+    Ok(())
+}
+
+fn write(output: &Path, pdf: &[u8], warnings: &[Message], said: &mut Said) -> Result<(), Error> {
+    std::fs::write(output, pdf).map_err(Error::on(output))?;
+    for warning in warnings {
+        said.note(&format!("Warning: {warning}"));
     }
     Ok(())
 }

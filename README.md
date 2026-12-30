@@ -63,7 +63,8 @@ the world from [XCSoar](https://download.xcsoar.org/), [planeur.net](https://git
 and [openAIP](https://www.openaip.net/) (CC BY-NC 4.0). The airspace includes that of
 the countries around, where openAIP has it. The chart is not included, because the SIA
 wants an account. "Where to find it?", beside each kind of file, links to the pages to
-download it by hand. Nothing else in the program uses the internet.
+download it by hand. Nothing else in the program uses the internet, except `--booklet` on
+the command line.
 
 Names and altitudes are written in narrow letters, straight on the chart, with only a thin
 white edge. In the "Map" section, you can choose wider letters, their size, and a white
@@ -184,6 +185,34 @@ the corner of the map that hides the fewest sites, and the explanations are on a
 to print on the back. A site under the box is left out, with a warning.
 
 Print the PDF at 100%, without fitting it to the page, or the scale is wrong.
+
+### Print a booklet for the flight
+
+This is a first version, on the command line only:
+
+```console
+$ cargo run --release -- sites.cup --chart carte_toulouse_edition_02_2026.pdf --centre LFMG --no-overlap \
+    --booklet 2 --checklist cris.pdf tvbcr.pdf --output booklet.pdf
+```
+
+It makes A5 pages, to print on both sides of A5 paper, or on A4 paper with the booklet
+printing of your PDF reader:
+
+1. The map, on one page with its explanations on the back (`--booklet 1`), or over two
+   facing pages with its explanations before them (`--booklet 2`). Between two facing pages, each keeps
+   5 mm of white, because printers and bindings hide what is there. No altitude is written
+   across the fold, and the map moves aside to keep its centre 15 mm away from it.
+2. The first landing chart ("carte VAC") of each airfield on the map, downloaded from the
+   [SIA](https://www.sia.aviation-civile.gouv.fr/) in the version of the day, at its own
+   scale. `--all-vac-pages` adds its other pages, with the instructions of the airfield. Other sites,
+   such as ultralight fields and outlanding fields, have no such chart.
+3. Your checklists, without their white margins and as large as the page allows.
+
+The page with the explanations has the contents, and until when the VAC charts are in force:
+make the booklet again after that. If a chart cannot be downloaded, there is no booklet.
+
+### About the chart
+
 The chart itself is not included here. A chart or edition that has not been
 positioned yet is refused here, because misplaced circles would look right and
 be wrong: place it in the window instead. Leaving out `--site` draws every site of the file on the map.

@@ -24,6 +24,9 @@ const BACK_SIZE: f64 = 9.0;
 /// Between two paragraphs of the back, and from line to line, in sizes of the letters.
 const BACK_GAP: f64 = 0.6;
 pub const LINE: f64 = 1.15;
+/// From row to row of the contents, in sizes of the letters.
+const ENTRY: f64 = 1.5;
+const COLUMN_GAP: f64 = 6.0 * MM;
 const GAP: f64 = 6.0;
 const LONGEST_BAR: f64 = 60.0 * MM;
 
@@ -185,28 +188,50 @@ pub fn ratio_text(page: &PageSettings, ratio: f64) -> String {
     format!("{} = {} {}", short(ratio), page.language.texts().ratio, short(ratio))
 }
 
+/// The other pages of a booklet, for its explanations.
+#[derive(Default)]
+pub struct Contents {
+    /// About the charts of the airfields.
+    pub note: Option<String>,
+    /// What there is, and on which page.
+    pub entries: Vec<(String, usize)>,
+}
+
 /// The instructions of the page on the back, with all the explanations.
-pub fn draw_back(sheet: &ChartSheet, sites: &[LandingSite], settings: &GlideSettings, page: &PageSettings) -> Vec<u8> {
-    let (width, height) = (page.legend_width(), page.page_size().1 - 2.0 * PAGE_MARGIN);
+pub fn draw_back(
+    sheet: &ChartSheet,
+    sites: &[LandingSite],
+    settings: &GlideSettings,
+    page: &PageSettings,
+    contents: &Contents,
+) -> Vec<u8> {
+    let page_size = page.back_size();
+    let (width, height) = (page_size.0 - 2.0 * PAGE_MARGIN, page_size.1 - 2.0 * PAGE_MARGIN);
     let title = title(page);
     let title_size = TITLE_SIZE.min(TITLE_SIZE * width / Font::Bold.width(&title, TITLE_SIZE));
-    let texts = explanations(sheet, sites, settings, page);
+    let mut texts = explanations(sheet, sites, settings, page);
+    texts.extend(contents.note.iter().map(|note| (Font::Bold, note.clone())));
+    let entries = &contents.entries;
+    // In two columns, under their title and an empty row.
+    let rows = if entries.is_empty() { 0 } else { 2 + entries.len().div_ceil(2) };
+    let column = (width - COLUMN_GAP) / 2.0;
     let mut size = BACK_SIZE;
     // A list of many files or zones needs smaller letters to stay on the page.
     let paragraphs = loop {
         let paragraphs: Vec<(Font, Vec<String>)> =
             texts.iter().map(|(font, text)| (*font, wrapped(*font, text, size, width))).collect();
         let lines: usize = paragraphs.iter().map(|(_, lines)| lines.len()).sum();
-        let used = TITLE_SIZE + (LINE * lines as f64 + BACK_GAP * paragraphs.len() as f64) * size;
+        let used = TITLE_SIZE + (LINE * lines as f64 + BACK_GAP * paragraphs.len() as f64 + ENTRY * rows as f64) * size;
         let fits = |(font, lines): &(Font, Vec<String>)| lines.iter().all(|line| font.width(line, size) <= width);
-        if used <= height && paragraphs.iter().all(fits) {
+        let is_short = |(name, number): &(String, usize)| entry_width(name, *number, size) <= column;
+        if used <= height && paragraphs.iter().all(fits) && entries.iter().all(is_short) {
             break paragraphs;
         }
         size *= 0.95;
     };
     let mut canvas = Canvas::default();
     canvas.fill_colour(BLACK);
-    let mut y = page.page_size().1 - PAGE_MARGIN - TITLE_SIZE;
+    let mut y = page_size.1 - PAGE_MARGIN - TITLE_SIZE;
     canvas.text(PAGE_MARGIN, y, Font::Bold, title_size, &title);
     for (font, lines) in paragraphs {
         y -= BACK_GAP * size;
@@ -215,7 +240,23 @@ pub fn draw_back(sheet: &ChartSheet, sites: &[LandingSite], settings: &GlideSett
             canvas.text(PAGE_MARGIN, y, font, size, &line);
         }
     }
+    if rows > 0 {
+        y -= 2.0 * ENTRY * size;
+        canvas.text(PAGE_MARGIN, y, Font::Bold, size, page.language.texts().contents);
+    }
+    for (n, (name, number)) in entries.iter().enumerate() {
+        let (side, row) = (n / (rows - 2), n % (rows - 2));
+        let left = PAGE_MARGIN + side as f64 * (column + COLUMN_GAP);
+        let y = y - ENTRY * size * (row + 1) as f64;
+        let number = number.to_string();
+        canvas.text(left, y, Font::Regular, size, name);
+        canvas.text(left + column - Font::Bold.width(&number, size), y, Font::Bold, size, &number);
+    }
     canvas.into_content()
+}
+
+fn entry_width(name: &str, number: usize, size: f64) -> f64 {
+    Font::Regular.width(name, size) + GAP + Font::Bold.width(&number.to_string(), size)
 }
 
 pub fn warning(page: &PageSettings) -> &'static str {
@@ -366,7 +407,8 @@ mod tests {
                 source: format!("sites number {number}.cup"),
             };
             let sites: Vec<LandingSite> = (0..count).map(site).collect();
-            let back = String::from_utf8(draw_back(&sheet(), &sites, &settings(), &page)).unwrap();
+            let back =
+                String::from_utf8(draw_back(&sheet(), &sites, &settings(), &page, &Contents::default())).unwrap();
             assert!((0..count).all(|number| back.contains(&format!("{number}.cup"))));
             let heights = back.lines().filter_map(|line| line.split_once(" Td")?.0.rsplit(' ').next()?.parse().ok());
             heights.fold(f64::INFINITY, f64::min)

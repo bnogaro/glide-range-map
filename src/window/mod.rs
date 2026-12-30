@@ -27,11 +27,12 @@ use regex::Regex;
 
 use crate::airspace::read_airspace;
 use crate::form::{Form, key};
+use crate::internet::{Internet, Progress, Web};
 use crate::library::Library;
 use crate::messages::{Error, Message, Value};
 use crate::preview::{Outcome, Picture, draw};
 use crate::sites::LandingSite;
-use downloads::{Area, Internet, Progress, Web};
+use downloads::Area;
 use files::{Added, Chart, Dialogs, Role, SystemDialogs};
 use look::Icon;
 use placing::Placing;

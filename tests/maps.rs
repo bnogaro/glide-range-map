@@ -207,7 +207,10 @@ fn only_a5_has_its_explanations_on_the_back() {
         assert_eq!(pages.len(), explains as usize);
         assert_eq!(size(1), size(explains));
         // Each page names what its instructions use.
-        let resources = |page: u32| document.get_page_resources(pages[&page]).unwrap().0.unwrap();
+        let resources = |page: u32| {
+            let resources = document.get_dictionary(pages[&page]).unwrap().get(b"Resources").unwrap();
+            document.dereference(resources).unwrap().1.as_dict().unwrap()
+        };
         assert!(resources(explains).has(b"ExtGState") && resources(explains).has(b"Font"));
         for words in explanations {
             assert!(text(explains).contains(words), "{paper}: {words}");
