@@ -189,7 +189,7 @@ away from the two sites:
 - Black dots give it exactly where they are, at the lowest point of the line and
   at its ends. A dot without room for its altitudes is left out.
 
-With `--line-style ruler`, or "Ruler" in the window, the lines are black instead, with a
+With `--line-style ruler`, or "Ruler" in the window, the lines are grey instead, with a
 bar across them at each round altitude: every 100 m, for example, and a longer one every
 500 m, with its altitude in small letters where there is room. The legend gives the step. Find a black dot, which has its altitude written, and
 count the bars from there: the altitude rises away from the lowest point of the line, and

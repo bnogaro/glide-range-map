@@ -3,8 +3,8 @@
 use super::labels::{Label, LabelPlacer, Lettering, Row};
 use super::layout::Layout;
 use super::lines::{Stretch, draw_dot};
-use super::{BLACK, HALO, ratio_colour};
-use crate::canvas::{Canvas, MM};
+use super::ratio_colour;
+use crate::canvas::{Canvas, Colour, MM};
 use crate::glide::{GlideSettings, Unit};
 use crate::messages::short;
 
@@ -35,7 +35,9 @@ const STEPS: [i64; 4] = [100, 200, 500, 1000];
 const LEAST_SPACING_MM: f64 = 3.0;
 /// One bar in this many is longer.
 const LONG_EVERY: i64 = 5;
-pub const RULER_WIDTH: f64 = 1.5;
+/// Discreet, because the chart matters more.
+const RULER_COLOUR: Colour = Colour::new(0x5C_5C_5C);
+const RULER_WIDTH: f64 = 1.5;
 /// To each side of the line.
 const SHORT_BAR: f64 = 2.8;
 const LONG_BAR: f64 = 5.2;
@@ -200,15 +202,13 @@ impl Ruler {
     }
 }
 
-/// Black, on a light edge that keeps them apart from the chart.
+/// Without a light edge, which would hide more of the chart.
 fn draw_paths(canvas: &mut Canvas, paths: &[Vec<(f64, f64)>]) {
     canvas.round_joins(true);
-    for (colour, width) in [(HALO, RULER_WIDTH + 2.4), (BLACK, RULER_WIDTH)] {
-        canvas.line_colour(colour);
-        canvas.line_width(width);
-        for path in paths {
-            canvas.line(path, false);
-        }
+    canvas.line_colour(RULER_COLOUR);
+    canvas.line_width(RULER_WIDTH);
+    for path in paths {
+        canvas.line(path, false);
     }
     canvas.round_joins(false);
 }
