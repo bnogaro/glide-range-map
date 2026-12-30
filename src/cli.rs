@@ -11,7 +11,7 @@ use crate::airspace::{ALLOWED, Airspace, GROUPS, read_airspace};
 use crate::charts::{ChartSheet, file_digest, identify_chart};
 use crate::glide::{GlideSettings, Unit, circles_for, spaced_radii};
 use crate::messages::{Error, short};
-use crate::render::{Centre, LetterWidth, Lettering, MapRequest, PageSettings, Paper, render_map};
+use crate::render::{Centre, LetterWidth, Lettering, LineStyle, MapRequest, PageSettings, Paper, render_map};
 use crate::sites::{LandingSite, add_sites, read_sites};
 use crate::terrain::{CLEARANCE_M, Ground};
 use crate::texts::Language;
@@ -70,6 +70,10 @@ struct MapArguments {
     /// With --no-overlap, the one of the glide ratios that the lines between sites are for [default: the first]
     #[arg(long, value_name = "GLIDE")]
     line_glide: Option<f64>,
+    /// With --no-overlap, show the altitude along those lines with colours, or with bars across them like a ruler [default:
+    /// colours]
+    #[arg(long, value_parser = LineStyle::ALL.map(LineStyle::code))]
+    line_style: Option<String>,
     /// With --no-overlap, write beside a site the altitude good for all of its ground
     #[arg(long)]
     whole_area: bool,
@@ -113,6 +117,8 @@ impl Arguments {
             Some("--whole-area only works with --no-overlap")
         } else if map.line_glide.is_some() && !map.no_overlap {
             Some("--line-glide only works with --no-overlap")
+        } else if map.line_style.is_some() && !map.no_overlap {
+            Some("--line-style only works with --no-overlap")
         } else if map.terrain.is_some() && map.chart.is_none() {
             Some("--terrain only works with --chart")
         } else if map.airspace.is_some() && map.terrain.is_none() {
@@ -226,6 +232,7 @@ fn write_map(
         language: Language::from_code(&map.language).unwrap_or(Language::French),
         overlap: !map.no_overlap,
         whole_area: map.whole_area,
+        line_style: map.line_style.as_deref().and_then(LineStyle::from_code).unwrap_or(LineStyle::Colours),
         lettering: Lettering {
             width: LetterWidth::from_code(&map.letters).unwrap_or(LetterWidth::Narrow),
             size: map.letter_size,

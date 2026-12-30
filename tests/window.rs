@@ -13,7 +13,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use glide_range_map::form::Form;
 use glide_range_map::geo::Projection;
 use glide_range_map::library::Library;
-use glide_range_map::render::LetterWidth;
+use glide_range_map::render::{LetterWidth, LineStyle};
 use glide_range_map::texts::Language;
 use glide_range_map::window::App;
 use glide_range_map::window::downloads::Internet;
@@ -292,6 +292,10 @@ fn the_middle_lines_can_be_for_another_glide_ratio() {
     window.wait_for_map();
     assert!(window.harness.state().is_ready());
     assert_eq!(window.form().line_ratio(), Some(20.0));
+    window.click("Ruler");
+    window.wait_for_map();
+    assert!(window.harness.state().is_ready());
+    assert_eq!(window.form().line_style, LineStyle::Ruler);
     // The choice follows its field.
     window.fill("Glide ratio 2", "25");
     assert_eq!(window.form().line_ratio(), Some(25.0));

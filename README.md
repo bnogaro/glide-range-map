@@ -189,6 +189,13 @@ away from the two sites:
 - Black dots give it exactly where they are, at the lowest point of the line and
   at its ends. A dot without room for its altitudes is left out.
 
+With `--line-style ruler`, or "Ruler" in the window, the lines are black instead, with a
+bar across them at each round altitude: every 100 m, for example, and a longer one every
+500 m. The legend gives the step. Find a black dot, which has its altitude written, and
+count the bars from there: the altitude rises away from the lowest point of the line, and
+between two bars you need the higher one. The bars are only for the glide ratio of the
+lines. A line without room for any altitude gets a warning.
+
 The lines depend on the glide ratio, so they and their colours are for one of those
 you print: the first, unless you choose another with `--line-glide`, or under "Glide
 ratio of the middle lines" in the window. The circles stop on these lines. For the
@@ -222,7 +229,7 @@ make package       # the download for your system, in dist/
 make release       # opens the pull request of the next version
 ```
 
-`tests/maps.rs` compares ten maps, text by text and line by line, with the
+`tests/maps.rs` compares eleven maps, text by text and line by line, with the
 expected ones. `tests/window.rs` clicks through the window without a screen. All
 their files are made up.
 

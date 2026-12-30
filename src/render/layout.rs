@@ -1,6 +1,7 @@
 use jiff::civil::Date;
 
 use super::labels::Lettering;
+use super::ruler::LineStyle;
 use crate::airspace::Airspace;
 use crate::canvas::MM;
 use crate::charts::{ChartSheet, METRES_PER_POINT};
@@ -71,6 +72,8 @@ pub struct PageSettings {
     pub overlap: bool,
     /// Without overlap, whether to write beside each name the altitude good for all of that site's ground.
     pub whole_area: bool,
+    /// Without overlap, how the lines between sites look.
+    pub line_style: LineStyle,
     pub lettering: Lettering,
     /// Cuts the circles where the terrain blocks the glide.
     pub ground: Option<Ground>,
@@ -212,6 +215,7 @@ pub mod tests {
             language: Language::English,
             overlap: false,
             whole_area: false,
+            line_style: LineStyle::Colours,
             lettering: Lettering::default(),
             ground: None,
         }

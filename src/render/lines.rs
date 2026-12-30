@@ -1,5 +1,6 @@
 use super::labels::{Label, LabelPlacer, Row};
 use super::layout::Layout;
+use super::ruler::Ruler;
 use super::{BLACK, HALO, ratio_colour};
 use crate::canvas::{Canvas, Colour, MM, Paint};
 use crate::glide::{GlideSettings, Unit, printed_altitude};
@@ -83,6 +84,8 @@ pub struct MarkedPoint {
     pub place: (f64, f64),
     /// For each glide ratio that is clear there.
     pub altitudes_m: Vec<(f64, f64)>,
+    /// The numbers of the stretches that it is on.
+    pub stretches: Vec<usize>,
 }
 
 pub fn shared_stretches(layout: &Layout, territories: &Territories, settings: &GlideSettings) -> Vec<Stretch> {
@@ -167,53 +170,70 @@ pub fn draw_shared_lines(
 }
 
 /// The lowest point of each line, and its ends, where it is highest. Lines that meet share one point.
+///
+/// On a ruler, the bars give the altitude at an end, unless there are too many of them to count.
 pub fn marked_points(
     layout: &Layout,
     territories: &Territories,
     stretches: &[Stretch],
     settings: &GlideSettings,
+    ruler: Option<Ruler>,
 ) -> Vec<MarkedPoint> {
-    type Spot<'a> = (&'a Stretch, usize);
+    /// A stretch and one of its points.
+    type Spot = (usize, usize);
     let millimetre = MM * layout.metres_per_point / 1000.0;
-    let mut spots: Vec<Spot<'_>> = Vec::new();
-    let mut ends: Vec<Spot<'_>> = Vec::new();
-    for stretch in stretches {
+    let mut spots: Vec<Spot> = Vec::new();
+    let mut ends: Vec<Spot> = Vec::new();
+    // Not worth a point, but one that is there anyway must be high enough for these lines too.
+    let mut quiet_ends: Vec<Spot> = Vec::new();
+    for (number, stretch) in stretches.iter().enumerate() {
         let last = stretch.points.len() - 1;
         let low = (0..=last).min_by(|&a, &b| stretch.altitudes[a].total_cmp(&stretch.altitudes[b])).unwrap_or(0);
+        if let Some(ruler) = ruler {
+            spots.push((number, low));
+            for end in [0, last].into_iter().filter(|&end| end != low) {
+                let is_far = ruler.is_far(stretch.altitudes[low], stretch.altitudes[end]);
+                if is_far { &mut ends } else { &mut quiet_ends }.push((number, end));
+            }
+            continue;
+        }
         // A line that only rises has its lowest point at the place where it meets others: that one is an end.
         if POINT_SPACING_MM <= low && low + POINT_SPACING_MM <= last {
-            spots.push((stretch, low));
+            spots.push((number, low));
             let rises = |&end: &usize| stretch.altitudes[end] - stretch.altitudes[low] >= LEAST_RISE_M;
-            ends.extend([0, last].into_iter().filter(rises).map(|end| (stretch, end)));
+            ends.extend([0, last].into_iter().filter(rises).map(|end| (number, end)));
         } else {
-            ends.extend([(stretch, 0), (stretch, last)]);
+            ends.extend([(number, 0), (number, last)]);
         }
     }
-    ends.sort_by(|a, b| b.0.altitudes[b.1].total_cmp(&a.0.altitudes[a.1]));
-    spots.extend(ends);
-    let mut groups: Vec<Vec<Spot<'_>>> = Vec::new();
-    for (stretch, index) in spots {
-        let place = stretch.points[index];
+    let altitude = |(number, index): Spot| stretches[number].altitudes[index];
+    let place_of = |(number, index): Spot| stretches[number].points[index];
+    ends.sort_by(|&a, &b| altitude(b).total_cmp(&altitude(a)));
+    let quiet_from = spots.len() + ends.len();
+    let mut groups: Vec<Vec<Spot>> = Vec::new();
+    for (order, spot) in spots.into_iter().chain(ends).chain(quiet_ends).enumerate() {
+        let place = place_of(spot);
         let nearest = groups
             .iter_mut()
-            .map(|group| (apart(group[0].0.points[group[0].1], place) / millimetre, group))
+            .map(|group| (apart(place_of(group[0]), place) / millimetre, group))
             .min_by(|a, b| a.0.total_cmp(&b.0));
         match nearest {
             Some((distance, group)) if distance < POINT_SPACING_MM as f64 => {
                 if distance <= SAME_PLACE_MM {
-                    group.push((stretch, index));
+                    group.push(spot);
                 }
             }
-            _ => groups.push(vec![(stretch, index)]),
+            _ if order >= quiet_from => {}
+            _ => groups.push(vec![spot]),
         }
     }
     groups
         .iter()
         .map(|group| {
             // One point for lines that meet, with altitudes good for all their sites and from all their ends.
-            let places: Vec<Point> = group.iter().map(|(stretch, index)| stretch.points[*index]).collect();
+            let places: Vec<Point> = group.iter().map(|&spot| place_of(spot)).collect();
             let everywhere =
-                || group.iter().flat_map(|(stretch, _)| places.iter().map(|&place| (&stretch.line, place)));
+                || group.iter().flat_map(|(number, _)| places.iter().map(|&place| (&stretches[*number].line, place)));
             let altitudes_m = settings
                 .glide_ratios()
                 .iter()
@@ -227,18 +247,21 @@ pub fn marked_points(
                     (ratio, settings.margin_m() + needed.fold(f64::NEG_INFINITY, f64::max))
                 })
                 .collect();
-            MarkedPoint { place: layout.from_plane(places[0]), altitudes_m }
+            let numbers = group.iter().map(|(number, _)| *number).collect();
+            MarkedPoint { place: layout.from_plane(places[0]), altitudes_m, stretches: numbers }
         })
         .collect()
 }
 
+/// Returns the numbers of the stretches with an altitude written on them.
 pub fn draw_marked_points(
     canvas: &mut Canvas,
     placer: &mut LabelPlacer<'_>,
     points: &[MarkedPoint],
     stretches: &[Stretch],
     settings: &GlideSettings,
-) {
+) -> Vec<usize> {
+    let mut written = Vec::new();
     let layout = placer.layout;
     let along: Vec<(f64, f64)> =
         stretches.iter().flat_map(|stretch| &stretch.points).map(|&point| layout.from_plane(point)).collect();
@@ -261,11 +284,17 @@ pub fn draw_marked_points(
         let Some(best) = best else { continue };
         best.draw(canvas);
         placer.take(&best);
-        canvas.line_colour(Colour::WHITE);
-        canvas.fill_colour(BLACK);
-        canvas.line_width(0.8);
-        canvas.disc(point.place.0, point.place.1, POINT_RADIUS, Paint::Both);
+        draw_dot(canvas, point.place);
+        written.extend(&point.stretches);
     }
+    written
+}
+
+pub fn draw_dot(canvas: &mut Canvas, (x, y): (f64, f64)) {
+    canvas.line_colour(Colour::WHITE);
+    canvas.fill_colour(BLACK);
+    canvas.line_width(0.8);
+    canvas.disc(x, y, POINT_RADIUS, Paint::Both);
 }
 
 #[cfg(test)]
@@ -308,7 +337,7 @@ mod tests {
         let layout = Layout::new(&page(), &sheet());
         let territories = Territories::new(sites.to_vec(), &settings.sharing_ratios(), 20.0);
         let stretches = shared_stretches(&layout, &territories, &settings);
-        let points = marked_points(&layout, &territories, &stretches, &settings);
+        let points = marked_points(&layout, &territories, &stretches, &settings, None);
         assert!(points.len() >= 3, "{points:?}");
         for (number, marked) in points.iter().enumerate() {
             let place = layout.to_plane(marked.place);

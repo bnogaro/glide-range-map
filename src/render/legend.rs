@@ -1,5 +1,6 @@
 use super::layout::{LEGEND_ROW, Layout, PageSettings};
 use super::lines::{LINE_WIDTH, LineColours};
+use super::ruler::{LineStyle, Ruler};
 use super::{BLACK, ratio_colour};
 use crate::airspace::{Airspace, GROUPS};
 use crate::canvas::{Canvas, Colour, MM, Paint};
@@ -17,6 +18,7 @@ pub fn title(page: &PageSettings) -> String {
 }
 
 /// The legend explains everything on the map.
+#[expect(clippy::too_many_arguments, reason = "it explains all that they draw")]
 pub fn draw_legend(
     canvas: &mut Canvas,
     layout: &Layout,
@@ -25,6 +27,7 @@ pub fn draw_legend(
     settings: &GlideSettings,
     page: &PageSettings,
     colours: &LineColours,
+    ruler: Option<Ruler>,
 ) {
     let texts = page.language.texts();
     let (left, top) = (layout.left, layout.bottom - 5.0 * MM);
@@ -48,8 +51,17 @@ pub fn draw_legend(
     canvas.fill_colour(BLACK);
     let mut row = 2.0;
     if !page.overlap {
-        let title = fill(texts.line, &[unit, ("ratio", settings.line_ratio().into())]);
-        draw_line_colours(canvas, left, top - row * LEGEND_ROW, &title, colours);
+        let ratio = ("ratio", settings.line_ratio().into());
+        let y = top - row * LEGEND_ROW;
+        if let Some(ruler) = ruler {
+            let (step, long) = (ruler.step.to_string().into(), ruler.long_step().to_string().into());
+            let title = fill(texts.ruler, &[unit, ratio, ("step", step), ("long", long)]);
+            canvas.text(left, y, Font::Bold, SIZE, &title);
+            ruler.draw_sample(canvas, left + Font::Bold.width(&title, SIZE) + 6.0, y + 0.35 * SIZE);
+            canvas.fill_colour(BLACK);
+        } else {
+            draw_line_colours(canvas, left, y, &fill(texts.line, &[unit, ratio]), colours);
+        }
         row += 1.0;
     }
     for (font, text) in explanations(sheet, sites, settings, page) {
@@ -77,7 +89,11 @@ fn explanations(
     }
     let mut rows = vec![(Font::Regular, reading.join(" "))];
     if !page.overlap {
-        rows.push((Font::Regular, texts.switch.to_owned()));
+        let text = match page.line_style {
+            LineStyle::Colours => texts.switch,
+            LineStyle::Ruler => texts.switch_ruler,
+        };
+        rows.push((Font::Regular, text.to_owned()));
     }
     if let Some(ground) = ground {
         let values = [("clearance", ground.clearance_m.into()), ("file", ground.name().into())];

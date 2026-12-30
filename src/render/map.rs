@@ -7,6 +7,7 @@ use super::layout::{Layout, PageSettings};
 use super::legend::{draw_legend, title};
 use super::lines::{LineColours, Stretch, draw_marked_points, draw_shared_lines, marked_points, shared_stretches};
 use super::rings::{CIRCLE_POINTS, Ring, altitudes, draw_circle_labels, rings_of};
+use super::ruler::{LineStyle, Ruler};
 use super::{BLACK, CIRCLE_COLOUR, HALO, RATIO_COLOURS};
 use crate::canvas::{Canvas, Colour, Paint};
 use crate::charts::ChartSheet;
@@ -41,6 +42,8 @@ struct Scene<'a> {
     numbers: Vec<Option<usize>>,
     /// Only when the circles do not overlap.
     territories: Option<Territories>,
+    /// Only when the lines are drawn as one.
+    ruler: Option<Ruler>,
 }
 
 /// The map as a PDF, and warnings for the user.
@@ -72,7 +75,7 @@ pub fn render_map(request: &MapRequest<'_>) -> Result<(Vec<u8>, Vec<Message>), E
     let colours = LineColours::covering(along, settings.unit());
     let mut canvas = Canvas::default();
     warnings.extend(scene.draw(&mut canvas, &stretches, &colours));
-    draw_legend(&mut canvas, &layout, sheet, sites, settings, page, &colours);
+    draw_legend(&mut canvas, &layout, sheet, sites, settings, page, &colours, scene.ruler);
 
     let form = ChartForm::read(chart, sheet.page)?;
     let sheet = Sheet {
@@ -134,7 +137,8 @@ impl<'a> Scene<'a> {
             }
             territories = Some(shared);
         }
-        Ok(Self { layout, settings, page, sites, grounds, numbers, territories })
+        let ruler = (page.line_style == LineStyle::Ruler).then(|| Ruler::new(layout, settings));
+        Ok(Self { layout, settings, page, sites, grounds, numbers, territories, ruler })
     }
 
     fn rings(&self) -> Vec<Ring> {
@@ -174,7 +178,10 @@ impl<'a> Scene<'a> {
             }
         }
         canvas.dashes(&[]);
-        draw_shared_lines(canvas, layout, stretches, colours, self.settings.unit());
+        match self.ruler {
+            Some(ruler) => ruler.draw(canvas, layout, stretches),
+            None => draw_shared_lines(canvas, layout, stretches, colours, self.settings.unit()),
+        }
         canvas.restore();
         canvas.append(&labels);
         canvas.restore();
@@ -193,7 +200,7 @@ impl<'a> Scene<'a> {
         let marked = self
             .territories
             .as_ref()
-            .map_or(Vec::new(), |territories| marked_points(layout, territories, stretches, self.settings));
+            .map_or(Vec::new(), |territories| marked_points(layout, territories, stretches, self.settings, self.ruler));
         // A circle has many places for its label, and these points only one.
         for point in &marked {
             placer.take_mark(point.place);
@@ -213,8 +220,21 @@ impl<'a> Scene<'a> {
             }
         }
         // Last, because the circles are needed on every map.
-        draw_marked_points(&mut canvas, &mut placer, &marked, stretches, self.settings);
+        let written = draw_marked_points(&mut canvas, &mut placer, &marked, stretches, self.settings);
+        if let Some(ruler) = self.ruler {
+            let without = ruler.label_the_others(&mut canvas, &mut placer, stretches, &written, self.settings);
+            warnings.extend(without.into_iter().map(|number| self.no_altitude(&stretches[number])));
+        }
         (canvas, placer.labels, warnings)
+    }
+
+    fn no_altitude(&self, stretch: &Stretch) -> Message {
+        let [site, other] = stretch.line.sites.map(|wanted| {
+            let n = self.numbers.iter().position(|number| *number == Some(wanted));
+            n.map_or("", |n| self.sites[n].name.as_str())
+        });
+        let values = vec![("site", site.into()), ("other", other.into())];
+        Message::new("{site} and {other}: no room for an altitude on the line between them", values)
     }
 
     fn draw_marks_and_names(&self, canvas: &mut Canvas, placer: &mut LabelPlacer<'_>, rings: &[Ring]) -> Vec<Message> {

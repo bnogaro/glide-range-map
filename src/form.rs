@@ -8,7 +8,7 @@ use crate::charts::ChartSheet;
 use crate::glide::{GlideSettings, Unit, spaced_radii};
 use crate::library::Library;
 use crate::messages::{Error, Message};
-use crate::render::{Centre, LetterWidth, Lettering, PageSettings, Paper};
+use crate::render::{Centre, LetterWidth, Lettering, LineStyle, PageSettings, Paper};
 use crate::sites::{LandingSite, SiteKind, add_sites, read_sites};
 use crate::terrain::{CLEARANCE_M, Ground};
 use crate::texts::Language;
@@ -56,6 +56,7 @@ pub struct Form {
     pub feet: bool,
     pub overlap: bool,
     pub whole_area: bool,
+    pub line_style: LineStyle,
     pub letter_width: LetterWidth,
     /// In points.
     pub letter_size: Option<f64>,
@@ -96,6 +97,7 @@ impl Default for Form {
             feet: false,
             overlap: true,
             whole_area: false,
+            line_style: LineStyle::Colours,
             letter_width: lettering.width,
             letter_size: Some(lettering.size),
             label_background: lettering.background,
@@ -140,6 +142,7 @@ impl Form {
             "feet": self.feet,
             "overlap": self.overlap,
             "whole_area": self.whole_area,
+            "line_style": self.line_style.code(),
             "letter_width": self.letter_width.code(),
             "letter_size": optional(self.letter_size),
             "label_background": self.label_background,
@@ -202,6 +205,7 @@ impl Form {
             "feet" => self.feet = value.as_bool()?,
             "overlap" => self.overlap = value.as_bool()?,
             "whole_area" => self.whole_area = value.as_bool()?,
+            "line_style" => self.line_style = LineStyle::from_code(value.as_str()?)?,
             "letter_width" => self.letter_width = LetterWidth::from_code(value.as_str()?)?,
             "letter_size" => self.letter_size = optional(value)?,
             "label_background" => self.label_background = value.as_bool()?,
@@ -281,6 +285,7 @@ impl Form {
             language: self.language,
             overlap: self.overlap,
             whole_area: self.whole_area && !self.overlap,
+            line_style: self.line_style,
             lettering: Lettering { width: self.letter_width, size, background: self.label_background },
             ground: self.ground(library)?,
         })

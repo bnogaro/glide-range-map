@@ -30,7 +30,7 @@ fn draws_a_map() {
     for options in [
         &["--centre", "lfmg"][..],
         &["--no-overlap", "--whole-area", "--portrait", "--paper", "a4", "--language", "en", "--scale", "200000"],
-        &["--no-overlap", "--glide", "15", "30", "--line-glide", "30"],
+        &["--no-overlap", "--glide", "15", "30", "--line-glide", "30", "--line-style", "ruler"],
         &["--terrain", &terrain, "--airspace", &airspace, "--allow", "D"],
         &["--letters", "medium", "--letter-size", "6", "--label-background"],
     ] {
@@ -135,6 +135,7 @@ fn options_that_do_not_go_together_are_refused() {
     for (options, reason) in [
         (&["--whole-area"][..], "--whole-area only works with --no-overlap"),
         (&["--line-glide", "20"], "--line-glide only works with --no-overlap"),
+        (&["--line-style", "ruler"], "--line-style only works with --no-overlap"),
         (&["--terrain", "a.xcm"], "--terrain only works with --chart"),
         (&["--chart", "a.pdf", "--airspace", "a.txt"], "--airspace needs --terrain"),
         (&["--paper", "a5"], "invalid value 'a5'"),

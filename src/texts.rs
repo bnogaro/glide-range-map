@@ -39,6 +39,8 @@ pub struct Texts {
     pub between: &'static str,
     pub line: &'static str,
     pub switch: &'static str,
+    pub ruler: &'static str,
+    pub switch_ruler: &'static str,
     pub whole: &'static str,
     pub beyond: &'static str,
     pub margin: &'static str,
@@ -61,6 +63,11 @@ static FRENCH: Texts = Texts {
     switch: "Ligne colorée : à cet endroit, l'altitude de la couleur permet de rejoindre l'un ou l'autre des \
         deux terrains. Points noirs : l'altitude à ce point précis, au plus bas et aux bouts de la \
         ligne.",
+    ruler: "Pour changer de terrain, altitude sur la ligne (finesse {ratio:g}) : une barre à chaque multiple \
+        de {step} {unit}, une longue à chaque multiple de {long} {unit}",
+    switch_ruler: "Ligne graduée : l'altitude permet de rejoindre l'un ou l'autre des deux terrains. Depuis un point \
+        noir, compter les barres : elle augmente en s'éloignant du point le plus bas. Entre deux barres, lire la plus \
+        haute.",
     whole: "toute la zone",
     beyond: "Au-delà du dernier cercle visible, il faut plus haut.",
     margin: "Marge de {margin:g} m au-dessus du terrain. Cercles à {radii} km.",
@@ -88,6 +95,10 @@ static ENGLISH: Texts = Texts {
     line: "To change field, altitude in {unit} on the line (glide ratio {ratio:g}), up to:",
     switch: "Coloured line: from there, the altitude of the colour is enough to reach either field. Black \
         dots: the altitude at that very dot, at the lowest point and the ends of the line.",
+    ruler: "To change field, altitude on the line (glide ratio {ratio:g}): a bar at each multiple of \
+        {step} {unit}, a long one at each multiple of {long} {unit}",
+    switch_ruler: "Line with bars: the altitude is enough to reach either field. Count the bars from a black dot: it \
+        rises away from the lowest point. Between two bars, read the higher one.",
     whole: "whole area",
     beyond: "Beyond the last visible circle, more altitude is needed.",
     margin: "Margin of {margin:g} m above the field. Circles at {radii} km.",

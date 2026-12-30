@@ -17,7 +17,7 @@ use super::widgets::{
 use super::{App, Section, words};
 use crate::form::{SCALES, SPACINGS_KM, key, offered_groups};
 use crate::messages::{Message, short};
-use crate::render::{LetterWidth, Paper};
+use crate::render::{LetterWidth, LineStyle, Paper};
 use crate::sites::{LandingSite, METRES_PER_FOOT, SiteKind};
 use crate::texts::Language;
 
@@ -408,6 +408,9 @@ impl App {
             let hint = self.say("They stop at equal altitude.");
             ui.label(RichText::new(hint).small().color(look::SOFT));
             self.line_ratio(ui);
+            title(ui, &self.say("Altitude along the middle lines"));
+            let styles = [(LineStyle::Colours, self.say("Colours")), (LineStyle::Ruler, self.say("Ruler"))];
+            toggle(ui, &mut self.form.line_style, &styles, width);
             let name = self.say("Altitude for the whole area");
             // One altitude for a whole area could be inside blocked airspace in a part of it.
             ui.add_enabled_ui(self.form.airspace.is_empty(), |ui| {

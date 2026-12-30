@@ -188,6 +188,7 @@ scenarios! {
     split_airspace: "split-airspace",
     split_whole_area: "split-whole-area-a4-portrait",
     split_terrain_line_ratio: "split-terrain-line-ratio",
+    split_ruler: "split-ruler",
     english_feet_three_ratios: "english-feet-three-ratios",
 }
 

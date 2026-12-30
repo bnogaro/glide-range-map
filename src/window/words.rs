@@ -363,6 +363,13 @@ const FRENCH: &[(&str, &str)] = &[
     ("Above the terrain", "Au-dessus du relief"),
     ("Separate", "Séparés"),
     ("They stop at equal altitude.", "Ils s'arrêtent à égale altitude."),
+    ("Altitude along the middle lines", "Altitude le long des lignes médianes"),
+    ("Colours", "Couleurs"),
+    ("Ruler", "Règle graduée"),
+    (
+        "{site} and {other}: no room for an altitude on the line between them",
+        "{site} et {other} : pas de place pour une altitude sur la ligne entre eux",
+    ),
     ("Glide ratio of the middle lines", "Finesse des lignes médianes"),
     (
         "Add an airspace file to stop the circles where the glide would enter a zone.",
