@@ -187,5 +187,5 @@ Commit messages follow [Conventional Commits](https://www.conventionalcommits.or
 
 ## Licence
 
-GPL-3.0. The font of the window, [Inter](https://rsms.me/inter/), has its own
+GPL-3.0 or later. The font of the window, [Inter](https://rsms.me/inter/), has its own
 licence, in `assets/Inter-OFL.txt`.
