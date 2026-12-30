@@ -43,7 +43,7 @@ The compiler is the one of `rust-toolchain.toml`. Single test: `cargo test --tes
 - A new chart edition needs its position measured on the graticule and checked against printed airfield symbols before its hash is added. Charts are not stored here.
 - Tests stay offline, except those of `tests/real_files.rs`. Site files carry no licence: download them pinned to a commit, don't store them here.
 - Window: reading files and drawing maps happens in threads, which send an `Event` when they are done. A new text needs its French in `words.rs`, and a test checks it. `tests/window.rs` clicks through the window without a screen.
-- Downloads: a new version in `Cargo.toml` on main is a release (`.github/workflows/release.yml`), so never change it by hand. A dependency with a new licence needs it in `about.toml`, if GPL programs may include it. `glide-range-map-gui --check` opens and closes the window.
+- Downloads: a new version in `Cargo.toml` on main is a release (`.github/workflows/release.yml`), so never change it by hand. The downloads are built only on the pull request of `make release`, for the release, and by hand (`app.yml`): run it on the branch when a change touches how they are made. A dependency with a new licence needs it in `about.toml`, if GPL programs may include it. `glide-range-map-gui --check` opens and closes the window.
 - One known tie: where two points of a line need the same altitude to within a nanometre, the dot of the lowest one can be at either. The altitudes written there are the same.
 - `Cargo.lock` is written by cargo (`cargo add`, `cargo update`), never by hand.
 - GitHub Actions are pinned to a commit SHA, with the version in a comment.

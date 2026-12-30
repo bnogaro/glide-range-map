@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Open a "bump: version X.Y.Z" pull request for the next release (make release). Merging it publishes the release
-# (.github/workflows/release.yml).
+# Open a "bump: version X.Y.Z" pull request for the next release (make release). GitHub tries the downloads on it
+# (.github/workflows/app.yml), and merging it publishes them (release.yml).
 #
 # commitizen works out the version from the commits since the last tag, and updates Cargo.toml, Cargo.lock and
 # CHANGELOG.md. main only takes pull requests, so nothing is tagged here. Needs uv, which runs commitizen, and gh.
@@ -24,4 +24,4 @@ if [ "${1:-}" = --dry-run ]; then
 fi
 git push -u origin "release/v$version"
 gh pr create --base main --title "bump: version $version" \
-  --body "Release v$version. Merging builds the downloads, then publishes them with the tag v$version."
+  --body "Release v$version. The downloads are tried here. Merging builds them again, then publishes them with the tag v$version."

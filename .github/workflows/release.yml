@@ -1,12 +1,12 @@
 name: Release
 
 # When a new version lands on main (a "bump: …" pull request from `make release`), build the downloads and publish
-# them. A version that already has its tag is skipped, so other changes of Cargo.toml do nothing here.
+# them. Other changes of Cargo.toml do nothing here, nor does a version that already has its tag.
 on:
   push:
     branches: [main]
     paths: [Cargo.toml]
-  workflow_dispatch:  # tries a failed release of the current version again
+  workflow_dispatch:  # publishes the current version if it has no tag: the first release, or one that failed
 
 permissions:
   contents: read
@@ -26,16 +26,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0  # tags, to tell a new version from a released one
+          fetch-depth: 0  # the tags and the commit before, to tell a new version from a released one
       - id: version
+        env:
+          BEFORE: ${{ github.event.before }}
         run: |
-          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+          version_in() { sed -n 's/^version = "\(.*\)"$/\1/p' | sed 1q; }
+          version="$(version_in < Cargo.toml)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           if [ "$GITHUB_REF" != refs/heads/main ]; then
             echo "only main is released"
             echo "release=false" >> "$GITHUB_OUTPUT"
           elif git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
             echo "v$version is already released"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_EVENT_NAME" = push ] && [ "$(git show "$BEFORE:Cargo.toml" | version_in)" = "$version" ]; then
+            echo "the version is still $version"
             echo "release=false" >> "$GITHUB_OUTPUT"
           else
             echo "release=true" >> "$GITHUB_OUTPUT"

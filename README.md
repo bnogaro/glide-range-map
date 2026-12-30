@@ -205,8 +205,9 @@ their files are made up.
 `glide-range-map-worker` draws one map for each JSON line that it reads, to
 measure the speed.
 
-Merging the pull request of `make release` publishes the new version: GitHub
-builds the three downloads, opens each window once, and attaches them to a release.
+GitHub builds the three downloads, and opens each window once, only on the pull
+request of `make release`. Merging it publishes them as the new version. To try
+the downloads at another time, run the "App" workflow by hand.
 `make package` needs [cargo-about](https://github.com/EmbarkStudios/cargo-about).
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/).
