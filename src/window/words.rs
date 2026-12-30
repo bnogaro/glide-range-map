@@ -273,6 +273,7 @@ const FRENCH: &[(&str, &str)] = &[
         "something went wrong with these files: please report it",
         "un problème est survenu avec ces fichiers : merci de le signaler",
     ),
+    ("map at 1:{scale}: {warning}", "carte au 1:{scale} : {warning}"),
     ("a page of the booklet could not be read", "une page du livret n'a pas pu être lue"),
     ("a page of the booklet could not be written", "une page du livret n'a pas pu être écrite"),
     ("the SIA's list of VAC charts cannot be read", "la liste des cartes VAC du SIA est illisible"),

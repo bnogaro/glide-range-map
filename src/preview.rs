@@ -81,7 +81,14 @@ pub fn draw(form: &Form, library: &Library, created: Date) -> Result<Outcome, Er
     let centre = form.centre(&sites, &sheet).ok_or_else(|| Error::plain("no site to put at the centre of the map"))?;
     let page = form.page_settings(library, centre.clone(), created)?;
     let drawn: Vec<LandingSite> = sites.iter().filter(|site| form.draws(site)).cloned().collect();
-    let request = MapRequest { chart: &chart, sheet: &sheet, sites: &drawn, settings: &settings, page: &page };
+    let request = MapRequest {
+        chart: &chart,
+        sheet: &sheet,
+        sites: &drawn,
+        settings: &settings,
+        page: &page,
+        explained_on: None,
+    };
     let Map { pdf, layout, warnings: more_warnings } = render_map(&request)?;
     let is_in_frame = |site: &&LandingSite| layout.contains(layout.from_geographic(site.lon, site.lat));
     let in_frame: Vec<LandingSite> = sites.iter().filter(is_in_frame).cloned().collect();

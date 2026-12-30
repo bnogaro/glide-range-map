@@ -137,6 +137,51 @@ fn a_booklet_has_the_map_then_the_landing_chart_then_the_checklists() {
 }
 
 #[test]
+fn a_booklet_can_have_two_maps() {
+    let sia = sia(&[(LIST.0, LIST.1.to_vec()), ("AD-2.LFMG.pdf", pdf((420, 595), &VAC))]);
+    // The pages of each map, the page with the explanations, and the circles of each map.
+    for (booklet_pages, maps, explained) in
+        [("1,1", [vec![1], vec![2]], 3), ("1,2", [vec![1], vec![2, 3]], 4), ("2,1", [vec![2, 3], vec![4]], 1)]
+    {
+        let options = ["--centre", "lfmg", "--booklet", booklet_pages, "--scale", "125000,250000", "--largest", "5,10"];
+        let (said, code, document) = booklet(&options, &sia);
+        assert_eq!(code, 0, "{}", said.notes);
+        let document = document.unwrap();
+        let first = maps.iter().flatten().count() + 2;
+        assert_eq!(document.get_pages().len(), first);
+        for (pages, scale) in maps.iter().zip(["1:125 000", "1:250 000"]) {
+            let texts: Vec<String> = pages.iter().map(|&page| content(&document, page)).collect();
+            // The same number on both maps, for the only chart.
+            assert!(texts.iter().all(|text| text.contains("/Chart Do") && text.contains("(1) Tj")), "{booklet_pages}");
+            assert!(texts.iter().all(|text| text.contains(scale)));
+            assert!(texts.iter().all(|text| text.contains(&format!("Explications en page {explained} "))));
+        }
+        let explanations = content(&document, explained).replace(") Tj", "");
+        assert!(explanations.contains("5 km (1:125 000") || explanations.contains("5 km \\(1:125 000"));
+        assert!(content(&document, first).contains("(1) Tj"));
+    }
+}
+
+#[test]
+fn a_map_over_two_pages_can_be_turned() {
+    let sia = sia(&[(LIST.0, LIST.1.to_vec()), ("AD-2.LFMG.pdf", pdf((420, 595), &VAC))]);
+    let (said, code, document) = booklet(&["--booklet", "1,2", "--scale", "125000,250000", "--portrait"], &sia);
+    assert_eq!(code, 0, "{}", said.notes);
+    let document = document.unwrap();
+    // The small map stays upright. The large one has its top on the left, and its two halves meet at the white inside.
+    assert!(!content(&document, 1).contains("0 1 -1 0 "));
+    let millimetres = |text: &str| text.parse::<f64>().unwrap() / 72.0 * 25.4;
+    for (page, top, bottom) in [(2, 286.0, 143.0), (3, 148.0, 0.0)] {
+        let content = content(&document, page);
+        let moved: Vec<&str> = content.split("0 1 -1 0 ").nth(1).unwrap().split_whitespace().collect();
+        let [across, _, "cm", _, from, wide, high, "re", ..] = moved[..] else { panic!("{moved:?}") };
+        for (found, wanted) in [(across, top), (from, bottom), (wide, 210.0), (high, 143.0)] {
+            assert!((millimetres(found) - wanted).abs() < 0.01, "{found} is not {wanted} mm");
+        }
+    }
+}
+
+#[test]
 fn a_booklet_can_have_every_page_of_the_charts() {
     let sia = sia(&[(LIST.0, LIST.1.to_vec()), ("AD-2.LFMG.pdf", pdf((420, 595), &VAC))]);
     let (said, code, document) = booklet(&["--booklet", "1", "--all-vac-pages"], &sia);
@@ -180,6 +225,10 @@ fn options_of_a_booklet_need_one() {
         &["--booklet", "1", "--portrait"],
         &["--checklist", "list.pdf"],
         &["--all-vac-pages"],
+        &["--booklet", "1,2"],
+        &["--booklet", "1,1,1"],
+        &["--booklet", "1", "--scale", "125000,250000"],
+        &["--spacing", "5,10"],
     ] {
         assert_eq!(booklet(options, &sia(&[])).1, 2, "{options:?}");
     }

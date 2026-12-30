@@ -1,4 +1,4 @@
-//! A booklet of A5 pages for the flight: the map, the charts of its airfields, then the user's own checklists.
+//! A booklet of A5 pages for the flight: one or two maps, the charts of its airfields, then the user's own checklists.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -8,7 +8,7 @@ use rayon::prelude::*;
 use crate::canvas::{Canvas, Colour, MM, number};
 use crate::fonts::Font;
 use crate::internet::Internet;
-use crate::messages::{Error, Message, fill};
+use crate::messages::{Error, Message, Value, fill};
 use crate::pdf::{Binding, Leaf, Pages, bind};
 use crate::preview::{Paper as Preview, Picture};
 use crate::render::{
@@ -26,7 +26,7 @@ const OUTSIDE: f64 = 14.0 * MM;
 /// Paper cut by hand and rounded sizes: no reason to make a chart smaller.
 const TOLERANCE: f64 = 1.02;
 
-/// What a booklet has besides its map.
+/// What a booklet has besides its maps.
 #[derive(Clone, Copy, Debug)]
 pub struct Extras<'a> {
     /// Every page of the charts of an airfield, instead of only its first landing chart.
@@ -79,8 +79,32 @@ impl Kind {
     }
 }
 
+/// Where the explanations go among these maps: whether before them, and on which page.
+///
+/// A map over two pages needs an even one on the left, so one page is before it: the explanations, or a smaller map.
+fn explained(papers: &[Paper]) -> (bool, usize) {
+    let pages: usize = papers.iter().map(|paper| pages_of(*paper)).sum();
+    if papers.first() == Some(&Paper::FacingA5) { (true, 1) } else { (false, pages + 1) }
+}
+
+fn pages_of(paper: Paper) -> usize {
+    if paper == Paper::FacingA5 { 2 } else { 1 }
+}
+
 /// The whole booklet, or an error: never one that lacks a chart without a word.
-pub fn make_booklet(request: &MapRequest<'_>, extras: Extras<'_>, internet: &dyn Internet) -> Result<Booklet, Error> {
+///
+/// Its maps differ only by their size, their scale and their circles.
+pub fn make_booklet(
+    requests: &[MapRequest<'_>],
+    extras: Extras<'_>,
+    internet: &dyn Internet,
+) -> Result<Booklet, Error> {
+    let papers: Vec<Paper> = requests.iter().map(|request| request.page.paper).collect();
+    let (explained_first, explained_on) = explained(&papers);
+    // The back of the only map needs no number to be found.
+    let explained_on = (papers != [Paper::A5]).then_some(explained_on);
+    let requests: Vec<MapRequest<'_>> =
+        requests.iter().map(|request| MapRequest { explained_on, ..*request }).collect();
     // First, because they are the most likely to fail.
     let mut added = Vec::new();
     for (n, path) in extras.checklists.iter().enumerate() {
@@ -90,14 +114,24 @@ pub fn make_booklet(request: &MapRequest<'_>, extras: Extras<'_>, internet: &dyn
             added.push(add(pages, page, (letter(n), title.clone()), Kind::Checklist)?);
         }
     }
-    let Charts { pages: mut charts, numbers, note, warnings: chart_warnings } = charts(request, extras, internet)?;
+    let Charts { pages: mut charts, numbers, note, warnings: chart_warnings } = charts(&requests, extras, internet)?;
     charts.append(&mut added);
     let added = charts;
 
-    let drawn = draw_map(request, &numbers)?;
-    let mut warnings = drawn.warnings.clone();
+    let maps: Vec<Drawn> = requests.iter().map(|request| draw_map(request, &numbers)).collect::<Result<_, _>>()?;
+    let mut warnings = Vec::new();
+    for (request, drawn) in requests.iter().zip(&maps) {
+        warnings.extend(drawn.warnings.iter().map(|warning| {
+            if maps.len() == 1 {
+                return warning.clone();
+            }
+            let scale = Value::Text(format!("{:.0}", request.page.scale));
+            let values = vec![("scale", scale), ("warning", Value::Message(Box::new(warning.clone())))];
+            Message::new("map at 1:{scale}: {warning}", values)
+        }));
+    }
     warnings.extend(chart_warnings);
-    let first = if request.page.paper == Paper::FacingA5 { 4 } else { 3 };
+    let first = 2 + papers.iter().map(|paper| pages_of(*paper)).sum::<usize>();
     // Pages of the same thing follow each other.
     let entries = added
         .chunk_by(|one, other| one.mark == other.mark)
@@ -107,8 +141,8 @@ pub fn make_booklet(request: &MapRequest<'_>, extras: Extras<'_>, internet: &dyn
             colour: pages[0].kind.colour(),
         })
         .collect();
-    let back = back_of(request, &Contents { note, entries });
-    let pdf = write(&drawn, request.page.paper, &back, &added, first)
+    let back = back_of(&requests, &Contents { note, entries });
+    let pdf = write(&maps, &papers, (&back, explained_first), &added, first)
         .ok_or_else(|| Error::plain("a page of the booklet could not be written"))?;
     Ok(Booklet { pdf, pages: first - 1 + added.len(), warnings })
 }
@@ -135,16 +169,19 @@ struct Charts {
     warnings: Vec<Message>,
 }
 
-fn charts(request: &MapRequest<'_>, extras: Extras<'_>, internet: &dyn Internet) -> Result<Charts, Error> {
-    let mut sites = sites_in_frame(request)?;
+fn charts(requests: &[MapRequest<'_>], extras: Extras<'_>, internet: &dyn Internet) -> Result<Charts, Error> {
+    let mut sites = Vec::new();
+    for request in requests {
+        sites.extend(sites_in_frame(request)?);
+    }
     sites.retain(|site| code_of(site).is_some());
     sites.sort_by(|one, other| one.code.cmp(&other.code));
     sites.dedup_by(|one, other| code_of(one) == code_of(other));
     let mut charts = Charts { pages: Vec::new(), numbers: Vec::new(), note: None, warnings: Vec::new() };
-    if sites.is_empty() {
+    let Some(page) = requests.first().map(|request| request.page).filter(|_| !sites.is_empty()) else {
         return Ok(charts);
-    }
-    let cycle = Cycle::on(request.page.created);
+    };
+    let cycle = Cycle::on(page.created);
     let codes = read_codes(internet, cycle)?;
     let (there, without): (Vec<_>, Vec<_>) =
         sites.into_iter().partition(|site| code_of(site).is_some_and(|code| codes.iter().any(|known| known == code)));
@@ -174,7 +211,7 @@ fn charts(request: &MapRequest<'_>, extras: Extras<'_>, internet: &dyn Internet)
         charts.numbers.push((site.code.clone(), number));
     }
     if !charts.pages.is_empty() {
-        let texts = request.page.language.texts();
+        let texts = page.language.texts();
         let force = fill(texts.vac, &[("from", cycle.from.into()), ("until", cycle.until.into())]);
         let only = (!extras.all_vac_pages).then_some(texts.vac_first);
         charts.note = Some([Some(force.as_str()), only].into_iter().flatten().collect::<Vec<_>>().join(" "));
@@ -182,28 +219,58 @@ fn charts(request: &MapRequest<'_>, extras: Extras<'_>, internet: &dyn Internet)
     Ok(charts)
 }
 
-fn write(drawn: &Drawn, paper: Paper, back: &[u8], added: &[Added], first: usize) -> Option<Vec<u8>> {
-    // A map over two pages is written once, and each page shows its half.
-    let half = drawn.layout.page_size.0 / 2.0;
-    let left = window(0.0, half);
-    let right = format!("1 0 0 1 {} 0 cm {}", number(INNER_MARGIN - half), window(half, half));
-    let pages: Vec<Vec<u8>> = added.iter().enumerate().map(|(n, page)| place(page, n, first + n)).collect();
-    let mut streams: Vec<&[u8]> = vec![drawn.under.as_bytes(), &drawn.drawing, back, left.as_bytes(), right.as_bytes()];
-    streams.extend(pages.iter().map(Vec::as_slice));
-    let mut leaves =
-        if paper == Paper::FacingA5 { vec![vec![2], vec![3, 0, 1], vec![4, 0, 1]] } else { vec![vec![0, 1], vec![2]] };
-    leaves.extend((5..streams.len()).map(|stream| vec![stream]));
+fn write(
+    maps: &[Drawn],
+    papers: &[Paper],
+    (back, explained_first): (&[u8], bool),
+    added: &[Added],
+    first: usize,
+) -> Option<Vec<u8>> {
+    let mut streams = vec![back.to_vec()];
+    let mut leaves = Vec::new();
+    for (drawn, paper) in maps.iter().zip(papers) {
+        let map = streams.len();
+        streams.extend([drawn.under.clone().into_bytes(), drawn.drawing.clone()]);
+        if *paper == Paper::FacingA5 {
+            // The map is written once, and each page shows its half.
+            streams.extend(halves(drawn.layout.page_size).map(String::into_bytes));
+            leaves.extend([vec![map + 2, map, map + 1], vec![map + 3, map, map + 1]]);
+        } else {
+            leaves.push(vec![map, map + 1]);
+        }
+    }
+    leaves.insert(if explained_first { 0 } else { leaves.len() }, vec![0]);
+    for (n, page) in added.iter().enumerate() {
+        leaves.push(vec![streams.len()]);
+        streams.push(place(page, n, first + n));
+    }
+    // They are all of the same chart, with the same letters.
+    let drawn = maps.first()?;
     let leaves: Vec<Leaf> = leaves.into_iter().map(|streams| Leaf { size: PAGE, streams }).collect();
     let files: Vec<&[u8]> = added.iter().map(|page| page.file.as_slice()).collect();
+    let streams: Vec<&[u8]> = streams.iter().map(Vec::as_slice).collect();
     bind(
         &drawn.chart,
         &Binding { title: &drawn.title, font: drawn.font, added: &files, streams: &streams, leaves: &leaves },
     )
 }
 
-/// Instructions that hide what is beside this part of the map.
-fn window(left: f64, width: f64) -> String {
-    format!("{} 0 {} {} re W n\n", number(left), number(width), number(PAGE.1))
+/// Instructions that put the first half of a map on the left page and hide the rest, and those for the right page.
+///
+/// A map higher than wide is turned: its top is on the left, so the booklet is turned to the right to read it.
+fn halves((width, height): (f64, f64)) -> [String; 2] {
+    let half = width.max(height) / 2.0;
+    let page = |matrix: String, left: f64, bottom: f64| {
+        let (across, up) = if width > height { (half, height) } else { (width, half) };
+        format!("{matrix} cm {} {} {} {} re W n\n", number(left), number(bottom), number(across), number(up))
+    };
+    if width > height {
+        let right = format!("1 0 0 1 {} 0", number(INNER_MARGIN - half));
+        [page("1 0 0 1 0 0".to_owned(), 0.0, 0.0), page(right, half, 0.0)]
+    } else {
+        let turned = |top: f64| format!("0 1 -1 0 {} 0", number(top));
+        [page(turned(height), 0.0, half), page(turned(INNER_MARGIN + half), 0.0, 0.0)]
+    }
 }
 
 /// Instructions that draw an added page, with its number or letter on the outside of the booklet.

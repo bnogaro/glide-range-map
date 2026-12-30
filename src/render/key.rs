@@ -1,6 +1,6 @@
 //! The key of a small page: what the colours and lines mean, in a box over a corner of the map.
 
-use super::layout::{Area, PageSettings, Paper};
+use super::layout::{Area, PageSettings};
 use super::legend::{
     LINE, altitude_title, bar_km, draw_bar, kilometre, line_title, ratio_text, scale_text, title, warning, wrapped,
 };
@@ -9,6 +9,7 @@ use super::{BLACK, ratio_colour};
 use crate::canvas::{Canvas, Colour, MM, Paint};
 use crate::fonts::Font;
 use crate::glide::GlideSettings;
+use crate::messages::fill;
 
 const WIDTH: f64 = 66.0 * MM;
 const PADDING: f64 = 2.0 * MM;
@@ -59,7 +60,8 @@ fn rows_of(font: Font, text: &str, size: f64) -> Vec<Row> {
 }
 
 impl Key {
-    pub fn new(settings: &GlideSettings, page: &PageSettings, ruler: Ruler) -> Self {
+    /// The explanations are on this page of a booklet, or else on the back.
+    pub fn new(settings: &GlideSettings, page: &PageSettings, ruler: Ruler, explained_on: Option<usize>) -> Self {
         let mut parts = vec![rows_of(Font::Bold, &title(page), TITLE_SIZE)];
         let scale = Row::new(Font::Bold, SIZE, vec![(scale_text(page.scale, LONGEST_BAR), BLACK)]);
         parts.push(vec![Row { bar: true, ..scale }]);
@@ -88,8 +90,9 @@ impl Key {
         }
         parts.push(rows_of(Font::Bold, warning(page), SIZE));
         let texts = page.language.texts();
-        let explained = if page.paper == Paper::FacingA5 { texts.before } else { texts.back };
-        parts.push(rows_of(Font::Regular, explained, SIZE));
+        let explained = explained_on
+            .map_or(texts.back.to_owned(), |number| fill(texts.before, &[("page", number.to_string().into())]));
+        parts.push(rows_of(Font::Regular, &explained, SIZE));
         for part in parts.iter_mut().skip(1) {
             part[0].height += GAP;
         }
@@ -143,7 +146,7 @@ mod tests {
         ] {
             let mut page = PageSettings { scale, language, ..page() };
             name.clone_into(&mut page.centre.name);
-            let key = Key::new(&settings, &page, Ruler::new(scale, &settings));
+            let key = Key::new(&settings, &page, Ruler::new(scale, &settings), None);
             for row in &key.rows {
                 let bar = if row.bar { bar_km(scale, LONGEST_BAR) * kilometre(scale) + ASIDE } else { 0.0 };
                 let sample = if row.sample { SAMPLE_WIDTH + ASIDE } else { 0.0 };

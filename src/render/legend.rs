@@ -56,7 +56,7 @@ impl Legend {
     pub fn new(sheet: &ChartSheet, sites: &[LandingSite], settings: &GlideSettings, page: &PageSettings) -> Self {
         let width = page.legend_width();
         let title_room = width - bar_km(page.scale, LONGEST_BAR) * kilometre(page.scale) - GAP;
-        let paragraphs: Vec<Paragraph> = explanations(sheet, sites, settings, page)
+        let paragraphs: Vec<Paragraph> = explanations(sheet, sites, (settings, page), &[])
             .into_iter()
             .map(|(font, text)| Paragraph::fitted(font, &text, width))
             .collect();
@@ -213,19 +213,22 @@ impl Entry {
     }
 }
 
-/// The instructions of the page on the back, with all the explanations.
+/// How one of the maps of a booklet is drawn.
+pub type Drawing<'a> = (&'a GlideSettings, &'a PageSettings);
+
+/// The instructions of the page with all the explanations of a map, and of the others in its booklet.
 pub fn draw_back(
     sheet: &ChartSheet,
     sites: &[LandingSite],
-    settings: &GlideSettings,
-    page: &PageSettings,
+    (settings, page): Drawing<'_>,
+    others: &[Drawing<'_>],
     contents: &Contents,
 ) -> Vec<u8> {
     let page_size = page.back_size();
     let (width, height) = (page_size.0 - 2.0 * PAGE_MARGIN, page_size.1 - 2.0 * PAGE_MARGIN);
     let title = title(page);
     let title_size = TITLE_SIZE.min(TITLE_SIZE * width / Font::Bold.width(&title, TITLE_SIZE));
-    let mut texts = explanations(sheet, sites, settings, page);
+    let mut texts = explanations(sheet, sites, (settings, page), others);
     texts.extend(contents.note.iter().map(|note| (Font::Bold, note.clone())));
     let entries = &contents.entries;
     // In two columns, under their title and an empty row.
@@ -283,14 +286,24 @@ pub fn warning(page: &PageSettings) -> &'static str {
 fn explanations(
     sheet: &ChartSheet,
     sites: &[LandingSite],
-    settings: &GlideSettings,
-    page: &PageSettings,
+    (settings, page): Drawing<'_>,
+    others: &[Drawing<'_>],
 ) -> Vec<(Font, String)> {
     let texts = page.language.texts();
     let (ground, airspace) = (page.ground.as_ref(), page.airspace());
 
-    let radii: Vec<String> = settings.radii_km().iter().map(|&radius| short(radius)).collect();
-    let margin = fill(texts.margin, &[("margin", settings.margin_m().into()), ("radii", radii.join(", ").into())]);
+    let radii_of = |settings: &GlideSettings| {
+        let radii: Vec<String> = settings.radii_km().iter().map(|&radius| short(radius)).collect();
+        format!("{} km", radii.join(", "))
+    };
+    let radii = if others.iter().all(|(other, _)| other.radii_km() == settings.radii_km()) {
+        radii_of(settings)
+    } else {
+        let of_map =
+            |(settings, page): &Drawing<'_>| format!("{} (1:{})", radii_of(settings), in_thousands(page.scale));
+        std::iter::once(&(settings, page)).chain(others).map(of_map).collect::<Vec<_>>().join(" / ")
+    };
+    let margin = fill(texts.margin, &[("margin", settings.margin_m().into()), ("radii", radii.into())]);
     let mut reading = vec![margin.as_str(), texts.between];
     // Ground can be left outside the last circle that shows, and its altitude is too low there.
     if !page.overlap && !page.writes_whole_area() {
@@ -419,8 +432,8 @@ mod tests {
                 source: format!("sites number {number}.cup"),
             };
             let sites: Vec<LandingSite> = (0..count).map(site).collect();
-            let back =
-                String::from_utf8(draw_back(&sheet(), &sites, &settings(), &page, &Contents::default())).unwrap();
+            let back = String::from_utf8(draw_back(&sheet(), &sites, (&settings(), &page), &[], &Contents::default()))
+                .unwrap();
             assert!((0..count).all(|number| back.contains(&format!("{number}.cup"))));
             let heights = back.lines().filter_map(|line| line.split_once(" Td")?.0.rsplit(' ').next()?.parse().ok());
             heights.fold(f64::INFINITY, f64::min)

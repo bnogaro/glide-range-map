@@ -68,9 +68,9 @@ static FRENCH: Texts = Texts {
         bas : compter les barres. Entre deux barres, lire la plus haute.",
     whole: "toute la zone",
     beyond: "Au-delà du dernier cercle visible, il faut plus haut.",
-    margin: "Marge de {margin:g} m au-dessus du terrain. Cercles à {radii} km.",
+    margin: "Marge de {margin:g} m au-dessus du terrain. Cercles à {radii}.",
     back: "Explications au dos : à lire avant d'utiliser la carte.",
-    before: "Explications en page 1 : à lire avant d'utiliser la carte.",
+    before: "Explications en page {page} : à lire avant d'utiliser la carte.",
     contents: "Sommaire",
     vac: "Cartes VAC : SIA, en vigueur du {from:%d/%m/%Y} au {until:%d/%m/%Y}. Sur la carte, le numéro devant \
         un terrain est celui de sa carte VAC. Consulter les NOTAM et les SUP AIP avant le vol.",
@@ -102,9 +102,9 @@ static ENGLISH: Texts = Texts {
         Between two bars, read the higher one.",
     whole: "whole area",
     beyond: "Beyond the last visible circle, more altitude is needed.",
-    margin: "Margin of {margin:g} m above the field. Circles at {radii} km.",
+    margin: "Margin of {margin:g} m above the field. Circles at {radii}.",
     back: "Explanations on the back: read them before you use the map.",
-    before: "Explanations on page 1: read them before you use the map.",
+    before: "Explanations on page {page}: read them before you use the map.",
     contents: "Contents",
     vac: "VAC charts: SIA, in force from {from:%Y-%m-%d} to {until:%Y-%m-%d}. On the map, the number before \
         an airfield is that of its VAC chart. Read the NOTAM and the SUP AIP before the flight.",

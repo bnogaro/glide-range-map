@@ -201,13 +201,26 @@ printing of your PDF reader:
 1. The map, on one page with its explanations on the back (`--booklet 1`), or over two
    facing pages with its explanations before them (`--booklet 2`). Between two facing pages, each keeps
    5 mm of white, because printers and bindings hide what is there. No altitude is written
-   across the fold, and the map moves aside to keep its centre 15 mm away from it.
+   across the fold, and the map moves aside to keep its centre 15 mm away from it. With
+   `--portrait`, the map over two pages is higher than wide: turn the booklet to the right to read it.
 2. The first landing chart ("carte VAC") of each airfield on the map, downloaded from the
    [SIA](https://www.sia.aviation-civile.gouv.fr/) in the version of the day, at its own
    scale. `--all-vac-pages` adds its other pages, with the instructions of the airfield. Other sites,
    such as ultralight fields and outlanding fields, have no such chart. The charts are numbered
    from 1, and the map has the same number before the name of the airfield.
 3. Your checklists, without their white margins and as large as the page allows, with letters from A.
+
+A booklet can have two maps at different scales, for example one page for local flights
+and two facing pages for cross-country ones. `--spacing` and `--largest` can also have one value for
+each map:
+
+```console
+$ cargo run --release -- sites.cup --chart carte_toulouse_edition_02_2026.pdf --centre LFMG --no-overlap \
+    --booklet 1,2 --scale 125000,500000 --spacing 5,10 --largest 10,40 --output booklet.pdf
+```
+
+A small map is then the first page, and the explanations come after the large one. An airfield has
+the same VAC number on both maps.
 
 The page with the explanations has the contents, and until when the VAC charts are in force:
 make the booklet again after that. If a chart cannot be downloaded, there is no booklet.

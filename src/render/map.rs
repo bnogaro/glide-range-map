@@ -32,6 +32,8 @@ pub struct MapRequest<'a> {
     pub sites: &'a [LandingSite],
     pub settings: &'a GlideSettings,
     pub page: &'a PageSettings,
+    /// The page of a booklet that explains the map. Without a booklet, it is the back of the map.
+    pub explained_on: Option<usize>,
 }
 
 /// What is known about the sites in the frame. Each one goes by its position in the lists.
@@ -78,16 +80,19 @@ pub struct Drawn {
 
 pub fn render_map(request: &MapRequest<'_>) -> Result<Map, Error> {
     let Drawn { chart, title, under, drawing, font, layout, warnings } = draw_map(request, &[])?;
-    let back = request.page.paper.explains_on_back().then(|| back_of(request, &Contents::default()));
+    let back =
+        request.page.paper.explains_on_back().then(|| back_of(std::slice::from_ref(request), &Contents::default()));
     let sheet =
         Sheet { title: &title, size: layout.page_size, under: &under, drawing: &drawing, font, back: back.as_deref() };
     let pdf = write_page(&chart, &sheet);
     Ok(Map { pdf, layout, warnings })
 }
 
-/// The instructions of the page that explains the map.
-pub fn back_of(request: &MapRequest<'_>, contents: &Contents) -> Vec<u8> {
-    draw_back(request.sheet, request.sites, request.settings, request.page, contents)
+/// The instructions of the page that explains these maps, which differ only by their scale and their circles.
+pub fn back_of(requests: &[MapRequest<'_>], contents: &Contents) -> Vec<u8> {
+    let Some(first) = requests.first() else { return Vec::new() };
+    let maps: Vec<_> = requests.iter().map(|request| (request.settings, request.page)).collect();
+    draw_back(first.sheet, first.sites, (first.settings, first.page), &maps[1..], contents)
 }
 
 /// The sites on the map, and those that its key hides.
@@ -104,7 +109,7 @@ pub fn sites_in_frame<'a>(request: &MapRequest<'a>) -> Result<Vec<&'a LandingSit
 fn arrange(request: &MapRequest<'_>) -> (Explained, Layout) {
     let MapRequest { sheet, sites, settings, page, .. } = *request;
     if page.paper.explains_on_back() {
-        let key = Key::new(settings, page, Ruler::new(page.scale, settings));
+        let key = Key::new(settings, page, Ruler::new(page.scale, settings), request.explained_on);
         let layout = Layout::new(page, sheet, 0.0).clear_of_fold(sheet, &page.centre, sites).with_key(
             key.size,
             &page.centre,
@@ -120,7 +125,7 @@ fn arrange(request: &MapRequest<'_>) -> (Explained, Layout) {
 
 /// A site whose code is among these has the number of its chart before its name.
 pub fn draw_map(request: &MapRequest<'_>, charts: &[(String, String)]) -> Result<Drawn, Error> {
-    let MapRequest { chart, sheet, sites, settings, page } = *request;
+    let MapRequest { chart, sheet, sites, settings, page, .. } = *request;
     page.check()?;
     if settings.glide_ratios().len() > RATIO_COLOURS.len() {
         let values = vec![("count", RATIO_COLOURS.len().into())];
