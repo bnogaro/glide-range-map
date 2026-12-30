@@ -1,6 +1,6 @@
 //! Lines between sites drawn like a ruler: bars across them at round altitudes, instead of colours.
 
-use super::labels::{Label, LabelPlacer, Row};
+use super::labels::{Label, LabelPlacer, Lettering, Row};
 use super::layout::Layout;
 use super::lines::{Stretch, draw_dot};
 use super::{BLACK, HALO, ratio_colour};
@@ -40,6 +40,9 @@ pub const RULER_WIDTH: f64 = 1.5;
 const SHORT_BAR: f64 = 2.8;
 const LONG_BAR: f64 = 5.2;
 const LABEL_GAP: f64 = 7.0;
+/// Of the altitudes at the long bars, compared with the other letters.
+const SMALL: f64 = 0.65;
+const NUMBER_GAP: f64 = 1.0;
 
 /// The altitude between two bars, in the printed unit.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -105,8 +108,12 @@ impl Ruler {
         draw_paths(canvas, &paths);
     }
 
+    fn is_long(self, bar: &Bar) -> bool {
+        bar.altitude % self.long_step() == 0
+    }
+
     fn across(self, bar: &Bar) -> Vec<(f64, f64)> {
-        let half = if bar.altitude % self.long_step() == 0 { LONG_BAR } else { SHORT_BAR };
+        let half = if self.is_long(bar) { LONG_BAR } else { SHORT_BAR };
         let (x, y) = (-bar.along.1 * half, bar.along.0 * half);
         vec![(bar.place.0 - x, bar.place.1 - y), (bar.place.0 + x, bar.place.1 + y)]
     }
@@ -154,6 +161,43 @@ impl Ruler {
         }
         without
     }
+
+    /// Write the altitude in small at one end of each long bar. Without room, the bar can still be counted.
+    pub fn number_long_bars(
+        self,
+        canvas: &mut Canvas,
+        placer: &mut LabelPlacer<'_>,
+        stretches: &[Stretch],
+        settings: &GlideSettings,
+    ) {
+        let lettering = Lettering { size: SMALL * placer.lettering.size, ..placer.lettering };
+        let colour = ratio_colour(settings, settings.line_ratio());
+        let lines: Vec<(f64, f64)> = stretches
+            .iter()
+            .flat_map(|stretch| &stretch.points)
+            .map(|&point| placer.layout.from_plane(point))
+            .collect();
+        for stretch in stretches {
+            for bar in self.bars(placer.layout, stretch).iter().filter(|bar| self.is_long(bar)) {
+                let rows: [Row; 1] = [vec![(bar.altitude.to_string(), colour)]];
+                let (across, up) = (-bar.along.1, bar.along.0);
+                // From the bar to the middle of the text, which stays level.
+                let half = lettering.widest(&rows) / 2.0 * across.abs() + lettering.size / 2.0 * up.abs();
+                let away = LONG_BAR + NUMBER_GAP + half;
+                let found = [away, -away].into_iter().find_map(|away| {
+                    let place = (bar.place.0 + away * across, bar.place.1 + away * up);
+                    let label = Label::new(&rows, lettering, place);
+                    // Lines stop at a label, and this one must not cut a ruler.
+                    let is_free = placer.fits(&label, None) && !lines.iter().any(|&point| label.hides(point));
+                    is_free.then_some(label)
+                });
+                if let Some(label) = found {
+                    label.draw(canvas);
+                    placer.take(&label);
+                }
+            }
+        }
+    }
 }
 
 /// Black, on a light edge that keeps them apart from the chart.
@@ -171,7 +215,6 @@ fn draw_paths(canvas: &mut Canvas, paths: &[Vec<(f64, f64)>]) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::labels::Lettering;
     use super::super::layout::tests::{page, sheet};
     use super::super::lines::{marked_points, shared_stretches};
     use super::*;
@@ -212,6 +255,22 @@ mod tests {
                 assert_eq!(bars.len() as i64, crossed);
             }
         }
+    }
+
+    #[test]
+    fn long_bars_have_their_altitude_where_there_is_room() {
+        let layout = Layout::new(&page(), &sheet());
+        let settings = settings(Unit::Metres);
+        let ruler = Ruler::new(&layout, &settings);
+        let stretches = shared_stretches(&layout, &territories(&settings), &settings);
+        let long: usize = stretches
+            .iter()
+            .map(|stretch| ruler.bars(&layout, stretch).iter().filter(|bar| bar.altitude % 500 == 0).count())
+            .sum();
+        assert!(long > 3);
+        let mut placer = LabelPlacer::new(&layout, Lettering::default());
+        ruler.number_long_bars(&mut Canvas::default(), &mut placer, &stretches, &settings);
+        assert_eq!(placer.labels.len(), long);
     }
 
     #[test]

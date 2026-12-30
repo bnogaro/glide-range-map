@@ -191,7 +191,7 @@ away from the two sites:
 
 With `--line-style ruler`, or "Ruler" in the window, the lines are black instead, with a
 bar across them at each round altitude: every 100 m, for example, and a longer one every
-500 m. The legend gives the step. Find a black dot, which has its altitude written, and
+500 m, with its altitude in small letters where there is room. The legend gives the step. Find a black dot, which has its altitude written, and
 count the bars from there: the altitude rises away from the lowest point of the line, and
 between two bars you need the higher one. The bars are only for the glide ratio of the
 lines. A line without room for any altitude gets a warning.

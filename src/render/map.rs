@@ -223,6 +223,7 @@ impl<'a> Scene<'a> {
         let written = draw_marked_points(&mut canvas, &mut placer, &marked, stretches, self.settings);
         if let Some(ruler) = self.ruler {
             let without = ruler.label_the_others(&mut canvas, &mut placer, stretches, &written, self.settings);
+            ruler.number_long_bars(&mut canvas, &mut placer, stretches, self.settings);
             warnings.extend(without.into_iter().map(|number| self.no_altitude(&stretches[number])));
         }
         (canvas, placer.labels, warnings)
