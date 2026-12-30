@@ -20,9 +20,11 @@ jobs:
       fail-fast: false  # a failure on one system says nothing about the others
       matrix:
         # not the latest Ubuntu: a program built on it does not start on older Linux systems
-        os: [windows-latest, macos-latest, ubuntu-22.04]
+        # An Intel Mac: GitHub is short of the others, and drops a job that waits 15 minutes for one. The app is made for
+        # both processors, but only the Intel half is opened here.
+        os: [windows-latest, macos-26-intel, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 90  # the Intel Mac takes over half an hour, for the tool of the licences and two processors
     defaults:
       run:
         shell: bash
