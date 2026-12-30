@@ -27,7 +27,8 @@ rfd = "0.18"
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.11"
 # Only to turn on drawing with several threads in the version that hayro uses.
-vello_cpu = { version = "0.5", features = ["multithreading"] }
+# Change it with hayro only: any other version turns nothing on.
+vello_cpu = { version = "0.4", features = ["multithreading"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 # Direct3D, for a computer whose graphics driver has no OpenGL 2, and for remote desktops.
