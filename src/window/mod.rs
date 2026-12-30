@@ -33,6 +33,13 @@ use look::Icon;
 use placing::Placing;
 use widgets::{Typed, Zoomed, cross, icon_button};
 
+/// In the order they are tried. Only OpenGL draws a map smaller than it is without losing its small print, but some
+/// Windows computers do not have it.
+const RENDERERS: &[eframe::Renderer] = &[
+    eframe::Renderer::Glow,
+    #[cfg(windows)]
+    eframe::Renderer::Wgpu,
+];
 const SETTLE_S: f64 = 0.6;
 
 /// What a thread has to tell the window.
@@ -93,24 +100,67 @@ pub struct App {
     drawn: Option<Form>,
 }
 
+/// `--check` opens the window with nothing in it and closes it again: whether a download works on this computer.
 pub fn main() -> ExitCode {
-    let Some(library) = Library::of_user() else {
-        eprintln!("Error: no folder to keep the files in");
-        return ExitCode::FAILURE;
-    };
-    let viewport = egui::ViewportBuilder::default()
-        .with_app_id("glide-range-map")
-        .with_inner_size([1280.0, 820.0])
-        .with_min_inner_size([760.0, 480.0]);
-    let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, ..Default::default() };
-    let app = App::new(library, Arc::new(SystemDialogs));
-    match eframe::run_native("glide-range-map", options, Box::new(|_| Ok(Box::new(app)))) {
+    let is_check = std::env::args().any(|argument| argument == "--check");
+    match if is_check { check() } else { open() } {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("Error: the window could not be opened: {error}");
+        Err(reason) => {
+            let said = format!("The window could not be opened: {reason}");
+            eprintln!("Error: {said}");
+            // Started with a double click, nobody would see the line above.
+            if !is_check {
+                rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_description(said).show();
+            }
             ExitCode::FAILURE
         }
     }
+}
+
+fn open() -> Result<(), String> {
+    let library = Library::of_user().ok_or("no folder to keep the files in")?;
+    run(|| App::new(library.clone(), Arc::new(SystemDialogs)))
+}
+
+fn check() -> Result<(), String> {
+    /// Drawn a few times, for its fonts and pictures to reach the graphics card.
+    struct Checked(App, usize);
+
+    impl eframe::App for Checked {
+        fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+            self.0.ui(ui, frame);
+            self.1 += 1;
+            if self.1 >= 10 {
+                ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+            }
+            ui.ctx().request_repaint();
+        }
+    }
+
+    let nothing_kept = std::env::temp_dir().join(format!("glide-range-map-check-{}", std::process::id()));
+    let done = run(|| Checked(App::new(Library::new(nothing_kept.clone()), Arc::new(SystemDialogs)), 0));
+    // There is none when nothing was kept in it.
+    let _ = std::fs::remove_dir_all(nothing_kept);
+    done
+}
+
+fn run<A: eframe::App + 'static>(new: impl Fn() -> A) -> Result<(), String> {
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon.png"));
+    let viewport = egui::ViewportBuilder::default()
+        .with_app_id("glide-range-map")
+        .with_icon(icon.map_err(|error| error.to_string())?)
+        .with_inner_size([1280.0, 820.0])
+        .with_min_inner_size([760.0, 480.0]);
+    let mut reasons = Vec::new();
+    for renderer in RENDERERS {
+        let options = eframe::NativeOptions { viewport: viewport.clone(), renderer: *renderer, ..Default::default() };
+        let app = new();
+        match eframe::run_native("glide-range-map", options, Box::new(|_| Ok(Box::new(app)))) {
+            Ok(()) => return Ok(()),
+            Err(error) => reasons.push(format!("{renderer}: {error}")),
+        }
+    }
+    Err(reasons.join("; "))
 }
 
 impl eframe::App for App {

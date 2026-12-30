@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="#0B5CAD"/>
+  <g fill="none" stroke="#FFFFFF">
+    <circle cx="512" cy="512" r="370" stroke-width="26" opacity=".55"/>
+    <circle cx="512" cy="512" r="262" stroke-width="30" opacity=".8"/>
+  </g>
+  <!-- A glider seen from above, on its way to the field. -->
+  <g fill="#FFFFFF" transform="rotate(38 512 512)">
+    <path d="M512 330 C530 330 538 372 538 430 L526 690 L512 712 L498 690 L486 430 C486 372 494 330 512 330Z"/>
+    <path d="M512 428 L880 470 L880 490 L512 500 L144 490 L144 470Z"/>
+    <path d="M512 668 L604 684 L604 700 L512 706 L420 700 L420 684Z"/>
+  </g>
+</svg>

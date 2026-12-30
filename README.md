@@ -16,25 +16,45 @@ the window, as explained below.
 
 ## Install
 
-Install [Rust](https://rustup.rs/), then run this in the folder of this
-repository. The first time takes a few minutes:
+Download the file for your system from the
+[latest release](https://github.com/bnogaro/glide-range-map/releases/latest), and
+unpack it. There is nothing else to install.
+
+- **Windows**, `glide-range-map-…-windows.zip`: open `Glide Range Map.exe`. The
+  first time, Windows says that it protected your PC from an unknown publisher,
+  because the program isn't signed (that takes a paid certificate). Click
+  **More info**, then **Run anyway**.
+- **Mac**, `glide-range-map-…-macos.zip`, for macOS 11 or later with an Apple or
+  Intel processor: move `Glide Range Map.app` to Applications and open it. macOS
+  says that it can't check it for malicious software, because Apple hasn't
+  approved it. On macOS 15 or later, go to System Settings → Privacy & Security and
+  click **Open Anyway**. On earlier versions, right-click the app and choose
+  **Open**.
+- **Linux**, `glide-range-map-…-linux.tar.gz`, for 64-bit Intel or AMD: run
+  `glide-range-map` in the unpacked folder. It needs OpenGL and, on X11, the
+  package `libxkbcommon-x11-0`.
+
+To update, download the new file and replace the program. Your settings and files
+are kept, as they are in your user folders. The small menu shows the version that
+you have.
+
+### Build it yourself
+
+This also gives you the command line. Install [Rust](https://rustup.rs/), then run
+this in the folder of this repository. The first time takes a few minutes:
 
 ```console
 cargo build --release
 ```
 
-It makes two programs in `target/release`: `glide-range-map-gui`, the window, and
-`glide-range-map`, for the command line. On Linux, the window needs OpenGL and, on
-X11, the package `libxkbcommon-x11-0`.
+It makes `glide-range-map-gui`, the window, and `glide-range-map`, for the command
+line, in `target/release`.
 
 ## Make a map
 
-```console
-cargo run --release --bin glide-range-map-gui
-```
-
-A window opens, in French or English. Add the chart PDF and one or more site
-files, or drop them on the window. Then choose the area, circles, glide ratios,
+Open the program, or run `cargo run --release --bin glide-range-map-gui` if you
+build it yourself. A window opens, in French or English. Add the chart PDF and one
+or more site files, or drop them on the window. Then choose the area, circles, glide ratios,
 margin, airspace and sites, in five sections of which one is open at a time. A
 closed section still says what is set in it.
 
@@ -174,6 +194,8 @@ make test          # tests, with at least 95% coverage
 make test-network  # tests on the real published files
 make audit         # known vulnerabilities in the dependencies
 make expected      # write the expected maps again, after a deliberate change
+make package       # the download for your system, in dist/
+make release       # opens the pull request of the next version
 ```
 
 `tests/maps.rs` compares nine maps, text by text and line by line, with the
@@ -182,6 +204,11 @@ their files are made up.
 
 `glide-range-map-worker` draws one map for each JSON line that it reads, to
 measure the speed.
+
+GitHub builds the three downloads, and opens each window once, only on the pull
+request of `make release`. Merging it publishes them as the new version. To try
+the downloads at another time, run the "App" workflow by hand.
+`make package` needs [cargo-about](https://github.com/EmbarkStudios/cargo-about).
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/).
 

@@ -108,6 +108,7 @@ const FRENCH: &[(&str, &str)] = &[
     ("Print it at 100%, without fitting it to the page.", "Imprimez-le à 100 %, sans l'ajuster à la page."),
     ("Save the settings…", "Enregistrer les réglages…"),
     ("Open settings…", "Ouvrir des réglages…"),
+    ("Version {number}", "Version {number}"),
     ("Drawing the map…", "Dessin de la carte…"),
     (
         "Add a chart and a site file to see the map.",

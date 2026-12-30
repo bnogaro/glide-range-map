@@ -10,6 +10,8 @@ updates:
     # don't take releases published less than 7 days ago (supply-chain protection)
     cooldown:
       default-days: 7
+    ignore:
+      - dependency-name: vello_cpu  # its version follows hayro's (Cargo.toml)
     groups:
       dependencies:
         patterns: ["*"]

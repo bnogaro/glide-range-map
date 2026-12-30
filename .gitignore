@@ -1,5 +1,8 @@
 target/
 
+# the packed downloads
+dist/
+
 # generated maps
 out/
 
