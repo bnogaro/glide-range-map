@@ -1,2 +1,5 @@
 # bash runs the hooks: a CRLF checkout would break them
 *.sh text eol=lf
+
+# read by their exact bytes
+tests/library/files/* -text

@@ -1,0 +1,60 @@
+[package]
+name = "glide-range-map"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+description = "Glide range circles and lowest altitudes around landing sites, drawn over an aeronautical chart"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/bnogaro/glide-range-map"
+publish = false
+default-run = "glide-range-map"
+
+[dependencies]
+clap = { version = "4.6", features = ["derive"] }
+dirs = "6"
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "wayland", "x11"] }
+encoding_rs = "0.8"
+flate2 = "1"
+geographiclib-rs = "0.2"
+hayro = "0.10"
+hayro-jpeg2000 = "0.6"
+jiff = "1"
+jpeg-encoder = { version = "0.7", features = ["simd"] }
+lopdf = { version = "0.48", default-features = false, features = ["rayon"] }
+rayon = "1"
+regex = "1"
+rfd = "0.18"
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.11"
+# Only to turn on drawing with several threads in the version that hayro uses.
+vello_cpu = { version = "0.4", features = ["multithreading"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+egui_kittest = "0.38"
+tempfile = "3"
+
+[lints.rust]
+unsafe_code = "forbid"
+unused = { level = "deny", priority = -1 }
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# Pixels, cells and altitudes go between whole and decimal numbers everywhere, always well inside both ranges.
+cast_possible_truncation = "allow"
+cast_possible_wrap = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+# A glide ratio or a radius is only ever compared with a copy of itself, never with a computed one.
+float_cmp = "allow"
+# x, y, w and h are the clearest names there are on a page.
+many_single_char_names = "allow"
+similar_names = "allow"
+# Not a published library.
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

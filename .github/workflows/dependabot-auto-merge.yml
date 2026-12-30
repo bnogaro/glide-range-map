@@ -1,7 +1,7 @@
 name: Dependabot auto-merge
 
 # Dependabot's grouped updates merge themselves once main's required check passes. The groups in
-# .github/dependabot.yml say which updates those are: patches, the tools' and the actions' minors, security fixes.
+# .github/dependabot.yml say which updates those are: patches, the actions' and the hooks' minors, security fixes.
 # An update outside a group (a major, a dependency's minor) waits for a person.
 on:
   pull_request:

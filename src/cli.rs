@@ -1,0 +1,290 @@
+//! The command: altitudes as text, or a map to print.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use clap::error::ErrorKind;
+use clap::{CommandFactory, Parser};
+
+use crate::airspace::{ALLOWED, Airspace, GROUPS, read_airspace};
+use crate::charts::{ChartSheet, file_digest, identify_chart};
+use crate::glide::{GlideSettings, Unit, circles_for, spaced_radii};
+use crate::messages::{Error, short};
+use crate::render::{Centre, MapRequest, PageSettings, Paper, render_map};
+use crate::sites::{LandingSite, add_sites, read_sites};
+use crate::terrain::{CLEARANCE_M, Ground};
+use crate::texts::Language;
+
+/// Calculate glide range altitudes for landing sites, as text or on a printable map.
+#[derive(Debug, Parser)]
+#[command(name = "glide-range-map", version, allow_negative_numbers = true)]
+struct Arguments {
+    /// CUP or CUPX site files
+    #[arg(required = true)]
+    files: Vec<PathBuf>,
+    /// Only these sites, by code or part of the name
+    #[arg(long, num_args = 1..)]
+    site: Vec<String>,
+    /// Glide ratios
+    #[arg(long, num_args = 1.., default_values_t = [10.0, 20.0])]
+    glide: Vec<f64>,
+    /// Metres above the field
+    #[arg(long, default_value_t = 300.0)]
+    margin: f64,
+    /// Kilometres between circles
+    #[arg(long, default_value_t = 5.0)]
+    spacing: f64,
+    /// Kilometres
+    #[arg(long, default_value_t = 20.0)]
+    largest: f64,
+    /// Altitudes in feet
+    #[arg(long)]
+    feet: bool,
+    #[command(flatten, next_help_heading = "Draw a map instead of printing the altitudes")]
+    map: MapArguments,
+}
+
+#[derive(Debug, clap::Args)]
+struct MapArguments {
+    /// Chart PDF to draw on
+    #[arg(long)]
+    chart: Option<PathBuf>,
+    /// Map to write
+    #[arg(long, default_value = "map.pdf")]
+    output: PathBuf,
+    /// Name or code of the site at the centre [default: the first site]
+    #[arg(long)]
+    centre: Option<String>,
+    #[arg(long, default_value = "a3", value_parser = ["a4", "a3"])]
+    paper: String,
+    #[arg(long)]
+    portrait: bool,
+    /// For example 250000 [default: the scale of the chart]
+    #[arg(long)]
+    scale: Option<u32>,
+    /// Cut the circles of neighbouring sites where both need the same altitude
+    #[arg(long)]
+    no_overlap: bool,
+    /// With --no-overlap, write beside a site the altitude good for all of its ground
+    #[arg(long)]
+    whole_area: bool,
+    /// `XCSoar` map file (.xcm), to cut the circles where the terrain blocks the glide
+    #[arg(long)]
+    terrain: Option<PathBuf>,
+    /// Metres above the terrain
+    #[arg(long, default_value_t = CLEARANCE_M)]
+    clearance: f64,
+    /// `OpenAir` file, to cut the circles where the glide enters blocked airspace; needs --terrain
+    #[arg(long)]
+    airspace: Option<PathBuf>,
+    /// Airspace to fly in
+    #[arg(long, num_args = 1.., value_name = "CLASS", default_values = ALLOWED, value_parser = GROUPS)]
+    allow: Vec<String>,
+    /// Zones allowed one by one
+    #[arg(long, num_args = 1.., value_name = "NAME")]
+    allow_zone: Vec<String>,
+    /// Pressure in hPa, for flight levels
+    #[arg(long, default_value_t = 1013.0)]
+    qnh: f64,
+    /// Language of the legend
+    #[arg(long, default_value = "fr", value_parser = ["fr", "en"])]
+    language: String,
+}
+
+impl Arguments {
+    /// Why some of the options do not go together, or None when they do.
+    fn conflict(&self) -> Option<&'static str> {
+        let map = &self.map;
+        if map.whole_area && !map.no_overlap {
+            Some("--whole-area only works with --no-overlap")
+        } else if map.terrain.is_some() && map.chart.is_none() {
+            Some("--terrain only works with --chart")
+        } else if map.airspace.is_some() && map.terrain.is_none() {
+            Some("--airspace needs --terrain, because some of its limits are heights above the ground")
+        } else {
+            None
+        }
+    }
+}
+
+/// What the command says: results, and notes about how they were made.
+#[derive(Debug, Default, PartialEq)]
+pub struct Said {
+    pub results: String,
+    pub notes: String,
+}
+
+impl Said {
+    fn result(&mut self, line: &str) {
+        self.results.push_str(line);
+        self.results.push('\n');
+    }
+
+    fn note(&mut self, line: &str) {
+        self.notes.push_str(line);
+        self.notes.push('\n');
+    }
+}
+
+pub fn main() -> ExitCode {
+    let (said, code) = run(std::env::args_os(), identify_chart);
+    print!("{}", said.results);
+    eprint!("{}", said.notes);
+    ExitCode::from(code)
+}
+
+/// Finds the position of a chart file, given its digest.
+pub type Identify = fn(&Path, &str) -> Result<ChartSheet, Error>;
+
+/// Run the command, and return what it says with its exit code.
+pub fn run(arguments: impl IntoIterator<Item = OsString>, identify: Identify) -> (Said, u8) {
+    let mut said = Said::default();
+    let arguments = Arguments::try_parse_from(arguments).and_then(|arguments| match arguments.conflict() {
+        Some(problem) => Err(Arguments::command().error(ErrorKind::ArgumentConflict, problem)),
+        None => Ok(arguments),
+    });
+    let arguments = match arguments {
+        Ok(arguments) => arguments,
+        Err(error) => {
+            let text = error.render().to_string();
+            if error.use_stderr() {
+                said.notes = text;
+            } else {
+                said.results = text;
+            }
+            return (said, u8::try_from(error.exit_code()).unwrap_or(2));
+        }
+    };
+    match answer(&arguments, identify, &mut said) {
+        Ok(()) => (said, 0),
+        Err(error) => {
+            said.note(&format!("Error: {error}"));
+            (said, 1)
+        }
+    }
+}
+
+fn answer(arguments: &Arguments, identify: Identify, said: &mut Said) -> Result<(), Error> {
+    let radii = spaced_radii(arguments.spacing, arguments.largest)?;
+    let unit = if arguments.feet { Unit::Feet } else { Unit::Metres };
+    let settings = GlideSettings::new(&radii, &arguments.glide, arguments.margin, unit)?;
+    let mut sites = load(&arguments.files, said)?;
+    if !arguments.site.is_empty() {
+        sites.retain(|site| arguments.site.iter().any(|text| matches(site, text)));
+    }
+    if let Some(chart) = &arguments.map.chart {
+        let sheet = identify(chart, &file_digest(chart)?)?;
+        return write_map(&arguments.map, (chart, &sheet), &sites, &settings, said);
+    }
+    for site in &sites {
+        say_site(site, &settings, said);
+    }
+    Ok(())
+}
+
+fn write_map(
+    map: &MapArguments,
+    (chart, sheet): (&Path, &ChartSheet),
+    sites: &[LandingSite],
+    settings: &GlideSettings,
+    said: &mut Said,
+) -> Result<(), Error> {
+    let centre = sites
+        .iter()
+        .find(|site| map.centre.as_ref().is_none_or(|text| matches(site, text)))
+        .ok_or_else(|| Error::plain("no site to put at the centre of the map"))?;
+    let ground = match &map.terrain {
+        None => None,
+        Some(path) => Some(Ground { path: path.clone(), clearance_m: map.clearance, airspace: airspace(map)? }),
+    };
+    let page = PageSettings {
+        centre: Centre::from(centre),
+        created: jiff::ZonedDateTime::now().date(),
+        // The command line has refused anything else.
+        paper: Paper::from_code(&map.paper).unwrap_or(Paper::A3),
+        landscape: !map.portrait,
+        scale: map.scale.map_or(sheet.scale.round(), f64::from),
+        language: Language::from_code(&map.language).unwrap_or(Language::French),
+        overlap: !map.no_overlap,
+        whole_area: map.whole_area,
+        ground,
+    };
+    let (pdf, warnings) = render_map(&MapRequest { chart, sheet, sites, settings, page: &page })?;
+    std::fs::write(&map.output, pdf).map_err(Error::on(&map.output))?;
+    for warning in warnings {
+        said.note(&format!("Warning: {warning}"));
+    }
+    said.result(&format!("{} written: print it at 100%, without fitting it to the page", map.output.display()));
+    Ok(())
+}
+
+fn airspace(map: &MapArguments) -> Result<Option<Airspace>, Error> {
+    let Some(path) = &map.airspace else { return Ok(None) };
+    // A mistyped name would leave its zone blocked without a word.
+    let zones = read_airspace(path)?;
+    let mut unknown: Vec<&str> = map
+        .allow_zone
+        .iter()
+        .filter(|name| !zones.iter().any(|zone| zone.name == **name))
+        .map(String::as_str)
+        .collect();
+    unknown.sort_unstable();
+    if !unknown.is_empty() {
+        let values = vec![("file", path.display().to_string().into()), ("zones", unknown.join(", ").into())];
+        return Err(Error::new("{file}: no zone named {zones}", values));
+    }
+    Ok(Some(Airspace {
+        path: path.clone(),
+        allowed: map.allow.clone(),
+        allowed_zones: map.allow_zone.clone(),
+        qnh_hpa: map.qnh,
+    }))
+}
+
+fn matches(site: &LandingSite, text: &str) -> bool {
+    let text = text.to_lowercase();
+    site.name.to_lowercase().contains(&text) || site.code.to_lowercase() == text
+}
+
+fn load(paths: &[PathBuf], said: &mut Said) -> Result<Vec<LandingSite>, Error> {
+    let mut sites = Vec::new();
+    for path in paths {
+        let loaded = read_sites(path)?;
+        let name = path.display();
+        if loaded.sites.is_empty() {
+            return Err(Error::new("{file}: no landing site found", vec![("file", name.to_string().into())]));
+        }
+        said.note(&format!(
+            "{name}: {} landing sites, {} other points, {} skipped",
+            loaded.sites.len(),
+            loaded.not_landable,
+            loaded.skipped.len()
+        ));
+        for skipped in &loaded.skipped {
+            said.note(&format!("  line {} skipped: {}", skipped.line_number, skipped.reason));
+        }
+        let (merged, warnings) = add_sites(&sites, &loaded.sites);
+        sites = merged;
+        for warning in warnings {
+            said.note(&format!("  {warning}"));
+        }
+    }
+    Ok(sites)
+}
+
+fn say_site(site: &LandingSite, settings: &GlideSettings, said: &mut Said) {
+    let Some(elevation_m) = site.elevation_m else {
+        said.result(&format!("\n{}: elevation unknown, no circles", site.name));
+        return;
+    };
+    said.result(&format!("\n{} ({elevation_m:.0} m)", site.name));
+    for circle in circles_for(site, settings) {
+        let altitudes: Vec<String> = circle
+            .altitudes
+            .iter()
+            .map(|(ratio, altitude)| format!("glide {}: {altitude} {}", short(*ratio), settings.unit().symbol()))
+            .collect();
+        said.result(&format!("  {} km   {}", short(circle.radius_km), altitudes.join("   ")));
+    }
+}

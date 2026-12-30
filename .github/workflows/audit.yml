@@ -1,13 +1,13 @@
 name: Audit
 
-# The locked dependencies against the known advisories (pip-audit). An advisory is published on its own day, whatever
+# The locked dependencies against the known advisories (cargo-audit). An advisory is published on its own day, whatever
 # is being merged: so main is audited each morning, and a pull request only when it changes what is locked. Not a
 # required check: an advisory on main would otherwise hold every pull request, the one fixing it aside.
 on:
   schedule:
     - cron: "41 5 * * *"
   pull_request:
-    paths: [pyproject.toml, uv.lock, .github/workflows/audit.yml]
+    paths: [Cargo.lock, .github/workflows/audit.yml]
   workflow_dispatch:
 
 permissions:
@@ -16,17 +16,15 @@ permissions:
 jobs:
   audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
-        with:
-          enable-cache: true
-      - run: uv sync --locked --extra gui  # the interface's dependencies are audited too
-      - name: Audit dependencies (pip-audit)
-        # the project itself is the local editable install, not a PyPI release, so skip it
-        # CVE-2026-137940: Pillow crashes in ImageMath, which nothing here calls, and has no fixed release yet. Remove
-        # the exception, here and in the Makefile, once there is one
-        run: uv run pip-audit --skip-editable --ignore-vuln CVE-2026-137940
+      - name: Audit dependencies (cargo-audit)
+        # RUSTSEC-2026-0370, -0371 and -0372: three crates merged into zbus 6, with no known flaw. Only the window's
+        # support for screen readers on Linux still uses them. Remove the exceptions, here and in the Makefile, once
+        # egui has moved on
+        run: |
+          cargo install cargo-audit --version 0.23.0 --locked
+          cargo audit --deny warnings --ignore RUSTSEC-2026-0370 --ignore RUSTSEC-2026-0371 --ignore RUSTSEC-2026-0372
