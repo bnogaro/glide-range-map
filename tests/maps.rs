@@ -224,6 +224,22 @@ fn the_lines_are_for_the_first_glide_ratio_until_another_is_chosen() {
     }
 }
 
+#[test]
+fn the_lines_can_be_left_out() {
+    let texts = |changes: Value| -> Vec<String> {
+        let drawing = map(&form("split", &changes)).drawing.unwrap();
+        drawn(&drawing.pdf).texts.into_iter().map(|(text, _)| text).collect()
+    };
+    let is_about_lines = |text: &String| text.contains("sur la ligne") || text.contains("Sur la ligne");
+    let (with, without) = (texts(json!({})), texts(json!({"middle_lines": false})));
+    assert_eq!(with.iter().filter(|text| is_about_lines(text)).count(), 2);
+    assert_eq!(without.iter().filter(|text| is_about_lines(text)).count(), 0);
+    // Only the lines have altitudes without a glide ratio in front.
+    assert!(with.contains(&"1500".to_owned()) && !without.contains(&"1500".to_owned()));
+    // The circles still stop, and the legend still says what that means.
+    assert!(without.iter().any(|text| text.contains("Au-delà du dernier cercle visible, il faut plus haut.")));
+}
+
 fn problem(changes: &Value) -> String {
     let created = "2026-12-29".parse().unwrap();
     let library = Library::new(folder("library"));

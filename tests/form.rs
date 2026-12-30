@@ -16,6 +16,7 @@ fn saved_settings_come_back_the_same() {
     fields.insert("elevations_m".into(), json!({"A": 210, "B": 12.5}));
     fields.insert("largest_km".into(), Value::Null);
     fields.insert("line_ratio_number".into(), json!(3));
+    fields.insert("middle_lines".into(), json!(false));
     fields.insert("paper".into(), json!("a4"));
     let form = Form::load(&Value::Object(fields)).unwrap();
     assert_eq!(form.language, Language::English);
@@ -35,6 +36,7 @@ fn other_files_are_not_settings() {
         json!({"letter_width": "gothic"}),
         json!({"spacing_km": 3}),
         json!({"feet": 1}),
+        json!({"middle_lines": 1}),
         json!({"kinds": [1]}),
         json!({"allowed": ["H"]}),
         json!({"glide_ratios": [10, 20]}),

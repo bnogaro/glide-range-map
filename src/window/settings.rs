@@ -407,6 +407,8 @@ impl App {
         if !self.form.overlap {
             let hint = self.say("They stop at equal altitude.");
             ui.label(RichText::new(hint).small().color(look::SOFT));
+            let name = self.say("Middle lines");
+            ui.checkbox(&mut self.form.middle_lines, name);
             self.line_ratio(ui);
             let name = self.say("Altitude for the whole area");
             // One altitude for a whole area could be inside blocked airspace in a part of it.
@@ -417,7 +419,8 @@ impl App {
         }
     }
 
-    /// Which glide ratio the lines between sites are for, when there is a choice.
+    /// Which glide ratio the lines between sites are for, when there is a choice. The circles stop there even when
+    /// the lines are not drawn.
     fn line_ratio(&mut self, ui: &mut Ui) {
         let mut choices: Vec<(usize, f64)> = Vec::new();
         for (index, ratio) in self.form.glide_ratios.iter().enumerate() {
@@ -428,7 +431,12 @@ impl App {
         if choices.len() < 2 {
             return;
         }
-        title(ui, &self.say("Glide ratio of the middle lines"));
+        let name = if self.form.middle_lines {
+            self.say("Glide ratio of the middle lines")
+        } else {
+            self.say("Glide ratio where the circles stop")
+        };
+        title(ui, &name);
         let line_ratio = self.form.line_ratio();
         let current = choices.iter().find(|(_, ratio)| Some(*ratio) == line_ratio).map_or(1, |(number, _)| *number);
         let mut chosen = current;

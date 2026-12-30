@@ -48,7 +48,7 @@ pub fn draw_legend(
 
     canvas.fill_colour(BLACK);
     let mut row = 2.0;
-    if !page.overlap {
+    if page.draws_lines() {
         let ratio = ("ratio", settings.line_ratio().into());
         let y = top - row * LEGEND_ROW;
         let (step, long) = (ruler.step.to_string().into(), ruler.long_step().to_string().into());
@@ -84,7 +84,7 @@ fn explanations(
         reading.push(texts.beyond);
     }
     let mut rows = vec![(Font::Regular, reading.join(" "))];
-    if !page.overlap {
+    if page.draws_lines() {
         rows.push((Font::Regular, texts.switch.to_owned()));
     }
     if let Some(ground) = ground {

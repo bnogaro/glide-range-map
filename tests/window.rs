@@ -292,6 +292,12 @@ fn the_middle_lines_can_be_for_another_glide_ratio() {
     window.wait_for_map();
     assert!(window.harness.state().is_ready());
     assert_eq!(window.form().line_ratio(), Some(20.0));
+    // Without the lines, it still decides where the circles stop.
+    window.click("Middle lines");
+    assert!(!window.form().middle_lines && !window.has(title) && window.has("Glide ratio where the circles stop"));
+    window.wait_for_map();
+    assert!(window.harness.state().is_ready());
+    window.click("Middle lines");
     // The choice follows its field.
     window.fill("Glide ratio 2", "25");
     assert_eq!(window.form().line_ratio(), Some(25.0));

@@ -67,7 +67,11 @@ struct MapArguments {
     /// Cut the circles of neighbouring sites where both need the same altitude
     #[arg(long)]
     no_overlap: bool,
-    /// With --no-overlap, the one of the glide ratios that the lines between sites are for [default: the first]
+    /// With --no-overlap, leave out the lines where the circles of two sites stop
+    #[arg(long)]
+    no_lines: bool,
+    /// With --no-overlap, the one of the glide ratios that decides where the circles of two sites stop, and that the
+    /// lines there are for [default: the first]
     #[arg(long, value_name = "GLIDE")]
     line_glide: Option<f64>,
     /// With --no-overlap, write beside a site the altitude good for all of its ground
@@ -111,6 +115,8 @@ impl Arguments {
         let map = &self.map;
         if map.whole_area && !map.no_overlap {
             Some("--whole-area only works with --no-overlap")
+        } else if map.no_lines && !map.no_overlap {
+            Some("--no-lines only works with --no-overlap")
         } else if map.line_glide.is_some() && !map.no_overlap {
             Some("--line-glide only works with --no-overlap")
         } else if map.terrain.is_some() && map.chart.is_none() {
@@ -226,6 +232,7 @@ fn write_map(
         language: Language::from_code(&map.language).unwrap_or(Language::French),
         overlap: !map.no_overlap,
         whole_area: map.whole_area,
+        middle_lines: !map.no_lines,
         lettering: Lettering {
             width: LetterWidth::from_code(&map.letters).unwrap_or(LetterWidth::Narrow),
             size: map.letter_size,

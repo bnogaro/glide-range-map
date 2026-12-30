@@ -198,6 +198,9 @@ other glide ratios, the two sites do not need the same altitude on the line, and
 dots give the higher one. Where the terrain or the airspace blocks the glide ratio of
 the lines, there is no line, and a place goes to a site that another one can reach.
 
+`--no-lines`, or "Middle lines" in the window, leaves the lines out. The circles still
+stop at the same places.
+
 Beyond the last
 visible circle of a site, more altitude is needed than that circle says: add
 `--whole-area` to write beside its name the altitude good for all of the
