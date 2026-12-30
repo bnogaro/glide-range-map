@@ -1,5 +1,5 @@
 use super::layout::{LEGEND_ROW, Layout, PageSettings};
-use super::lines::{LINE_WIDTH, LineColours};
+use super::ruler::{Ruler, SAMPLE_WIDTH};
 use super::{BLACK, ratio_colour};
 use crate::airspace::{Airspace, GROUPS};
 use crate::canvas::{Canvas, Colour, MM, Paint};
@@ -10,6 +10,7 @@ use crate::messages::{Value, fill, short};
 use crate::sites::LandingSite;
 
 const SIZE: f64 = 8.0;
+const SAMPLE_GAP: f64 = 6.0;
 
 pub fn title(page: &PageSettings) -> String {
     let title = page.language.texts().title;
@@ -24,7 +25,7 @@ pub fn draw_legend(
     sites: &[LandingSite],
     settings: &GlideSettings,
     page: &PageSettings,
-    colours: &LineColours,
+    ruler: Ruler,
 ) {
     let texts = page.language.texts();
     let (left, top) = (layout.left, layout.bottom - 5.0 * MM);
@@ -47,9 +48,16 @@ pub fn draw_legend(
 
     canvas.fill_colour(BLACK);
     let mut row = 2.0;
-    if !page.overlap {
-        let title = fill(texts.line, &[unit, ("ratio", settings.lowest_ratio().into())]);
-        draw_line_colours(canvas, left, top - row * LEGEND_ROW, &title, colours);
+    if page.draws_lines() {
+        let ratio = ("ratio", settings.line_ratio().into());
+        let y = top - row * LEGEND_ROW;
+        let (step, long) = (ruler.step.to_string().into(), ruler.long_step().to_string().into());
+        let title = fill(texts.line, &[unit, ratio, ("step", step), ("long", long)]);
+        let room = layout.legend_width() - SAMPLE_WIDTH - SAMPLE_GAP;
+        let size = SIZE * (room / Font::Bold.width(&title, SIZE)).min(1.0);
+        canvas.text(left, y, Font::Bold, size, &title);
+        ruler.draw_sample(canvas, left + Font::Bold.width(&title, size) + SAMPLE_GAP, y + 0.35 * SIZE);
+        canvas.fill_colour(BLACK);
         row += 1.0;
     }
     for (font, text) in explanations(sheet, sites, settings, page) {
@@ -76,7 +84,7 @@ fn explanations(
         reading.push(texts.beyond);
     }
     let mut rows = vec![(Font::Regular, reading.join(" "))];
-    if !page.overlap {
+    if page.draws_lines() {
         rows.push((Font::Regular, texts.switch.to_owned()));
     }
     if let Some(ground) = ground {
@@ -115,21 +123,6 @@ fn airspace_text(airspace: &Airspace, text: &str) -> String {
     let allowed: Vec<&str> = groups.chain(zones).collect();
     let allowed = if allowed.is_empty() { "-".to_owned() } else { allowed.join(", ") };
     fill(text, &[("allowed", allowed.into()), ("file", airspace.name().into()), ("qnh", airspace.qnh_hpa.into())])
-}
-
-fn draw_line_colours(canvas: &mut Canvas, mut x: f64, y: f64, title: &str, colours: &LineColours) {
-    canvas.text(x, y, Font::Bold, SIZE, title);
-    x += Font::Bold.width(title, SIZE) + 6.0;
-    canvas.line_colour(BLACK);
-    canvas.line_width(0.6);
-    for (top, colour) in colours.shown() {
-        canvas.fill_colour(colour);
-        canvas.rectangle(x, y - 0.5, 16.0, LINE_WIDTH * 2.4, Paint::Both);
-        canvas.fill_colour(BLACK);
-        let text = top.to_string();
-        canvas.text(x + 19.0, y, Font::Bold, SIZE, &text);
-        x += 19.0 + Font::Bold.width(&text, SIZE) + 8.0;
-    }
 }
 
 fn draw_scale_bar(canvas: &mut Canvas, layout: &Layout, scale: f64, y: f64) {

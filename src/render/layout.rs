@@ -60,6 +60,7 @@ impl From<&LandingSite> for Centre {
 }
 
 #[derive(Clone, Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "each of these is an option of the map")]
 pub struct PageSettings {
     pub centre: Centre,
     pub created: Date,
@@ -71,6 +72,8 @@ pub struct PageSettings {
     pub overlap: bool,
     /// Without overlap, whether to write beside each name the altitude good for all of that site's ground.
     pub whole_area: bool,
+    /// Without overlap, whether to draw the lines where the circles of two sites stop.
+    pub middle_lines: bool,
     pub lettering: Lettering,
     /// Cuts the circles where the terrain blocks the glide.
     pub ground: Option<Ground>,
@@ -86,6 +89,10 @@ impl PageSettings {
 
     pub fn airspace(&self) -> Option<&Airspace> {
         self.ground.as_ref()?.airspace.as_ref()
+    }
+
+    pub fn draws_lines(&self) -> bool {
+        self.middle_lines && !self.overlap
     }
 
     pub fn writes_whole_area(&self) -> bool {
@@ -113,8 +120,8 @@ impl Layout {
     pub fn new(page: &PageSettings, sheet: &ChartSheet) -> Self {
         let (short, long) = page.paper.sides();
         let page_size = if page.landscape { (long, short) } else { (short, long) };
-        // The colours of the lines take one more row, and with them there is none left for the terrain.
-        let lines = if page.overlap { 0 } else { 1 + usize::from(page.ground.is_some()) };
+        // The bars of the lines take one more row, and with them there is none left for the terrain.
+        let lines = if page.draws_lines() { 1 + usize::from(page.ground.is_some()) } else { 0 };
         let more_rows = lines + usize::from(page.airspace().is_some());
         let legend = PAGE_MARGIN + LEGEND_HEIGHT + more_rows as f64 * LEGEND_ROW;
         let frame = (page_size.0 - 2.0 * PAGE_MARGIN, page_size.1 - legend - PAGE_MARGIN);
@@ -212,6 +219,7 @@ pub mod tests {
             language: Language::English,
             overlap: false,
             whole_area: false,
+            middle_lines: true,
             lettering: Lettering::default(),
             ground: None,
         }

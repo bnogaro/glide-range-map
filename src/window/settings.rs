@@ -407,12 +407,45 @@ impl App {
         if !self.form.overlap {
             let hint = self.say("They stop at equal altitude.");
             ui.label(RichText::new(hint).small().color(look::SOFT));
+            let name = self.say("Middle lines");
+            ui.checkbox(&mut self.form.middle_lines, name);
+            self.line_ratio(ui);
             let name = self.say("Altitude for the whole area");
             // One altitude for a whole area could be inside blocked airspace in a part of it.
             ui.add_enabled_ui(self.form.airspace.is_empty(), |ui| {
                 let why = self.say("Not with an airspace file: a part of the area could be in a blocked zone.");
                 ui.checkbox(&mut self.form.whole_area, name).on_disabled_hover_text(why)
             });
+        }
+    }
+
+    /// Which glide ratio the lines between sites are for, when there is a choice. The circles stop there even when
+    /// the lines are not drawn.
+    fn line_ratio(&mut self, ui: &mut Ui) {
+        let mut choices: Vec<(usize, f64)> = Vec::new();
+        for (index, ratio) in self.form.glide_ratios.iter().enumerate() {
+            if let Some(ratio) = ratio.filter(|ratio| choices.iter().all(|(_, known)| known != ratio)) {
+                choices.push((index + 1, ratio));
+            }
+        }
+        if choices.len() < 2 {
+            return;
+        }
+        let name = if self.form.middle_lines {
+            self.say("Glide ratio of the middle lines")
+        } else {
+            self.say("Glide ratio where the circles stop")
+        };
+        title(ui, &name);
+        let line_ratio = self.form.line_ratio();
+        let current = choices.iter().find(|(_, ratio)| Some(*ratio) == line_ratio).map_or(1, |(number, _)| *number);
+        let mut chosen = current;
+        let names: Vec<(usize, String)> =
+            choices.into_iter().map(|(number, ratio)| (number, self.decimal(ratio))).collect();
+        toggle(ui, &mut chosen, &names, ui.available_width());
+        // Until it is clicked, an emptied field keeps its choice, for when it is filled again.
+        if chosen != current {
+            self.form.line_ratio_number = chosen;
         }
     }
 

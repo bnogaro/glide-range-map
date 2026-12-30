@@ -57,10 +57,10 @@ static FRENCH: Texts = Texts {
     ratio: "finesse",
     altitude: "Altitude minimale sur chaque cercle, en {unit} (QNH) :",
     between: "Entre deux cercles, lire le cercle extérieur.",
-    line: "Pour changer de terrain, altitude en {unit} sur la ligne (finesse {ratio:g}), jusqu'à :",
-    switch: "Ligne colorée : à cet endroit, l'altitude de la couleur permet de rejoindre l'un ou l'autre des \
-        deux terrains. Points noirs : l'altitude à ce point précis, au plus bas et aux bouts de la \
-        ligne.",
+    line: "Pour changer de terrain, altitude sur la ligne (finesse {ratio:g}) : une barre à chaque multiple \
+        de {step} {unit}, une longue à chaque multiple de {long} {unit}",
+    switch: "Sur la ligne, l'altitude suffit pour l'un ou l'autre des deux terrains. Elle monte depuis le point le plus \
+        bas : compter les barres. Entre deux barres, lire la plus haute.",
     whole: "toute la zone",
     beyond: "Au-delà du dernier cercle visible, il faut plus haut.",
     margin: "Marge de {margin:g} m au-dessus du terrain. Cercles à {radii} km.",
@@ -85,9 +85,10 @@ static ENGLISH: Texts = Texts {
     ratio: "glide ratio",
     altitude: "Lowest altitude on each circle, in {unit} (QNH):",
     between: "Between two circles, read the outer one.",
-    line: "To change field, altitude in {unit} on the line (glide ratio {ratio:g}), up to:",
-    switch: "Coloured line: from there, the altitude of the colour is enough to reach either field. Black \
-        dots: the altitude at that very dot, at the lowest point and the ends of the line.",
+    line: "To change field, altitude on the line (glide ratio {ratio:g}): a bar at each multiple of \
+        {step} {unit}, a long one at each multiple of {long} {unit}",
+    switch: "On the line, the altitude is enough for either field. It rises from the lowest point: count the bars. \
+        Between two bars, read the higher one.",
     whole: "whole area",
     beyond: "Beyond the last visible circle, more altitude is needed.",
     margin: "Margin of {margin:g} m above the field. Circles at {radii} km.",

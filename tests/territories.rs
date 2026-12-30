@@ -158,6 +158,19 @@ fn a_line_can_be_blocked_at_one_glide_ratio() {
     assert!(!ground.line_is_clear(line, (8.2, 0.0), 30.0));
 }
 
+/// The lines can be for a glide ratio that a ridge blocks, while a lower one passes above it.
+#[test]
+fn ground_behind_a_ridge_goes_to_the_site_that_a_lower_glide_ratio_reaches() {
+    let (free, ridge) = (vec![20.0; 360], vec![4.0; 360]);
+    let near = with_ground(&contender(0.0, 0.0, 540.0), vec![(20.0, ridge.clone()), (10.0, free.clone())]);
+    let far = with_ground(&contender(15.1, 0.0, 670.0), vec![(20.0, ridge), (10.0, free)]);
+    let ground = Territories::new(vec![near, far], &[20.0, 10.0], 20.0);
+    assert!(ground.owns(0, (6.0, 0.0)) && !ground.owns(1, (6.0, 0.0)));
+    assert!(ground.owns(1, (9.0, 0.0)) && !ground.owns(0, (9.0, 0.0)));
+    // Nobody can count on the altitudes of a line there.
+    assert!(ground.lines().is_empty());
+}
+
 /// Airspace can block the lowest glide ratio, which starts higher, and leave the others.
 #[test]
 fn ground_goes_to_a_site_that_only_a_higher_glide_ratio_reaches() {
@@ -168,7 +181,7 @@ fn ground_goes_to_a_site_that_only_a_higher_glide_ratio_reaches() {
         Territories::new(vec![low_only.clone(), other], ratios, 20.0).owns(0, (1.0, 0.0))
     };
     assert!(!owns(never.clone(), &[10.0]));
-    assert!(owns(never, &[20.0, 10.0]));
-    // A site that the lowest glide ratio reaches comes first.
+    assert!(owns(never, &[10.0, 20.0]));
+    // A site that the first glide ratio reaches comes first.
     assert!(!owns(contender(15.1, 0.0, 670.0), &[10.0, 20.0]));
 }

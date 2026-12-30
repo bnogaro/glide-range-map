@@ -187,7 +187,57 @@ scenarios! {
     airspace: "airspace",
     split_airspace: "split-airspace",
     split_whole_area: "split-whole-area-a4-portrait",
+    split_terrain_line_ratio: "split-terrain-line-ratio",
     english_feet_three_ratios: "english-feet-three-ratios",
+}
+
+/// The terrain can block the glide ratio of the lines in a part of a site's ground, so its altitude would be too low
+/// there. The lowest one is clear in all of it.
+#[test]
+fn the_altitude_for_the_whole_area_is_that_of_the_lowest_glide_ratio() {
+    for number in [1, 2] {
+        let changes = json!({"line_ratio_number": number});
+        let drawing = map(&form("split-terrain-line-ratio", &changes)).drawing.unwrap();
+        let texts: Vec<String> = drawn(&drawing.pdf).texts.into_iter().map(|(text, _)| text).collect();
+        let after: Vec<&[String]> =
+            texts.windows(3).filter(|texts| texts[0].starts_with("toute la zone")).map(|texts| &texts[1..]).collect();
+        assert_ne!(after.len(), 0);
+        for texts in after {
+            assert!(texts[0].starts_with("10: ") && !texts[1].starts_with("20: "), "{texts:?}");
+        }
+    }
+}
+
+/// The legend says which glide ratio the lines are for.
+#[test]
+fn the_lines_are_for_the_first_glide_ratio_until_another_is_chosen() {
+    for (ratios, number, shown) in [
+        (json!([10, 20, null]), 1, "(finesse 10)"),
+        (json!([10, 20, null]), 2, "(finesse 20)"),
+        (json!([20, 10, null]), 1, "(finesse 20)"),
+        // The chosen field is empty.
+        (json!([null, 30, 10]), 1, "(finesse 30)"),
+    ] {
+        let form = form("split", &json!({"glide_ratios": ratios, "line_ratio_number": number}));
+        let texts = drawn(&map(&form).drawing.unwrap().pdf).texts;
+        assert!(texts.iter().any(|(text, _)| text.contains(shown)), "{shown} {texts:?}");
+    }
+}
+
+#[test]
+fn the_lines_can_be_left_out() {
+    let texts = |changes: Value| -> Vec<String> {
+        let drawing = map(&form("split", &changes)).drawing.unwrap();
+        drawn(&drawing.pdf).texts.into_iter().map(|(text, _)| text).collect()
+    };
+    let is_about_lines = |text: &String| text.contains("sur la ligne") || text.contains("Sur la ligne");
+    let (with, without) = (texts(json!({})), texts(json!({"middle_lines": false})));
+    assert_eq!(with.iter().filter(|text| is_about_lines(text)).count(), 2);
+    assert_eq!(without.iter().filter(|text| is_about_lines(text)).count(), 0);
+    // Only the lines have altitudes without a glide ratio in front.
+    assert!(with.contains(&"1500".to_owned()) && !without.contains(&"1500".to_owned()));
+    // The circles still stop, and the legend still says what that means.
+    assert!(without.iter().any(|text| text.contains("Au-delà du dernier cercle visible, il faut plus haut.")));
 }
 
 fn problem(changes: &Value) -> String {

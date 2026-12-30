@@ -67,6 +67,13 @@ struct MapArguments {
     /// Cut the circles of neighbouring sites where both need the same altitude
     #[arg(long)]
     no_overlap: bool,
+    /// With --no-overlap, leave out the lines where the circles of two sites stop
+    #[arg(long)]
+    no_lines: bool,
+    /// With --no-overlap, the one of the glide ratios that decides where the circles of two sites stop, and that the
+    /// lines there are for [default: the first]
+    #[arg(long, value_name = "GLIDE")]
+    line_glide: Option<f64>,
     /// With --no-overlap, write beside a site the altitude good for all of its ground
     #[arg(long)]
     whole_area: bool,
@@ -108,6 +115,10 @@ impl Arguments {
         let map = &self.map;
         if map.whole_area && !map.no_overlap {
             Some("--whole-area only works with --no-overlap")
+        } else if map.no_lines && !map.no_overlap {
+            Some("--no-lines only works with --no-overlap")
+        } else if map.line_glide.is_some() && !map.no_overlap {
+            Some("--line-glide only works with --no-overlap")
         } else if map.terrain.is_some() && map.chart.is_none() {
             Some("--terrain only works with --chart")
         } else if map.airspace.is_some() && map.terrain.is_none() {
@@ -178,7 +189,10 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>, identify: Identify) ->
 fn answer(arguments: &Arguments, identify: Identify, said: &mut Said) -> Result<(), Error> {
     let radii = spaced_radii(arguments.spacing, arguments.largest)?;
     let unit = if arguments.feet { Unit::Feet } else { Unit::Metres };
-    let settings = GlideSettings::new(&radii, &arguments.glide, arguments.margin, unit)?;
+    let mut settings = GlideSettings::new(&radii, &arguments.glide, arguments.margin, unit)?;
+    if let Some(ratio) = arguments.map.line_glide {
+        settings = settings.with_line_ratio(ratio)?;
+    }
     let mut sites = load(&arguments.files, said)?;
     if !arguments.site.is_empty() {
         sites.retain(|site| arguments.site.iter().any(|text| matches(site, text)));
@@ -218,6 +232,7 @@ fn write_map(
         language: Language::from_code(&map.language).unwrap_or(Language::French),
         overlap: !map.no_overlap,
         whole_area: map.whole_area,
+        middle_lines: !map.no_lines,
         lettering: Lettering {
             width: LetterWidth::from_code(&map.letters).unwrap_or(LetterWidth::Narrow),
             size: map.letter_size,
