@@ -251,7 +251,7 @@ pub fn draw_marked_points(
                 vec![(text, ratio_colour(settings, *ratio))]
             })
             .collect();
-        let label = Label::new(&rows, point.place).framed();
+        let label = Label::new(&rows, placer.lettering, point.place).framed();
         let best = label
             .beside(POINT_GAP)
             .into_iter()

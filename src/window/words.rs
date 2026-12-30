@@ -231,8 +231,20 @@ const FRENCH: &[(&str, &str)] = &[
         "{site} : les altitudes diffèrent de {difference:.0f} m, la plus haute est utilisée",
     ),
     (
-        "the chart does not cover the whole map: part of it is blank",
-        "la carte ne couvre pas toute la feuille : une partie reste blanche",
+        "the centre is outside the chart: the map shows the part nearest to it",
+        "le centre est en dehors de la carte : la feuille montre la partie la plus proche",
+    ),
+    ("Names and altitudes", "Noms et altitudes"),
+    ("Narrow", "Étroits"),
+    ("Medium", "Moyens"),
+    ("Wide", "Larges"),
+    ("Size", "Taille"),
+    ("Size of the letters (points)", "Taille des lettres (points)"),
+    ("White background", "Fond blanc"),
+    ("the size of the letters is missing", "il manque la taille des lettres"),
+    (
+        "the size of the letters must be between {smallest} and {largest} points",
+        "la taille des lettres doit être entre {smallest} et {largest} points",
     ),
     ("{site}: elevation unknown, no circles", "{site} : altitude inconnue, pas de cercles"),
     (

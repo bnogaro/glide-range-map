@@ -2,8 +2,9 @@ use super::layout::{LEGEND_ROW, Layout, PageSettings};
 use super::lines::{LINE_WIDTH, LineColours};
 use super::{BLACK, ratio_colour};
 use crate::airspace::{Airspace, GROUPS};
-use crate::canvas::{Canvas, Colour, Font, MM, Paint};
+use crate::canvas::{Canvas, Colour, MM, Paint};
 use crate::charts::ChartSheet;
+use crate::fonts::Font;
 use crate::glide::GlideSettings;
 use crate::messages::{Value, fill, short};
 use crate::sites::LandingSite;
@@ -52,7 +53,7 @@ pub fn draw_legend(
         row += 1.0;
     }
     for (font, text) in explanations(sheet, sites, settings, page) {
-        let size = SIZE * (layout.width / font.width(&text, SIZE)).min(1.0);
+        let size = SIZE * (layout.legend_width() / font.width(&text, SIZE)).min(1.0);
         canvas.text(left, top - row * LEGEND_ROW, font, size, &text);
         row += 1.0;
     }
@@ -133,7 +134,7 @@ fn draw_line_colours(canvas: &mut Canvas, mut x: f64, y: f64, title: &str, colou
 
 fn draw_scale_bar(canvas: &mut Canvas, layout: &Layout, scale: f64, y: f64) {
     let kilometre = 1000.0 / layout.metres_per_point;
-    let right = layout.left + layout.width;
+    let right = layout.left + layout.legend_width();
     canvas.line_width(0.6);
     canvas.line_colour(BLACK);
     for start in (0..10).step_by(2) {

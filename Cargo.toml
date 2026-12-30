@@ -44,6 +44,7 @@ winresource = "0.1"
 
 [dev-dependencies]
 egui_kittest = "0.38"
+skrifa = "0.50"
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -31,6 +31,7 @@ fn draws_a_map() {
         &["--centre", "lfmg"][..],
         &["--no-overlap", "--whole-area", "--portrait", "--paper", "a4", "--language", "en", "--scale", "200000"],
         &["--terrain", &terrain, "--airspace", &airspace, "--allow", "D"],
+        &["--letters", "medium", "--letter-size", "6", "--label-background"],
     ] {
         let (said, code, written) = map_command(options);
         assert_eq!((code, written), (0, true), "{}", said.notes);
@@ -45,6 +46,7 @@ fn a_map_with_a_mistake_is_not_written() {
     for (options, reason) in [
         (&["--centre", "nowhere"][..], "Error: no site to put at the centre of the map\n"),
         (&["--terrain", "gone.xcm"], "Error: gone.xcm: "),
+        (&["--letter-size", "40"], "Error: the size of the letters must be between 5 and 12 points\n"),
         (&["--terrain", &terrain, "--airspace", &airspace, "--allow-zone", "NONE"], ": no zone named NONE\n"),
     ] {
         let (said, code, written) = map_command(options);

@@ -17,7 +17,7 @@ use super::widgets::{
 use super::{App, Section, words};
 use crate::form::{SCALES, SPACINGS_KM, key, offered_groups};
 use crate::messages::{Message, short};
-use crate::render::Paper;
+use crate::render::{LetterWidth, Paper};
 use crate::sites::{LandingSite, METRES_PER_FOOT, SiteKind};
 use crate::texts::Language;
 
@@ -359,6 +359,14 @@ impl App {
         toggle(ui, &mut self.form.landscape, &ways, width);
         title(ui, &self.say("Scale"));
         toggle(ui, &mut self.form.scale, &SCALES.map(|scale| (scale, scale_name(scale))), width);
+        title(ui, &self.say("Names and altitudes"));
+        let widths = LetterWidth::ALL.into_iter().zip(["Narrow", "Medium", "Wide"]);
+        let widths: Vec<(LetterWidth, String)> = widths.map(|(width, name)| (width, self.say(name))).collect();
+        toggle(ui, &mut self.form.letter_width, &widths, width);
+        let (shown, name) = (self.say("Size"), self.say("Size of the letters (points)"));
+        number_row(ui, &mut self.typed, &shown, (&name, "pt"), &mut self.form.letter_size);
+        let name = self.say("White background");
+        ui.checkbox(&mut self.form.label_background, name);
     }
 
     // Circles

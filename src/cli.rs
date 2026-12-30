@@ -11,7 +11,7 @@ use crate::airspace::{ALLOWED, Airspace, GROUPS, read_airspace};
 use crate::charts::{ChartSheet, file_digest, identify_chart};
 use crate::glide::{GlideSettings, Unit, circles_for, spaced_radii};
 use crate::messages::{Error, short};
-use crate::render::{Centre, MapRequest, PageSettings, Paper, render_map};
+use crate::render::{Centre, LetterWidth, Lettering, MapRequest, PageSettings, Paper, render_map};
 use crate::sites::{LandingSite, add_sites, read_sites};
 use crate::terrain::{CLEARANCE_M, Ground};
 use crate::texts::Language;
@@ -46,6 +46,7 @@ struct Arguments {
 }
 
 #[derive(Debug, clap::Args)]
+#[expect(clippy::struct_excessive_bools, reason = "each of these is an option of the command")]
 struct MapArguments {
     /// Chart PDF to draw on
     #[arg(long)]
@@ -87,6 +88,15 @@ struct MapArguments {
     /// Pressure in hPa, for flight levels
     #[arg(long, default_value_t = 1013.0)]
     qnh: f64,
+    /// Width of the letters of names and altitudes
+    #[arg(long, default_value = "narrow", value_parser = LetterWidth::ALL.map(LetterWidth::code))]
+    letters: String,
+    /// Their size in points
+    #[arg(long, default_value_t = Lettering::default().size)]
+    letter_size: f64,
+    /// Write names and altitudes on white, which hides the chart under them
+    #[arg(long)]
+    label_background: bool,
     /// Language of the legend
     #[arg(long, default_value = "fr", value_parser = ["fr", "en"])]
     language: String,
@@ -208,6 +218,11 @@ fn write_map(
         language: Language::from_code(&map.language).unwrap_or(Language::French),
         overlap: !map.no_overlap,
         whole_area: map.whole_area,
+        lettering: Lettering {
+            width: LetterWidth::from_code(&map.letters).unwrap_or(LetterWidth::Narrow),
+            size: map.letter_size,
+            background: map.label_background,
+        },
         ground,
     };
     let (pdf, warnings) = render_map(&MapRequest { chart, sheet, sites, settings, page: &page })?;

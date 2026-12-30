@@ -56,6 +56,37 @@ impl ChartSheet {
         (0.0..=self.width_pt).contains(&x) && (0.0..=self.height_pt).contains(&y)
     }
 
+    /// The size on the chart, in its own directions, of a frame that has north up.
+    fn turned(&self, (width, height): (f64, f64)) -> (f64, f64) {
+        let (sin, cos) = (self.turn.sin().abs(), self.turn.cos().abs());
+        (width * cos + height * sin, width * sin + height * cos)
+    }
+
+    /// The centre nearest to this one that keeps a frame on the chart, given half the size of the frame.
+    pub fn nearest_centre(&self, (east, north): (f64, f64), half: (f64, f64)) -> (f64, f64) {
+        let zoom = self.metres_per_point();
+        let half = self.turned(half);
+        let (x, y) = self.to_page(east, north);
+        // In the middle when the frame takes all of the chart, or a hair more because of rounding.
+        let keep = |at: f64, half: f64, length: f64| at.min(length - half).max(half.min(length / 2.0));
+        self.to_projected(keep(x, half.0 / zoom, self.width_pt), keep(y, half.1 / zoom, self.height_pt))
+    }
+
+    /// The largest frame with north up that fits on the chart, and is not larger than this one.
+    pub fn largest_frame(&self, (width, height): (f64, f64), projected_per_point: f64) -> (f64, f64) {
+        let zoom = self.metres_per_point() / projected_per_point;
+        let (across, down) = (self.width_pt * zoom, self.height_pt * zoom);
+        let (needed_across, needed_down) = self.turned((width, height));
+        let share = (across / needed_across).min(down / needed_down).min(1.0);
+        // One side may still have room to grow.
+        let (sin, cos) = (self.turn.sin().abs(), self.turn.cos().abs());
+        let room = |left: f64, part: f64| if part > 1e-9 { left / part } else { f64::INFINITY };
+        let other = height * share;
+        let width = width.min(room(across - other * sin, cos)).min(room(down - other * cos, sin));
+        let height = height.min(room(across - width * cos, sin)).min(room(down - width * sin, cos));
+        (width, height)
+    }
+
     pub fn shows(&self, lon: f64, lat: f64) -> bool {
         let (east, north) = self.projection.forward(lon, lat);
         self.holds(east, north)

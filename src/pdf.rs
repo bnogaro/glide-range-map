@@ -8,7 +8,8 @@ use std::time::SystemTime;
 
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 
-use crate::canvas::{Font, Opacity, number};
+use crate::canvas::{Opacity, number};
+use crate::fonts::{Embedded, Font};
 use crate::messages::Error;
 use crate::sites::file_name;
 
@@ -120,7 +121,10 @@ impl Pages {
         let id = self.document.add_object(form);
         let form = ChartForm::write(&self.document, id);
         self.document.objects.remove(&id);
-        Some(write_page(&form, &Sheet { title, size: self.sizes[number], under: "/Chart Do", drawing: b"" }))
+        Some(write_page(
+            &form,
+            &Sheet { title, size: self.sizes[number], under: "/Chart Do", drawing: b"", font: Font::Bold },
+        ))
     }
 }
 
@@ -289,6 +293,47 @@ pub struct Sheet<'a> {
     /// Instructions that draw `/Chart`, then those of the drawing.
     pub under: &'a str,
     pub drawing: &'a [u8],
+    /// The font of the labels, besides those of the legend.
+    pub font: Font,
+}
+
+/// The objects of a font that goes inside the file: the font as the page names it, its measures, and its letters.
+fn embedded_font(font: Font, embedded: &Embedded, first: usize) -> [Vec<u8>; 3] {
+    let name = font.name();
+    let widths = font.widths().map(|width| width.to_string()).join(" ");
+    let bounds = embedded.bounds.map(|side| side.to_string()).join(" ");
+    let letters = packed(embedded.data);
+    let mut file =
+        format!("<</Filter /FlateDecode /Length {} /Length1 {}>>\nstream\n", letters.len(), embedded.data.len())
+            .into_bytes();
+    file.extend(letters);
+    file.extend(b"\nendstream");
+    [
+        format!(
+            "<</Type /Font /Subtype /TrueType /BaseFont /{name} /Encoding /WinAnsiEncoding /FirstChar 32 \
+             /LastChar 255 /Widths [{widths}] /FontDescriptor {} 0 R>>",
+            first + 1
+        )
+        .into_bytes(),
+        // 32 is for a font with the usual letters.
+        format!(
+            "<</Type /FontDescriptor /FontName /{name} /Flags 32 /FontBBox [{bounds}] /ItalicAngle 0 /Ascent {} \
+             /Descent {} /CapHeight {} /StemV 100 /FontFile2 {} 0 R>>",
+            embedded.ascent,
+            embedded.descent,
+            embedded.capitals,
+            first + 2
+        )
+        .into_bytes(),
+        file,
+    ]
+}
+
+fn packed(data: &[u8]) -> Vec<u8> {
+    let mut packed = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    // Writing to memory does not fail.
+    let _ = packed.write_all(data);
+    packed.finish().unwrap_or_default()
 }
 
 /// The whole file.
@@ -296,10 +341,7 @@ pub fn write_page(chart: &ChartForm, sheet: &Sheet<'_>) -> Vec<u8> {
     let mut content = Vec::with_capacity(sheet.under.len() + sheet.drawing.len());
     content.extend(sheet.under.as_bytes());
     content.extend(sheet.drawing);
-    let mut packed = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
-    // Writing to memory does not fail.
-    let _ = packed.write_all(&content);
-    let content = packed.finish().unwrap_or_default();
+    let content = packed(&content);
 
     let mut file = Vec::with_capacity(chart.start.len() + content.len() + 20 * chart.offsets.len() + 4096);
     file.extend(&chart.start);
@@ -315,12 +357,16 @@ pub fn write_page(chart: &ChartForm, sheet: &Sheet<'_>) -> Vec<u8> {
 
     add(format!("<</Type /Catalog /Pages {pages} 0 R>>").as_bytes());
     add(format!("<</Type /Pages /Count 1 /Kids [{page} 0 R]>>").as_bytes());
-    let fonts: String = Font::ALL
+    let mut fonts: String = Font::LEGEND
         .map(|font| {
             let name = font.name();
             format!("/{name} <</Type /Font /Subtype /Type1 /BaseFont /{name} /Encoding /WinAnsiEncoding>>")
         })
         .concat();
+    let embedded = sheet.font.embedded().map(|embedded| embedded_font(sheet.font, embedded, info + 1));
+    if embedded.is_some() {
+        let _ = std::fmt::Write::write_fmt(&mut fonts, format_args!("/{} {} 0 R", sheet.font.name(), info + 1));
+    }
     let opacities: String = Opacity::ALL
         .map(|opacity| format!("/{} <</CA {value} /ca {value}>>", opacity.name(), value = opacity.value()))
         .concat();
@@ -341,6 +387,9 @@ pub fn write_page(chart: &ChartForm, sheet: &Sheet<'_>) -> Vec<u8> {
     write_text(&mut title, &letters);
     title.extend(b" /Producer (glide-range-map)>>");
     add(&title);
+    for object in embedded.iter().flatten() {
+        add(object);
+    }
 
     let table = file.len();
     let _ = write!(file, "xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1);
