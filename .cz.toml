@@ -3,4 +3,5 @@ name = "cz_conventional_commits"
 version_provider = "cargo"  # bumps Cargo.toml and Cargo.lock together
 tag_format = "v$version"
 update_changelog_on_bump = true
+changelog_incremental = true  # the first sections are written by hand
 major_version_zero = true  # breaking changes bump the minor while in 0.x
