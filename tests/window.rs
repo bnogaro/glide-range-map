@@ -515,7 +515,10 @@ fn settings_are_saved_and_opened_again() {
 fn each_setting_changes_the_map() {
     let mut window = Window::new(&centred());
     window.wait_for_map();
+    let both_sides = "Print on both sides: the explanations are on the back, page 2.";
+    assert!(!window.has(both_sides));
     window.click("A5");
+    assert!(window.has(both_sides));
     window.click("1:125\u{a0}000");
     window.wait_for_map();
     assert_eq!(window.summary("Map"), "1:125\u{a0}000, A5 landscape, Montagne Noire");

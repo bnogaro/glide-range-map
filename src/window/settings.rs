@@ -140,7 +140,13 @@ impl App {
             self.save_pdf(ui.ctx());
         }
         let hint = self.say("Print it at 100%, without fitting it to the page.");
-        ui.vertical_centered(|ui| ui.label(RichText::new(hint).small().color(look::SOFT)));
+        ui.vertical_centered(|ui| {
+            ui.label(RichText::new(hint).small().color(look::SOFT));
+            if self.form.paper.explains_on_back() {
+                let hint = self.say("Print on both sides: the explanations are on the back, page 2.");
+                ui.label(RichText::new(hint).small().color(look::SOFT));
+            }
+        });
     }
 
     /// What is set in a section, the most important first since the end may be cut off.

@@ -1,4 +1,4 @@
-use super::layout::{Layout, PageSettings};
+use super::layout::{Layout, PAGE_MARGIN, PageSettings};
 use super::lines::{LINE_WIDTH, LineColours};
 use super::{BLACK, ratio_colour};
 use crate::airspace::{Airspace, GROUPS};
@@ -19,6 +19,11 @@ const ROW: f64 = 3.6 * MM;
 const ABOVE: f64 = 5.0 * MM;
 const BELOW: f64 = 0.4 * MM;
 const LEAST_HEIGHT: f64 = 27.0 * MM;
+/// Of the letters on the back, where there is room.
+const BACK_SIZE: f64 = 9.0;
+/// Between two paragraphs of the back, and from line to line, in sizes of the letters.
+const BACK_GAP: f64 = 0.6;
+const LINE: f64 = 1.15;
 const GAP: f64 = 6.0;
 const COLOUR_BOX: f64 = 16.0;
 const LONGEST_BAR: f64 = 60.0 * MM;
@@ -54,10 +59,16 @@ impl Legend {
             Font::Bold.width(&altitude_title(settings, page), SIZE) + GAP + ratios + scale_width(page.scale) > width;
         let colours_under = !page.overlap
             && Font::Bold.width(&line_title(settings, page), SIZE) + most_colours(sites, settings) > width;
-        let paragraphs: Vec<Paragraph> = explanations(sheet, sites, settings, page)
-            .into_iter()
-            .map(|(font, text)| Paragraph::fitted(font, &text, width))
-            .collect();
+        let on_back = page.paper.explains_on_back();
+        // What nobody may miss stays beside the map.
+        let texts = if on_back {
+            let back = page.language.texts().back.to_owned();
+            vec![(Font::Bold, warning(page).to_owned()), (Font::Regular, back)]
+        } else {
+            explanations(sheet, sites, settings, page)
+        };
+        let paragraphs: Vec<Paragraph> =
+            texts.into_iter().map(|(font, text)| Paragraph::fitted(font, &text, width)).collect();
         let rows = 1 + usize::from(ratios_under) + usize::from(!page.overlap) + usize::from(colours_under);
         let text: f64 = paragraphs.iter().map(Paragraph::height).sum();
         Self {
@@ -65,7 +76,7 @@ impl Legend {
             ratios_under,
             colours_under,
             paragraphs,
-            height: (ABOVE + rows as f64 * ROW + text + BELOW).max(LEAST_HEIGHT),
+            height: (ABOVE + rows as f64 * ROW + text + BELOW).max(if on_back { 0.0 } else { LEAST_HEIGHT }),
         }
     }
 
@@ -151,7 +162,7 @@ impl Paragraph {
     }
 
     fn line_height(&self) -> f64 {
-        1.15 * self.size
+        LINE * self.size
     }
 
     fn height(&self) -> f64 {
@@ -205,6 +216,48 @@ fn colour_width(text: &str) -> f64 {
     COLOUR_BOX + 3.0 + Font::Bold.width(text, SIZE) + 8.0
 }
 
+/// The instructions of the page on the back, with all the explanations.
+pub fn draw_back(sheet: &ChartSheet, sites: &[LandingSite], settings: &GlideSettings, page: &PageSettings) -> Vec<u8> {
+    let (width, height) = (page.legend_width(), page.page_size().1 - 2.0 * PAGE_MARGIN);
+    let title = title(page);
+    let title_size = TITLE_SIZE.min(TITLE_SIZE * width / Font::Bold.width(&title, TITLE_SIZE));
+    let texts = explanations(sheet, sites, settings, page);
+    let mut size = BACK_SIZE;
+    // A list of many files or zones needs smaller letters to stay on the page.
+    let paragraphs = loop {
+        let paragraphs: Vec<(Font, Vec<String>)> =
+            texts.iter().map(|(font, text)| (*font, wrapped(*font, text, size, width))).collect();
+        let lines: usize = paragraphs.iter().map(|(_, lines)| lines.len()).sum();
+        let used = TITLE_SIZE + (LINE * lines as f64 + BACK_GAP * paragraphs.len() as f64) * size;
+        let fits = |(font, lines): &(Font, Vec<String>)| lines.iter().all(|line| font.width(line, size) <= width);
+        if used <= height && paragraphs.iter().all(fits) {
+            break paragraphs;
+        }
+        size *= 0.95;
+    };
+    let mut canvas = Canvas::default();
+    canvas.fill_colour(BLACK);
+    let mut y = page.page_size().1 - PAGE_MARGIN - TITLE_SIZE;
+    canvas.text(PAGE_MARGIN, y, Font::Bold, title_size, &title);
+    for (font, lines) in paragraphs {
+        y -= BACK_GAP * size;
+        for line in lines {
+            y -= LINE * size;
+            canvas.text(PAGE_MARGIN, y, font, size, &line);
+        }
+    }
+    canvas.into_content()
+}
+
+fn warning(page: &PageSettings) -> &'static str {
+    let texts = page.language.texts();
+    match (&page.ground, page.airspace()) {
+        (_, Some(_)) => texts.warning_with_airspace,
+        (Some(_), None) => texts.warning_with_ground,
+        (None, None) => texts.warning,
+    }
+}
+
 fn explanations(
     sheet: &ChartSheet,
     sites: &[LandingSite],
@@ -232,12 +285,7 @@ fn explanations(
     if let Some(airspace) = airspace {
         rows.push((Font::Regular, airspace_text(airspace, texts.airspace)));
     }
-    let warning = match (ground, airspace) {
-        (_, Some(_)) => texts.warning_with_airspace,
-        (Some(_), None) => texts.warning_with_ground,
-        (None, None) => texts.warning,
-    };
-    rows.push((Font::Bold, warning.to_owned()));
+    rows.push((Font::Bold, warning(page).to_owned()));
     let mut values = vec![("title", Value::from(sheet.title.as_str())), ("credit", sheet.credit.as_str().into())];
     let chart = sheet.valid_from.map_or(texts.placed, |date| {
         values.push(("date", date.into()));
@@ -320,6 +368,7 @@ mod tests {
     use super::super::layout::tests::{page, sheet};
     use super::*;
     use crate::glide::Unit;
+    use crate::sites::SiteKind;
 
     fn settings() -> GlideSettings {
         GlideSettings::new(&[5.0, 10.0, 20.0], &[10.0, 20.0, 30.0], 300.0, Unit::Feet).unwrap()
@@ -342,6 +391,29 @@ mod tests {
     }
 
     #[test]
+    fn the_back_holds_any_number_of_files() {
+        let page = PageSettings { paper: Paper::A5, ..page() };
+        let lowest = |count: usize| {
+            let site = |number: usize| LandingSite {
+                name: "Nord".to_owned(),
+                code: String::new(),
+                lat: 43.5,
+                lon: 2.0,
+                elevation_m: None,
+                kind: SiteKind::Outlanding,
+                description: String::new(),
+                source: format!("sites number {number}.cup"),
+            };
+            let sites: Vec<LandingSite> = (0..count).map(site).collect();
+            let back = String::from_utf8(draw_back(&sheet(), &sites, &settings(), &page)).unwrap();
+            assert!((0..count).all(|number| back.contains(&format!("{number}.cup"))));
+            let heights = back.lines().filter_map(|line| line.split_once(" Td")?.0.rsplit(' ').next()?.parse().ok());
+            heights.fold(f64::INFINITY, f64::min)
+        };
+        assert!(lowest(1) >= PAGE_MARGIN && lowest(300) >= PAGE_MARGIN);
+    }
+
+    #[test]
     fn the_scale_bar_leaves_room_for_the_title() {
         for (scale, km) in [(500_000.0, 10.0), (250_000.0, 10.0), (125_000.0, 5.0), (50_000.0, 2.0), (10_000.0, 1.0)] {
             assert_eq!(bar_km(scale), km);
@@ -361,7 +433,8 @@ mod tests {
         };
         let (small, large) = (legend(Paper::A5), legend(Paper::A3));
         assert_eq!((small.0, small.1, large.0, large.1), (true, true, false, false));
-        assert!(small.2 > large.2);
+        // Its explanations are on the back.
+        assert!(small.2 < large.2);
     }
 
     #[test]

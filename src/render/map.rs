@@ -4,7 +4,7 @@ use rayon::prelude::*;
 
 use super::labels::{Corners, Label, LabelPlacer, MARK_RADIUS, Row};
 use super::layout::{Layout, PageSettings};
-use super::legend::{Legend, title};
+use super::legend::{Legend, draw_back, title};
 use super::lines::{LineColours, Stretch, draw_marked_points, draw_shared_lines, marked_points, shared_stretches};
 use super::rings::{CIRCLE_POINTS, Ring, altitudes, draw_circle_labels, rings_of};
 use super::{BLACK, CIRCLE_COLOUR, HALO, RATIO_COLOURS};
@@ -81,6 +81,8 @@ pub fn render_map(request: &MapRequest<'_>) -> Result<Map, Error> {
     warnings.extend(scene.draw(&mut canvas, &stretches, &colours));
     legend.draw(&mut canvas, &layout, settings, page, &colours);
 
+    let back = page.paper.explains_on_back().then(|| draw_back(sheet, sites, settings, page));
+
     let form = ChartForm::read(chart, sheet.page)?;
     let sheet = Sheet {
         title: &title(page),
@@ -88,6 +90,7 @@ pub fn render_map(request: &MapRequest<'_>) -> Result<Map, Error> {
         under: &place_chart(sheet, &layout),
         drawing: &canvas.into_content(),
         font: page.lettering.font(),
+        back: back.as_deref(),
     };
     let pdf = write_page(&form, &sheet);
     Ok(Map { pdf, layout, warnings })

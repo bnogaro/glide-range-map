@@ -37,6 +37,11 @@ impl Paper {
         }
     }
 
+    /// Whether the explanations go on the back, because under the map they would take too much of its place.
+    pub fn explains_on_back(self) -> bool {
+        self == Self::A5
+    }
+
     /// The short side and the long one, in points.
     fn sides(self) -> (f64, f64) {
         match self {

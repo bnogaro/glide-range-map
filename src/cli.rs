@@ -231,6 +231,9 @@ fn write_map(
         said.note(&format!("Warning: {warning}"));
     }
     said.result(&format!("{} written: print it at 100%, without fitting it to the page", map.output.display()));
+    if page.paper.explains_on_back() {
+        said.result("Print on both sides: the explanations are on the back, page 2");
+    }
     Ok(())
 }
 

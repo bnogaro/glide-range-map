@@ -42,6 +42,7 @@ pub struct Texts {
     pub whole: &'static str,
     pub beyond: &'static str,
     pub margin: &'static str,
+    pub back: &'static str,
     pub warning: &'static str,
     pub warning_with_ground: &'static str,
     pub ground: &'static str,
@@ -64,6 +65,7 @@ static FRENCH: Texts = Texts {
     whole: "toute la zone",
     beyond: "Au-delà du dernier cercle visible, il faut plus haut.",
     margin: "Marge de {margin:g} m au-dessus du terrain. Cercles à {radii} km.",
+    back: "Explications au dos : à lire avant d'utiliser la carte.",
     warning: "Les cercles ignorent le relief, le vent et les espaces aériens. Ne remplace pas la carte \
         officielle en vigueur.",
     warning_with_ground: "Les cercles ignorent le vent et les espaces aériens. Ne remplace pas la carte officielle en \
@@ -91,6 +93,7 @@ static ENGLISH: Texts = Texts {
     whole: "whole area",
     beyond: "Beyond the last visible circle, more altitude is needed.",
     margin: "Margin of {margin:g} m above the field. Circles at {radii} km.",
+    back: "Explanations on the back: read them before you use the map.",
     warning: "Circles ignore terrain, wind and airspace. This map does not replace the current official \
         chart.",
     warning_with_ground: "Circles ignore wind and airspace. This map does not replace the current official chart.",

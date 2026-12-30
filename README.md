@@ -179,6 +179,9 @@ own is only made larger or smaller: at 1:125 000, the SIA chart shows nothing mo
 twice as large. The smaller the page and the larger the scale, the fewer sites fit on it,
 and a site outside the map has no circles on it.
 
+On A5, the explanations would take too much of the map: they are on a second page, to print
+on the back. The glide ratios, the colours, the scale and the warning stay under the map.
+
 Print the PDF at 100%, without fitting it to the page, or the scale is wrong.
 The chart itself is not included here. A chart or edition that has not been
 positioned yet is refused here, because misplaced circles would look right and

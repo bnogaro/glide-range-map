@@ -191,6 +191,33 @@ scenarios! {
     english_feet_three_ratios: "english-feet-three-ratios",
 }
 
+#[test]
+fn only_a5_has_its_explanations_on_the_back() {
+    for (paper, landscape) in [("a5", true), ("a5", false), ("a4", false), ("a3", true)] {
+        let changes = json!({"paper": paper, "landscape": landscape});
+        let pdf = map(&form("split-airspace", &changes)).drawing.unwrap().pdf;
+        let document = Document::load_mem(&pdf).unwrap();
+        let pages = document.get_pages();
+        let size = |page: u32| document.get_dictionary(pages[&page]).unwrap().get(b"MediaBox").unwrap();
+        // How the texts of each page read, whatever the lines they are on.
+        let text = |page: u32| document.extract_text(&[page]).unwrap().split_whitespace().collect::<Vec<_>>().join(" ");
+        let explanations = ["Entre deux cercles, lire le cercle extérieur.", "Pointillés", "made-up.cup"];
+        let (explains, silent) = if paper == "a5" { (2, Some(1)) } else { (1, None) };
+        assert_eq!(pages.len(), explains as usize);
+        assert_eq!(size(1), size(explains));
+        // Each page names what its instructions use.
+        let resources = |page: u32| document.get_page_resources(pages[&page]).unwrap().0.unwrap();
+        assert!(resources(explains).has(b"ExtGState") && resources(explains).has(b"Font"));
+        for words in explanations {
+            assert!(text(explains).contains(words), "{paper}: {words}");
+            assert!(silent.is_none_or(|page| !text(page).contains(words)), "{paper}: {words}");
+        }
+        // The warning is always beside the map.
+        assert!(text(1).contains("Ne remplace pas la carte officielle en vigueur."));
+        assert_eq!(text(1).contains("Explications au dos"), paper == "a5");
+    }
+}
+
 fn problem(changes: &Value) -> String {
     let created = "2026-12-29".parse().unwrap();
     let library = Library::new(folder("library"));
