@@ -6,9 +6,11 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use glide_range_map::airspace::read_airspace;
+use glide_range_map::library::Library;
 use glide_range_map::sites::{SiteFile, find_duplicates, read_sites};
 use glide_range_map::terrain::{Area, read_terrain};
-use glide_range_map::window::files::Role;
+use glide_range_map::window::downloads::{Progress, Web, fetch, read_areas};
+use glide_range_map::window::files::{Role, add};
 use glide_range_map::window::sources::source;
 
 const ALPS: &str = "https://raw.githubusercontent.com/planeur-net/outlanding/bd3864fcf6120c7cd0cf708f2a348189d29b3601";
@@ -127,4 +129,21 @@ fn page(address: &str) -> String {
     let done = done.unwrap();
     assert!(done.status.success(), "{address}: {}", String::from_utf8_lossy(&done.stderr));
     String::from_utf8_lossy(&done.stdout).into_owned()
+}
+
+#[test]
+#[ignore = "downloads"]
+fn the_files_of_corsica_are_downloaded() {
+    let areas = read_areas(&Web).unwrap();
+    assert!(areas.len() > 60, "{}", areas.len());
+    let corsica = areas.iter().find(|area| area.name == "Corsica, France").unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::new(folder.path().join("library"));
+    let files = fetch(corsica, &Web, folder.path(), &Progress::default()).unwrap();
+    assert_eq!(files.iter().map(|(role, _)| *role).collect::<Vec<_>>(), [Role::Airspace, Role::Sites, Role::Terrain]);
+    for (role, path) in &files {
+        assert!(add(*role, path, &library).is_ok(), "{}", path.display());
+    }
+    // Of Italy too.
+    assert!(read_airspace(&files[0].1).unwrap().len() > 2500);
 }

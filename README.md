@@ -38,8 +38,12 @@ files, or drop them on the window. Then choose the area, circles, glide ratios,
 margin, airspace and sites, in five sections of which one is open at a time. A
 closed section still says what is set in it.
 
-"Where to find it?", beside each kind of file, links to the pages where it can be
-downloaded. The program itself downloads nothing.
+"Download the files of an area…" fetches the sites, terrain and airspace of a part of
+the world from [XCSoar](https://download.xcsoar.org/), [planeur.net](https://github.com/planeur-net)
+and [openAIP](https://www.openaip.net/) (CC BY-NC 4.0). The airspace includes that of
+the countries around, where openAIP has it. The chart is not included, because the SIA
+wants an account. "Where to find it?", beside each kind of file, links to the pages to
+download it by hand. Nothing else in the program uses the internet.
 
 The preview is a picture of the PDF that you save. Files and settings stay on your
 computer, and the next start finds them again. The small menu above the sections

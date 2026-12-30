@@ -1,7 +1,10 @@
 //! The settings, on the left of the window: five sections, of which one is open. A closed one still says what is set.
 
+use std::sync::atomic::Ordering;
+
 use eframe::egui::{
-    Align, Color32, Frame, Layout, Margin, Panel, Popup, PopupCloseBehavior, RichText, ScrollArea, TextEdit, Ui, vec2,
+    Align, Button, Color32, Frame, Layout, Margin, Panel, Popup, PopupCloseBehavior, RichText, ScrollArea, Spinner,
+    TextEdit, Ui, vec2,
 };
 
 use super::files::Role;
@@ -11,7 +14,7 @@ use super::widgets::{
     Chooser, FIELD_MARGIN, chip, cross, icon_button, link, link_button, number_field, number_row, plain, section,
     title, toggle,
 };
-use super::{App, Section};
+use super::{App, Section, words};
 use crate::form::{SCALES, SPACINGS_KM, key, offered_groups};
 use crate::messages::{Message, short};
 use crate::render::Paper;
@@ -241,6 +244,62 @@ impl App {
             _ => {}
         }
         ui.label(RichText::new(self.say("You can also drop files on this window.")).small().color(look::SOFT));
+        self.files_of_an_area(ui);
+    }
+
+    /// Everything but the chart, in a few clicks.
+    fn files_of_an_area(&mut self, ui: &mut Ui) {
+        ui.add_space(4.0);
+        let credit =
+            "The sites, terrain and airspace, from XCSoar, planeur.net and openAIP (CC BY-NC 4.0). Not the chart.";
+        if let Some(progress) = self.downloading.clone() {
+            let [file, files] = [&progress.file, &progress.files].map(|count| count.load(Ordering::Relaxed));
+            let megabytes = progress.bytes.load(Ordering::Relaxed) as f64 / 1e6;
+            let text = if files == 0 {
+                self.say("Reading the list of areas…")
+            } else {
+                let done = format!("{megabytes:.0}");
+                let values = vec![("file", file.into()), ("files", files.into()), ("done", done.into())];
+                self.tell(&Message::new("Downloading file {file} of {files}: {done} MB", values))
+            };
+            ui.horizontal(|ui| {
+                ui.add(Spinner::new().size(16.0));
+                ui.label(text);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if link(ui, &self.say("Cancel"), &self.say("Cancel the download")) {
+                        progress.is_cancelled.store(true, Ordering::Relaxed);
+                        self.downloading = None;
+                    }
+                });
+            });
+            ui.ctx().request_repaint_after_secs(0.2);
+        } else if self.areas.is_empty() {
+            let name = self.say("Download the files of an area…");
+            if ui.add_sized([ui.available_width(), 34.0], Button::new(name)).clicked() {
+                self.list_areas(ui.ctx());
+            }
+            ui.label(RichText::new(self.say(credit)).small().color(look::SOFT));
+        } else {
+            let mut names: Vec<(&str, usize)> = self
+                .areas
+                .iter()
+                .enumerate()
+                .map(|(number, area)| (words::area(&area.name, self.form.language), number))
+                .collect();
+            names.sort_by_key(|(name, _)| plain(name));
+            let shown: Vec<&str> = names.iter().map(|(name, _)| *name).collect();
+            let chooser = Chooser {
+                name: &self.say("Files of an area"),
+                chosen: &self.say("Choose an area…"),
+                search: &self.say("Type to search"),
+                nothing: &self.say("Nothing found"),
+            };
+            if let Some(chosen) = chooser.show(ui, &shown) {
+                let area = self.areas[names[chosen].1].clone();
+                self.download_area(ui.ctx(), area);
+            }
+            ui.label(RichText::new(self.say(credit)).small().color(look::SOFT));
+        }
     }
 
     /// The pages where this kind of file can be downloaded, behind a question so that they take no room.

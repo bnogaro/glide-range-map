@@ -1,4 +1,4 @@
-//! Where the files that a map needs can be downloaded. The program itself never downloads anything.
+//! Where the files that a map needs can be downloaded by hand.
 
 use super::files::Role;
 

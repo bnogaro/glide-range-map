@@ -26,13 +26,14 @@ regex = "1"
 rfd = "0.18"
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.11"
+tempfile = "3"
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier", "win-system-proxy"] }
 # Only to turn on drawing with several threads in the version that hayro uses.
 vello_cpu = { version = "0.4", features = ["multithreading"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 egui_kittest = "0.38"
-tempfile = "3"
 
 [lints.rust]
 unsafe_code = "forbid"

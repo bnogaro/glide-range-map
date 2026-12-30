@@ -23,6 +23,46 @@ pub fn french(english: &str) -> Option<&'static str> {
     FRENCH.iter().find(|(known, _)| *known == english).map(|(_, french)| *french)
 }
 
+/// The name of an area, which comes from a list that can change. In English when it is not known here.
+pub fn area(name: &str, language: Language) -> &str {
+    match language {
+        Language::English => name,
+        Language::French => AREAS.iter().find(|(known, _)| *known == name).map_or(name, |(_, french)| french),
+    }
+}
+
+/// The areas of Europe.
+const AREAS: &[(&str, &str)] = &[
+    ("Apennines, Italy", "Apennins, Italie"),
+    ("Balearic Islands, Spain", "Baléares, Espagne"),
+    ("Bulgaria", "Bulgarie"),
+    ("Central Spain", "Espagne, centre"),
+    ("Central Sweden", "Suède, centre"),
+    ("Corsica, France", "Corse"),
+    ("Czechia and Slovakia", "Tchéquie et Slovaquie"),
+    ("Denmark", "Danemark"),
+    ("Finland", "Finlande"),
+    ("France", "France"),
+    ("French Alps", "France, Alpes"),
+    ("Germany", "Allemagne"),
+    ("Hungary", "Hongrie"),
+    ("Ireland", "Irlande"),
+    ("Northern Norway", "Norvège, nord"),
+    ("Northern Spain", "Espagne, nord"),
+    ("Northern Sweden", "Suède, nord"),
+    ("Poland", "Pologne"),
+    ("Portugal", "Portugal"),
+    ("Sardinia, Italy", "Sardaigne, Italie"),
+    ("South-west France", "France, sud-ouest"),
+    ("Southern Italy", "Italie, sud"),
+    ("Southern Norway", "Norvège, sud"),
+    ("Southern Spain", "Espagne, sud"),
+    ("Southern Sweden", "Suède, sud"),
+    ("Turkey", "Turquie"),
+    ("Ukraine", "Ukraine"),
+    ("United Kingdom", "Royaume-Uni"),
+];
+
 const FRENCH: &[(&str, &str)] = &[
     ("Glide range map", "Carte de finesse"),
     ("Files", "Fichiers"),
@@ -277,6 +317,23 @@ const FRENCH: &[(&str, &str)] = &[
         "{file} : cette version du fichier d'openAIP cache la nature de certaines zones, prenez celle en _asp_v2.txt",
     ),
     ("planeur.net: airspace", "planeur.net : espaces aériens"),
+    ("Download the files of an area…", "Télécharger les fichiers d'une région…"),
+    ("Files of an area", "Fichiers d'une région"),
+    ("Choose an area…", "Choisir une région…"),
+    ("Reading the list of areas…", "Lecture de la liste des régions…"),
+    ("Downloading file {file} of {files}: {done} MB", "Fichier {file} sur {files} : {done} Mo"),
+    ("Cancel the download", "Annuler le téléchargement"),
+    ("Files added: {area}", "Fichiers ajoutés : {area}"),
+    (
+        "The sites, terrain and airspace, from XCSoar, planeur.net and openAIP (CC BY-NC 4.0). Not the chart.",
+        "Les terrains, le relief et les espaces aériens, de XCSoar, planeur.net et openAIP (CC BY-NC 4.0). Pas la \
+         carte.",
+    ),
+    (
+        "the list of areas cannot be read, add the files one by one",
+        "la liste des régions n'est pas lisible, ajoutez les fichiers un par un",
+    ),
+    ("{address} could not be downloaded: {reason}", "{address} n'a pas pu être téléchargé : {reason}"),
     ("Needed", "Nécessaire"),
     ("Optional", "Facultatif"),
     ("Paper", "Papier"),
