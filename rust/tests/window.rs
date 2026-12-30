@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, DroppedFile, Event, Key, Modifiers, PointerButton, Pos2, accesskit::Role as Widget};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use glide_range_map::form::Form;
 use glide_range_map::geo::Projection;
 use glide_range_map::library::Library;
@@ -131,6 +131,16 @@ impl Window {
         self.harness.run_steps(3);
     }
 
+    /// Click on the name of a section.
+    fn open(&mut self, section: &str) {
+        self.harness.get_by_role_and_label(Widget::Button, section).click();
+        self.harness.run_steps(3);
+    }
+
+    fn open_menu(&mut self) {
+        self.click("Language, units and saved settings");
+    }
+
     fn click_at(&mut self, place: Pos2) {
         self.harness.hover_at(place);
         self.harness.step();
@@ -175,6 +185,12 @@ impl Window {
         self.harness.query_all_by_label_contains(text).next().is_some()
     }
 
+    /// What is written under the name of a section.
+    fn summary(&self, section: &str) -> String {
+        let section = self.harness.get_by_role_and_label(Widget::Button, section);
+        section.accesskit_node().description().unwrap_or_default()
+    }
+
     fn form(&self) -> &Form {
         self.harness.state().form()
     }
@@ -199,6 +215,7 @@ fn the_last_settings_are_drawn_again_at_the_next_start() {
     let mut window = Window::new(&centred());
     window.wait_for_map();
     assert!(window.harness.state().is_ready(), "{:?}", window.harness.root());
+    window.open("Circles");
     window.fill("Margin above the field (m)", "350");
     window.wait_for_map();
     let kept = Library::new(window.path("data")).read_last().unwrap();
@@ -229,6 +246,7 @@ fn a_click_on_the_map_centres_it_there() {
 fn a_wrong_setting_hides_the_map_until_it_is_corrected() {
     let mut window = Window::new(&centred());
     window.wait_for_map();
+    window.open("Circles");
     window.fill("Glide ratio 1", "");
     window.fill("Glide ratio 2", "abc");
     window.wait_for_map();
@@ -255,7 +273,16 @@ fn the_wheel_enlarges_the_map_around_the_pointer() {
     let still = after.min + after.size() * egui::vec2(0.75, 0.75);
     assert!((still.x - place.x).abs() < 2.0, "{place} {still}");
 
-    window.click("x1");
+    window.click("Fit");
+    assert!((window.view().width() - before.width()).abs() < 0.5);
+    window.click("Zoom in");
+    let middle = window.view().center();
+    assert!((window.view().width() / before.width() - 1.5).abs() < 0.01);
+    assert!((middle.x - before.center().x).abs() < 2.0, "{middle} {before}");
+    window.click("Zoom out");
+    assert!((window.view().width() - before.width()).abs() < 0.5);
+    // All of it is already shown.
+    window.click("Zoom out");
     assert!((window.view().width() - before.width()).abs() < 0.5);
 }
 
@@ -297,10 +324,12 @@ fn files_are_added_with_their_buttons() {
     assert_eq!(form.site_files, ["made-up.cup"]);
     assert_eq!((form.terrain.as_str(), form.airspace.as_str()), ("made-up.xcm", "made-up.txt"));
 
+    window.open("Map");
     window.choose("Centre on a site", "montagne");
     window.wait_for_map();
     assert!(window.harness.state().is_ready(), "{:?}", window.harness.root());
 
+    window.open("Files");
     window.click("Remove made-up.txt");
     window.click("Remove made-up.xcm");
     window.click("Remove made-up.cup");
@@ -329,13 +358,15 @@ fn a_dropped_file_goes_where_it_belongs_or_changes_nothing() {
         assert!(!window.path("data/files").join(name).exists(), "{name}");
     }
     window.drop_files(&[made_up("made-up.xcm")]);
-    window.wait_for_text("Terrain: made-up.xcm");
+    window.open("Files");
+    window.wait_for_text("made-up.xcm");
 }
 
 #[test]
 fn a_file_replaced_by_another_of_the_same_name_is_read_again() {
     let mut window = Window::new(&centred());
     window.wait_for_map();
+    window.open("Sites");
     assert!(window.has("Plateau"));
     let path = window.path("made-up.cup");
     let sites = std::fs::read_to_string(made_up("made-up.cup")).unwrap();
@@ -351,11 +382,13 @@ fn settings_are_saved_and_opened_again() {
     window.wait_for_map();
     let target = window.path("settings.json");
     *window.answers.save.lock().unwrap() = Some(target.clone());
+    window.open_menu();
     window.click("Save the settings…");
     window.wait_for_text("Saved: ");
     let saved = window.form().clone();
     window.click("A4");
     window.click("Portrait");
+    window.open_menu();
     window.click("Feet");
     assert_ne!(window.form(), &saved);
     window.answers.open.lock().unwrap().push(target);
@@ -369,55 +402,64 @@ fn settings_are_saved_and_opened_again() {
 fn each_setting_changes_the_map() {
     let mut window = Window::new(&centred());
     window.wait_for_map();
-    window.fill("Largest circle (km)", "12");
-    window.click("Stop at equal altitude");
-    window.click("Altitude for the whole area");
-    window.harness.get_by_role_and_label(Widget::ComboBox, "Scale").click();
-    window.harness.run_steps(3);
     window.click("1:500\u{a0}000");
+    window.open("Circles");
+    window.fill("Largest circle (km)", "12");
+    window.click("Separate");
+    window.click("Altitude for the whole area");
     let form = window.form();
     assert_eq!((form.largest_km, form.overlap, form.whole_area, form.scale), (Some(12.0), false, true, 500_000.0));
 
-    window.harness.get_by_role_and_label(Widget::ComboBox, "Circles").click();
-    window.harness.run_steps(3);
-    window.click("Chosen radii");
+    window.click("Other");
     window.fill("Radii in km, separated by spaces", "2,5 7");
     assert_eq!((window.form().spacing_km, window.form().radii.join("|")), (0.0, "2,5|7".to_owned()));
     window.wait_for_map();
     assert!(window.harness.state().is_ready(), "{:?}", window.harness.root());
 
-    window.click("fr");
-    assert!(window.has("Carte de finesse") && window.has("Choisir la carte (PDF)…"));
+    window.open_menu();
+    window.click("Français");
+    assert!(window.has("Carte de finesse") && window.has("Enregistrer le PDF…"));
 }
 
 #[test]
 fn sites_are_switched_one_by_one_or_all_at_once() {
     let mut window = Window::new(&centred());
     window.wait_for_map();
-    assert!(window.has("12 of 12 sites on the map are drawn"), "{:?}", window.harness.root());
+    window.open("Sites");
+    assert!(window.summary("Sites").starts_with("12 of 12 "), "{:?}", window.harness.root());
     window.click("Plateau");
-    assert!(window.has("11 of 12 sites"));
+    assert!(window.summary("Sites").starts_with("11 of 12 "));
     window.click("Select none");
-    assert!(window.has("0 of 12 sites"));
+    assert!(window.summary("Sites").starts_with("0 of 12 "));
     window.click("Nord");
-    assert!(window.has("1 of 12 sites"));
+    assert!(window.summary("Sites").starts_with("1 of 12 "));
     window.click("Select all");
     window.click("Outlanding fields");
-    assert!(window.has("5 of 12 sites"));
+    assert!(window.summary("Sites").starts_with("5 of 12 "));
     window.click("Outlanding fields");
-    assert!(window.has("12 of 12 sites"));
+    assert!(window.summary("Sites").starts_with("12 of 12 "));
+
+    window.fill("Find a site on the map", "vallee");
+    assert!(window.has("Vallée Est") && !window.has("Plateau"));
+    window.fill("Find a site on the map", "nowhere");
+    assert!(window.has("Nothing found"));
 }
 
 #[test]
 fn an_unknown_elevation_can_be_typed() {
     let mut window = Window::new(&centred());
     window.wait_for_map();
+    window.click("Sites without circles: 1");
     assert!(window.has("Sans altitude: "), "{:?}", window.harness.root());
-    window.fill("Elevation (m)", "210");
+    window.harness.key_press(Key::Escape);
+    window.harness.run_steps(3);
+    window.open("Sites");
+    assert!(window.has("elevation?"));
+    window.fill("Elevation of Sans altitude (m)", "210");
     window.wait_for_map();
     assert_eq!(window.form().elevations_m, [("Sans altitude (43.3500, 2.0667)".to_owned(), 210.0)]);
-    assert!(!window.has("Sans altitude: "), "{:?}", window.harness.root());
-    window.fill("Elevation (m)", "");
+    assert!(!window.has("Sites without circles"), "{:?}", window.harness.root());
+    window.fill("Elevation of Sans altitude (m)", "");
     assert_eq!(window.form().elevations_m, []);
 }
 
@@ -427,6 +469,7 @@ fn airspace_is_allowed_by_class_and_zone_by_zone() {
         Form { terrain: "made-up.xcm".to_owned(), airspace: "made-up.txt".to_owned(), overlap: false, ..centred() };
     let mut window = Window::new(&form);
     window.wait_for_map();
+    window.open("Airspace");
     window.click("Class D");
     assert!(window.form().allowed.iter().any(|class| class == "D"));
     window.click("Class D");
@@ -439,6 +482,7 @@ fn airspace_is_allowed_by_class_and_zone_by_zone() {
     window.fill("Pressure (QNH, hPa), for flight levels", "1000");
     window.wait_for_map();
     assert!(window.harness.state().is_ready(), "{:?}", window.harness.root());
+    window.open("Circles");
     // One altitude for a whole area would be wrong next to a zone.
     window.click("Altitude for the whole area");
     assert!(!window.form().whole_area);
@@ -515,6 +559,7 @@ fn a_bad_click_is_shown_and_can_be_taken_back() {
     let mut window = Window::new(&centred());
     window.wait_for_map();
     window.answers.open.lock().unwrap().push(unknown_chart(&window));
+    window.open("Files");
     window.click("Choose the chart (PDF)…");
     window.wait_for_chart();
 
@@ -590,6 +635,32 @@ fn a_mistake_in_the_program_is_said_and_the_window_goes_on() {
     window.click("A4");
     window.wait_for_map();
     assert!(window.harness.state().is_ready());
+}
+
+#[test]
+fn one_section_is_open_and_the_others_say_what_is_set() {
+    let mut window =
+        Window::new(&Form { airspace: "made-up.txt".to_owned(), terrain: "made-up.xcm".to_owned(), ..centred() });
+    window.wait_for_map();
+    let is_open = |window: &Window, field: &str| window.harness.query_by_label(field).is_some();
+    assert!(is_open(&window, "Paper") && !is_open(&window, "Glide ratios"));
+    window.open("Circles");
+    assert!(!is_open(&window, "Paper") && is_open(&window, "Glide ratios"));
+    window.open("Circles");
+    assert!(!is_open(&window, "Paper") && !is_open(&window, "Glide ratios"));
+
+    assert_eq!(window.summary("Files"), "4 files");
+    assert_eq!(window.summary("Map"), "1:250\u{a0}000, A3 landscape, Montagne Noire");
+    assert_eq!(window.summary("Circles"), "Margin 300 m, glide ratio 10 / 20");
+    assert_eq!(window.summary("Airspace"), "Allowed: E, G, RMZ");
+
+    // What is missing is said without opening anything.
+    window.open("Circles");
+    window.fill("Margin above the field (m)", "");
+    assert_eq!(window.summary("Circles"), "A margin and a glide ratio are needed");
+    window.open("Files");
+    window.click("Remove made-up.txt");
+    assert_eq!(window.summary("Airspace"), "Not taken into account");
 }
 
 // The words

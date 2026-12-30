@@ -5,13 +5,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{
-    ColorImage, Context, CursorIcon, Id, Image, Modal, RichText, Sense, Spinner, Stroke, TextEdit, TextStyle,
-    TextureHandle, Ui,
+    Align, Button, Color32, ColorImage, Context, CursorIcon, Id, Image, Layout, Modal, RichText, Sense, Spinner,
+    Stroke, TextEdit, TextStyle, TextureHandle, Ui,
 };
 
 use super::files::Chart;
-use super::widgets::{Chooser, Zoomed, cross, green, orange, red, toggle};
-use super::{App, Event, image, texture};
+use super::widgets::{Chooser, FIELD_MARGIN, Zoomed, cross, title, toggle};
+use super::{App, Event, card, image, look, texture};
 use crate::library::{Library, Placed, keep_placed};
 use crate::messages::{Error, Message};
 use crate::pdf::Pages;
@@ -205,28 +205,33 @@ impl App {
     /// False when the user gives up.
     fn place(&mut self, ui: &mut Ui, placing: &mut Placing) -> bool {
         let mut goes_on = true;
-        ui.horizontal(|ui| {
-            ui.heading(self.say("Place the chart"));
-            goes_on = !ui.button(self.say("Cancel")).clicked();
-        });
-        let steps = "This chart is new here. Show at least {count} places on it, far from each other.";
-        ui.label(self.say_with(steps, "count", MIN_POINTS));
-        ui.label(self.say("Choose a site, click near it on the chart, then click exactly on its symbol."));
-        ui.horizontal_wrapped(|ui| {
-            let label = ui.label(self.say("Name of the chart, with its edition"));
-            ui.add(TextEdit::singleline(&mut placing.title).desired_width(320.0)).labelled_by(label.id);
-            if placing.sizes.len() > 1 {
-                let mut page = placing.page;
-                let name = |page: usize| self.say_with("Page {number}", "number", page + 1);
-                toggle(ui, &mut page, &(0..placing.sizes.len()).map(|page| (page, name(page))).collect::<Vec<_>>());
-                if page != placing.page {
-                    placing.turn_to(page);
-                    self.start(ui.ctx(), placing.load());
+        card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.heading(self.say("Place the chart"));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    goes_on = !ui.button(self.say("Cancel")).clicked();
+                });
+            });
+            let steps = "This chart is new here. Show at least {count} places on it, far from each other.";
+            ui.label(self.say_with(steps, "count", MIN_POINTS));
+            ui.horizontal_wrapped(|ui| {
+                let label = ui.label(self.say("Name of the chart, with its edition"));
+                ui.add(TextEdit::singleline(&mut placing.title).margin(FIELD_MARGIN).desired_width(320.0))
+                    .labelled_by(label.id);
+                if placing.sizes.len() > 1 {
+                    let mut page = placing.page;
+                    let name = |page: usize| self.say_with("Page {number}", "number", page + 1);
+                    let pages: Vec<_> = (0..placing.sizes.len()).map(|page| (page, name(page))).collect();
+                    toggle(ui, &mut page, &pages, 90.0 * pages.len() as f32);
+                    if page != placing.page {
+                        placing.turn_to(page);
+                        self.start(ui.ctx(), placing.load());
+                    }
                 }
-            }
+            });
+            self.choose_target(ui, placing);
+            self.progress(ui, placing);
         });
-        self.choose_target(ui, placing);
-        self.progress(ui, placing);
         self.overview(ui, placing);
         self.detail(ui.ctx(), placing);
         goes_on
@@ -236,29 +241,44 @@ impl App {
 
     fn choose_target(&mut self, ui: &mut Ui, placing: &mut Placing) {
         if self.outcome.sites.is_empty() {
-            ui.colored_label(orange(ui), self.say("Add a site file to choose places by name."));
+            ui.colored_label(look::ORANGE, self.say("Add a site file to choose places by name."));
         }
         let sites = std::mem::take(&mut self.outcome.sites);
         let candidates = placing.candidates(&sites);
         let names: Vec<&str> = candidates.iter().map(|site| site.name.as_str()).collect();
         let mut target = None;
+        let mut use_point = false;
         ui.horizontal_wrapped(|ui| {
-            ui.allocate_ui([280.0, 44.0].into(), |ui| {
+            // Every part is a name with its field below, so that they stand on one line.
+            let part = |ui: &mut Ui, width: f32, inside: &mut dyn FnMut(&mut Ui)| {
+                ui.allocate_ui([width, 56.0].into(), |ui| ui.vertical(|ui| inside(ui)));
+            };
+            part(ui, 270.0, &mut |ui| {
                 let chooser = Chooser {
                     name: &self.say("Site to find on the chart"),
                     chosen: placing.target.as_ref().map_or("", |target| target.name.as_str()),
                     search: &self.say("Type to search"),
                     nothing: &self.say("Nothing found"),
                 };
-                let site = ui.vertical(|ui| chooser.show(ui, &names)).inner.map(|chosen| candidates[chosen]);
+                let site = chooser.show(ui, &names).map(|chosen| candidates[chosen]);
                 target = site.map(|site| Target { name: site.name.clone(), lon: site.lon, lat: site.lat });
             });
-            ui.label(self.say("or a point of the grid:"));
+            part(ui, 185.0, &mut |ui| {
+                ui.add_space(33.0);
+                ui.label(self.say("or a point of the grid:"));
+            });
             for (name, text) in [("Latitude", &mut placing.latitude), ("Longitude", &mut placing.longitude)] {
-                let label = ui.label(self.say(name));
-                ui.add(TextEdit::singleline(text).hint_text("43°30'").desired_width(70.0)).labelled_by(label.id);
+                part(ui, 80.0, &mut |ui| {
+                    let label = title(ui, &self.say(name));
+                    let field = TextEdit::singleline(text).hint_text("43°30'").margin(FIELD_MARGIN).desired_width(80.0);
+                    ui.add(field).labelled_by(label.id);
+                });
             }
-            if ui.button(self.say("Use this point")).clicked() {
+            part(ui, 130.0, &mut |ui| {
+                ui.add_space(26.0);
+                use_point = ui.button(self.say("Use this point")).clicked();
+            });
+            if use_point {
                 let read = |text: &str, limit| parse_degrees(text, limit);
                 match read(&placing.latitude, 90.0).and_then(|lat| Ok((read(&placing.longitude, 180.0)?, lat))) {
                     Ok((lon, lat)) => {
@@ -273,10 +293,11 @@ impl App {
             self.aim(ui.ctx(), placing, target);
         }
         // Always there, so that the chart does not move just before it is clicked.
-        let text = placing.target.as_ref().map_or(String::new(), |target| {
-            self.say_with("Now click near {name} on the chart.", "name", target.name.as_str())
-        });
-        ui.label(RichText::new(text).strong());
+        let text = placing.target.as_ref().map_or_else(
+            || self.say("Choose a site, click near it on the chart, then click exactly on its symbol."),
+            |target| self.say_with("Now click near {name} on the chart.", "name", target.name.as_str()),
+        );
+        ui.label(RichText::new(text).font(look::bold(14.0)).color(look::ACCENT));
     }
 
     fn aim(&mut self, ctx: &Context, placing: &mut Placing, target: Target) {
@@ -305,12 +326,12 @@ impl App {
             });
             return;
         };
-        toggle(ui, &mut placing.zoom, &[1.0, 2.0, 3.0].map(|zoom| (zoom, format!("x{zoom}"))));
         let per_point = f64::from(overview.resolution_vec2().x) / placing.sizes[placing.page].0;
         let name = self.say("Map");
         let view = Zoomed { name: &name, picture: overview, zoom: &mut placing.zoom };
         let points = &placing.points;
-        let clicked = view.show(ui, |ui, place| {
+        let names = self.zoom_names();
+        let clicked = view.show(ui, names.each_ref().map(String::as_str), |ui, place| {
             for point in points {
                 let centre = place(point.x * per_point, point.y * per_point);
                 ui.painter().circle_stroke(centre, 9.0, Stroke::new(3.0, MARK));
@@ -330,7 +351,7 @@ impl App {
         let shown = Modal::new(Id::unique("detail")).show(ctx, |ui| {
             let text = "Click exactly on the middle of the symbol of {name}.";
             let text = self.say_with(text, "name", target.name.as_str());
-            ui.label(RichText::new(&text).strong());
+            ui.label(RichText::new(&text).font(look::bold(14.0)));
             let side = (ctx.content_rect().height() * 0.75).min(DETAIL_PIXELS as f32);
             if let Some(picture) = &detail.picture {
                 let image = Image::from_texture(picture).fit_to_exact_size([side, side].into());
@@ -362,13 +383,13 @@ impl App {
     fn progress(&mut self, ui: &mut Ui, placing: &mut Placing) {
         let placement = placing.placement();
         let mut forgotten = None;
-        ui.horizontal_wrapped(|ui| {
+        let points = |ui: &mut Ui| {
             for (number, point) in placing.points.iter().enumerate() {
                 let mut text = LayoutJob::default();
                 let font = TextStyle::Body.resolve(ui.style());
                 text.append(&point.name, 0.0, TextFormat::simple(font.clone(), ui.visuals().text_color()));
                 if let Some(error) = placement.as_ref().and_then(|placement| placement.errors_mm[number]) {
-                    let colour = if error > TOLERANCE_MM { red(ui) } else { green(ui) };
+                    let colour = if error > TOLERANCE_MM { look::RED } else { look::GREEN };
                     let error = self.say_with("{error} mm off", "error", format!("{error:.1}"));
                     text.append(&error, 8.0, TextFormat::simple(font, colour));
                 }
@@ -383,7 +404,10 @@ impl App {
                     });
                 });
             }
-        });
+        };
+        if !placing.points.is_empty() {
+            ui.horizontal_wrapped(points);
+        }
         if let Some(placement) = &placement {
             let scale = thousands(placement.printed_scale(&placing.points));
             let text = "Scale found: 1:{scale}. Compare it with the one printed on the chart.";
@@ -394,9 +418,10 @@ impl App {
             None => Some(points_needed(placing.points.len())),
         };
         if let Some(problem) = problem {
-            ui.colored_label(orange(ui), self.tell(&problem));
+            ui.colored_label(look::ORANGE, self.tell(&problem));
         } else {
-            let button = eframe::egui::Button::new(RichText::new(self.say("Use this chart")).strong());
+            let text = RichText::new(self.say("Use this chart")).font(look::bold(14.0)).color(Color32::WHITE);
+            let button = Button::new(text).fill(look::ACCENT).stroke(Stroke::NONE);
             if ui.add_enabled(!placing.saving, button).clicked() {
                 placing.finish(self.library.clone()).into_iter().for_each(|work| self.start(ui.ctx(), work));
             }

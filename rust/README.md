@@ -18,6 +18,7 @@ From the repository's folder, `make rust-lint`, `make rust-test` and `make rust-
 
 - `src/window/` is the window, drawn with egui. Reading files and drawing maps happens in threads, which send an
   `Event` when they are done. A new text needs its French in `words.rs`, and a test checks it.
+- `src/window/look.rs` holds the colours, fonts and icons. The font is Inter, in `assets/` with its licence (OFL).
 - `tests/window.rs` clicks through the window without a screen. The dialogs that choose files are answered by the test.
 - `src/bin/glide-range-map-worker.rs` draws one map for each JSON line it reads: the benchmark and the comparisons
   drive it.

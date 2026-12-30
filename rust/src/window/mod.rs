@@ -3,6 +3,7 @@
 //! The settings are the values of a `Form`. When they have stood still for a moment, the map is drawn again.
 
 pub mod files;
+mod look;
 mod placing;
 mod settings;
 mod widgets;
@@ -16,8 +17,8 @@ use std::sync::LazyLock;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use eframe::egui::{
-    self, CentralPanel, ColorImage, Context, Panel, RichText, Spinner, TextureFilter, TextureHandle, TextureOptions,
-    Ui, ViewportCommand,
+    self, Align, CentralPanel, Color32, ColorImage, Context, Frame, Layout, Margin, Panel, Popup, PopupCloseBehavior,
+    RichText, ScrollArea, Spinner, Stroke, TextureFilter, TextureHandle, TextureOptions, Ui, ViewportCommand, vec2,
 };
 use regex::Regex;
 
@@ -28,8 +29,9 @@ use crate::messages::{Error, Message, Value};
 use crate::preview::{Outcome, Picture, draw};
 use crate::sites::LandingSite;
 use files::{Added, Chart, Dialogs, Role, SystemDialogs};
+use look::Icon;
 use placing::Placing;
-use widgets::{Typed, Zoomed, cross, red, toggle};
+use widgets::{Typed, Zoomed, cross, icon_button};
 
 const SETTLE_S: f64 = 0.6;
 
@@ -51,6 +53,16 @@ struct Drawn {
     picture: Option<ColorImage>,
 }
 
+/// A part of the settings.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Section {
+    Files,
+    Map,
+    Circles,
+    Airspace,
+    Sites,
+}
+
 pub struct App {
     form: Form,
     library: Library,
@@ -58,6 +70,10 @@ pub struct App {
     sender: Sender<Event>,
     events: Receiver<Event>,
     typed: Typed,
+    /// One at a time, so that all their names stay in sight.
+    open: Option<Section>,
+    /// What the listed sites are searched for.
+    search: String,
     /// Names of the zones in the airspace file.
     zones: Vec<String>,
 
@@ -70,6 +86,7 @@ pub struct App {
     busy: bool,
     zoom: f32,
     title: String,
+    has_look: bool,
     /// The settings last looked at and since when, and those the map was drawn with.
     seen: Form,
     since: f64,
@@ -107,7 +124,12 @@ impl App {
         let (sender, events) = channel();
         // Settings of another version are ignored.
         let form = library.read_last().unwrap_or_default();
+        // Someone new starts with the files, and anyone else with what changes most.
+        let has_files = !form.chart.is_empty() && !form.site_files.is_empty();
         let mut app = Self {
+            open: Some(if has_files { Section::Map } else { Section::Files }),
+            search: String::new(),
+            has_look: false,
             seen: form.clone(),
             form,
             library,
@@ -146,14 +168,23 @@ impl App {
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
+        if !self.has_look {
+            // New fonts are there from the next frame on.
+            look::apply(ui.ctx());
+            self.has_look = true;
+            ui.ctx().request_repaint();
+            return;
+        }
         while let Ok(event) = self.events.try_recv() {
             self.receive(ui.ctx(), event);
         }
         let dropped = ui.input(|input| input.raw.dropped_files.clone());
         self.add_dropped(ui.ctx(), dropped.iter().map(|file| file.path().to_owned()).collect());
 
-        Panel::left("settings").default_size(350.0).min_size(300.0).show(ui, |ui| self.settings(ui));
-        CentralPanel::default().show(ui, |ui| self.right(ui));
+        let left = Panel::left("settings").resizable(false).exact_size(340.0);
+        left.frame(Frame::new().fill(Color32::WHITE)).show(ui, |ui| self.settings(ui));
+        let desk = Frame::new().fill(look::DESK).inner_margin(Margin::symmetric(12, 10));
+        CentralPanel::default().frame(desk).show(ui, |ui| self.right(ui));
         self.watch(ui);
 
         let title = self.say("Glide range map");
@@ -166,6 +197,7 @@ impl App {
     // Words
 
     fn say(&self, text: &'static str) -> String {
+        debug_assert!(words::french(text).is_some(), "no French for {text:?}");
         self.tell(&Message::plain(text))
     }
 
@@ -384,66 +416,123 @@ impl App {
 
     fn notices(&mut self, ui: &mut Ui) {
         let Some((message, is_problem)) = &self.notice else { return };
-        let (text, colour) = (self.tell(message), is_problem.then(|| red(ui)));
+        let (text, colour) = (self.tell(message), if *is_problem { look::RED } else { look::GREEN });
         let close = self.say("Close");
-        ui.horizontal_wrapped(|ui| {
-            if cross(ui, &close) {
-                self.notice = None;
-            }
-            let text = RichText::new(text).strong();
-            ui.label(if let Some(colour) = colour { text.color(colour) } else { text });
+        card(ui, |ui| {
+            ui.horizontal_top(|ui| {
+                let text = RichText::new(text).font(look::bold(14.0)).color(colour);
+                let width = ui.available_width() - 40.0;
+                ui.allocate_ui(vec2(width, 0.0), |ui| {
+                    ui.set_width(width);
+                    ui.add(egui::Label::new(text).wrap());
+                });
+                if cross(ui, &close) {
+                    self.notice = None;
+                }
+            });
         });
-        ui.separator();
+    }
+
+    fn save_pdf(&self, ctx: &Context) {
+        if let Some(drawing) = &self.outcome.drawing {
+            self.save(ctx, file_name_for(&drawing.centre.name, &self.form), Arc::clone(&drawing.pdf));
+        }
     }
 
     fn show_map(&mut self, ui: &mut Ui) {
-        ui.horizontal_wrapped(|ui| {
-            let save = egui::Button::new(RichText::new(self.say("Save the PDF…")).strong());
-            if ui.add_enabled(self.is_ready(), save).clicked()
-                && let Some(drawing) = &self.outcome.drawing
-            {
-                self.save(ui.ctx(), file_name_for(&drawing.centre.name, &self.form), Arc::clone(&drawing.pdf));
+        ui.allocate_ui_with_layout(vec2(ui.available_width(), 36.0), Layout::left_to_right(Align::Center), |ui| {
+            if self.error.is_none() {
+                self.warnings(ui);
             }
-            ui.label(self.say("Print it at 100%, without fitting it to the page."));
-            ui.separator();
-            toggle(ui, &mut self.zoom, &[1.0, 2.0, 3.0].map(|zoom| (zoom, format!("x{zoom}"))));
-            if self.busy {
-                ui.add(Spinner::new());
-                ui.label(self.say("Drawing the map…"));
-            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| self.state(ui));
         });
         if let Some(error) = &self.error {
-            ui.colored_label(red(ui), self.tell(error));
+            let text = RichText::new(self.tell(error)).font(look::bold(15.0)).color(look::RED);
             // A map that no longer matches the settings must not look current.
+            card(ui, |ui| ui.label(text));
             return;
         }
-        self.warnings(ui);
         let (Some(picture), Some(drawing)) = (&self.picture, &self.outcome.drawing) else {
             if !self.busy {
-                ui.weak(self.say("Add a chart and a site file to see the map."));
+                let text = self.say("Add a chart and a site file to see the map.");
+                ui.centered_and_justified(|ui| ui.label(RichText::new(text).size(16.0).color(look::SOFT)));
             }
             return;
         };
-        let name = words::translate(&Message::plain("Map"), self.form.language);
+        let name = self.say("Map");
+        let names = self.zoom_names();
         let view = Zoomed { name: &name, picture, zoom: &mut self.zoom };
-        if let Some((lon, lat)) = view.show(ui, |_, _| ()).and_then(|(x, y)| drawing.point_at(x, y)) {
+        let clicked = view.show(ui, names.each_ref().map(String::as_str), |_, _| ());
+        if let Some((lon, lat)) = clicked.and_then(|(x, y)| drawing.point_at(x, y)) {
             self.form.centre_site.clear();
             self.form.centre_point = Some([lon, lat]);
         }
     }
 
-    fn warnings(&self, ui: &mut Ui) {
-        let warnings = &self.outcome.warnings;
-        if warnings.is_empty() {
-            return;
+    fn zoom_names(&self) -> [String; 3] {
+        [self.say("Zoom out"), self.say("Fit"), self.say("Zoom in")]
+    }
+
+    /// Whether the picture shows the settings as they are now.
+    fn state(&self, ui: &mut Ui) {
+        if !self.is_settled() {
+            ui.label(RichText::new(self.say("Drawing the map…")).color(look::INK));
+            ui.add(Spinner::new().size(18.0).color(look::ACCENT));
+        } else if self.is_ready() {
+            ui.label(RichText::new(self.say("Map up to date")).color(look::GREEN));
+            let (rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), egui::Sense::hover());
+            Icon::Done.paint(ui.painter(), rect, look::GREEN);
         }
-        // Many sites can have a remark: they must not push the map out of the window.
-        egui::ScrollArea::vertical().id_salt("warnings").max_height(80.0).auto_shrink([false, true]).show(ui, |ui| {
-            for warning in warnings {
-                ui.colored_label(widgets::orange(ui), self.tell(warning));
+    }
+
+    /// Many sites can have a remark, so they are one click away instead of above the map.
+    fn warnings(&self, ui: &mut Ui) {
+        let (without, others): (Vec<&Message>, Vec<&Message>) =
+            self.outcome.warnings.iter().partition(|warning| says_no_circles(warning));
+        let name = match (without.len(), others.len()) {
+            (0, 0) => return,
+            (0, count) => self.say_with("Remarks: {count}", "count", count),
+            (count, 0) => self.say_with("Sites without circles: {count}", "count", count),
+            (count, others) => {
+                let counts = vec![("count", count.into()), ("others", others.into())];
+                self.tell(&Message::new("Sites without circles: {count}, other remarks: {others}", counts))
             }
+        };
+        let colours = (look::ORANGE, look::WARNING_FILL, look::WARNING_EDGE);
+        let button = icon_button(ui, Icon::Warning, &name, colours, vec2(0.0, 34.0));
+        let popup = Popup::menu(&button).close_behavior(PopupCloseBehavior::CloseOnClickOutside).width(460.0);
+        popup.show(|ui| {
+            // The menu would stretch the lines to its width.
+            let lines = Layout::top_down(Align::Min);
+            ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                ui.with_layout(lines, |ui| {
+                    for (title, messages) in [("Sites without circles", without), ("Other remarks", others)] {
+                        if !messages.is_empty() {
+                            widgets::title(ui, &self.say(title));
+                        }
+                        for message in messages {
+                            ui.label(self.tell(message));
+                            ui.separator();
+                        }
+                    }
+                })
+            });
         });
     }
+}
+
+fn says_no_circles(warning: &Message) -> bool {
+    warning.template.contains("no circles")
+}
+
+/// Something to read on the desk.
+fn card<R>(ui: &mut Ui, inside: impl FnOnce(&mut Ui) -> R) -> R {
+    let frame = Frame::new().fill(Color32::WHITE).stroke(Stroke::new(1.0, look::LINE)).corner_radius(9.0);
+    let shown = frame.inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        inside(ui)
+    });
+    shown.inner
 }
 
 fn file_name_for(centre: &str, form: &Form) -> String {
