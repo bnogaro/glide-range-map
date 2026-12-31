@@ -21,6 +21,8 @@ const NODES_PER_REACH: f64 = 100.0;
 const MOST_LIFTS: usize = 6;
 /// Just above the top of a zone.
 const ABOVE_ZONE_M: f64 = 0.5;
+/// A glide this close to the straight one over its corner was not lifted.
+const NOT_LIFTED_M: f64 = 0.01;
 /// Two altitudes closer than this are the same.
 const SAME_M: f64 = 5e-6;
 /// Altitudes are compared in whole micrometres, or rounding would choose between two glides that are as good.
@@ -592,6 +594,48 @@ impl Field {
         // A glide starts up to half a cell's loss above that.
         let cell = self.obstacles.metres[0];
         altitude_m <= f64::from(top) + self.obstacles.clearance_m + 1.0 + cell.0.max(cell.1) / 2.0 / self.ratio
+    }
+
+    /// The last place where the ground or a zone lifts the best glide from here, and its altitude there. None when
+    /// nothing does, so that only the distance to the site counts.
+    fn pinch(&self, place: Spot) -> Option<(Spot, f64)> {
+        let obstacles = &self.obstacles;
+        let (mut altitude_m, mut corner) = self.best(place)?;
+        let mut from = place;
+        loop {
+            let (to, corner_m) = self.corner(corner);
+            let path = obstacles.glide(to, from, self.ratio);
+            if altitude_m > corner_m + path.rise + NOT_LIFTED_M {
+                return (0..=path.count).find_map(|number| {
+                    let (spot, low_m) = (path.point(number), altitude_m - path.lost_m(number));
+                    let on_ground = f64::from(obstacles.top(spot)) + obstacles.clearance_m >= low_m - NOT_LIFTED_M;
+                    // A little lower, it would be inside the zone.
+                    let under_m = low_m - ABOVE_ZONE_M - NOT_LIFTED_M;
+                    let over_zone = || obstacles.zone_top(spot, under_m, under_m - obstacles.rounding_m).is_some();
+                    (on_ground || over_zone()).then_some((spot, low_m))
+                });
+            }
+            if corner == SITE {
+                return None;
+            }
+            (from, altitude_m) = (to, corner_m);
+            corner = self.corners[corner as usize];
+        }
+    }
+
+    /// Whether the same ridge or zone decides the altitude to two sites from a place, because a glider that passes it
+    /// on the way to one is high enough for the other. They then need the same from everywhere behind it, and which
+    /// one needs a little less is only a matter of rounding.
+    pub fn shares_pinch(&self, other: &Self, lon: f64, lat: f64) -> bool {
+        let place = self.obstacles.spot(lon, lat);
+        // From one cell to the next.
+        let cell = self.obstacles.metres[0];
+        let near_m = 1.0 + cell.0.max(cell.1) / self.ratio;
+        let reaches = |one: &Self, other: &Self| {
+            let passed = one.pinch(place).and_then(|(spot, low_m)| Some((other.altitude_m(spot)?, low_m)));
+            passed.is_some_and(|(needed_m, low_m)| needed_m <= low_m + near_m)
+        };
+        reaches(self, other) && reaches(other, self)
     }
 
     /// The lines around all places from where this altitude is enough.

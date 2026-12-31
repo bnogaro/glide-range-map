@@ -291,6 +291,13 @@ impl Territories {
         field.is_some_and(|field| field.is_on_ground(lon, lat, needed_m - one.elevation_m + field.arrival_m))
     }
 
+    /// Whether the same obstacle decides what both sites need at a place. A line there would say nothing either.
+    fn share_pinch(&self, sites: [usize; 2], (lon, lat): (f64, f64)) -> bool {
+        let field = |site: usize| self.contenders[site].ground.as_ref()?.field(self.glide_ratio());
+        let [one, other] = sites.map(field);
+        one.zip(other).is_some_and(|(one, other)| one.shares_pinch(other, lon, lat))
+    }
+
     pub fn has_detours(&self) -> bool {
         self.raster.is_some()
     }
@@ -343,7 +350,8 @@ impl Territories {
                     self.contenders[n].altitude_m(place, ratio).is_none_or(|third| third >= needed_m - SAME_NEED_M)
                 })
             };
-            (left_m.abs() <= SAME_NEED_M && !self.is_on_ground(one, place, needed_m) && is_least()).then_some(near)
+            let is_line = left_m.abs() <= SAME_NEED_M && !self.is_on_ground(one, place, needed_m) && is_least();
+            (is_line && !self.share_pinch([one, other], place)).then_some(near)
         };
         let mut crossings: HashMap<(usize, usize), Option<Point>> = HashMap::new();
         let mut links = Vec::new();

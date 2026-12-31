@@ -278,8 +278,8 @@ fn locate(point: Point) -> (f64, f64) {
     geo::towards(HOME.0, HOME.1, point.0.atan2(point.1).to_degrees(), point.0.hypot(point.1) * 1000.0)
 }
 
-fn territories(made: &Terrain, detours: bool) -> Territories {
-    let shared = obstacles(made.clone(), "");
+fn territories(made: &Terrain, zones: &str, detours: bool) -> Territories {
+    let shared = obstacles(made.clone(), zones);
     let contenders = [((0.0, 0.0), 447.0), ((9.0, 0.0), 500.0), ((2.0, -9.0), 400.0)].map(|(place, elevation_m)| {
         let (lon, lat) = locate(place);
         let one = site("One", lat, lon, Some(elevation_m));
@@ -298,7 +298,7 @@ fn territories(made: &Terrain, detours: bool) -> Territories {
 #[test]
 fn without_obstacles_the_ground_is_shared_as_by_circles() {
     let flat = terrain(COLUMNS, |_| 200);
-    let (with, without) = (territories(&flat, true), territories(&flat, false));
+    let (with, without) = (territories(&flat, "", true), territories(&flat, "", false));
     let (mut found, mut expected) = (with.lines(), without.lines());
     found.sort_by_key(|line| line.sites);
     expected.sort_by_key(|line| line.sites);
@@ -326,7 +326,7 @@ fn without_obstacles_the_ground_is_shared_as_by_circles() {
 #[test]
 fn the_ground_behind_a_wall_goes_to_the_site_that_a_detour_reaches_from_lowest() {
     let shared =
-        territories(&ground(|lon, lat| if (2.03..2.035).contains(&lon) && lat > 43.3 { 3000 } else { 200 }), true);
+        territories(&ground(|lon, lat| if (2.03..2.035).contains(&lon) && lat > 43.3 { 3000 } else { 200 }), "", true);
     // The wall is 3.5 km to the east of the first site, and the line between them would be further east.
     assert!(shared.owns(0, (3.0, 0.0)) && !shared.owns(0, (4.5, 0.0)));
     assert!(shared.owns(1, (4.5, 0.0)));
@@ -342,6 +342,40 @@ fn the_ground_behind_a_wall_goes_to_the_site_that_a_detour_reaches_from_lowest()
             );
         }
     }
+}
+
+/// Over a zone that is left by its near side, high enough for both sites, they need the same everywhere. Further back,
+/// ways out by different sides still meet in lines.
+/// Rounding must not draw lines there.
+#[test]
+fn no_line_is_drawn_where_the_same_zone_decides_for_both_sites() {
+    let flat = terrain(COLUMNS, |_| 200);
+    // 2 to 7 km to the east of the first site and 4 to 9 km to the north, right behind the middle of the first two.
+    let square = "AC R\nAN SQUARE\nAL SFC\nAH 1500M AMSL\nDP 43:26:33 N 002:00:50 E\nDP 43:29:15 N 002:00:50 E\n\
+                  DP 43:29:15 N 002:04:32 E\nDP 43:26:33 N 002:04:32 E\n";
+    let points = |zones: &str| -> Vec<Point> {
+        let lines = territories(&flat, zones, true).lines();
+        lines.into_iter().filter(|line| line.sites == [0, 1]).flat_map(|line| line.points).collect()
+    };
+    let count = |points: &[Point], from: f64, to: f64| {
+        points.iter().filter(|(x, y)| (0.0..9.0).contains(x) && (from..to).contains(y)).count()
+    };
+    let (without, with) = (points(""), points(square));
+    assert!(count(&without, 4.0, 5.4) > 0);
+    assert_eq!(count(&with, 4.0, 5.4), 0);
+    // In front of it, the line stays.
+    assert!(count(&with, -5.0, 3.0) >= count(&without, -5.0, 3.0));
+}
+
+/// Each side of a wall goes to its own site: the wall decides for both, but not the same way.
+#[test]
+fn a_line_stays_where_two_ways_over_a_ridge_meet() {
+    // Two ridges, one before each site, and the ground between them.
+    let ridge = |lon: f64| (2.015..2.02).contains(&lon) || (2.075..2.08).contains(&lon);
+    let made = ground(|lon, _| if ridge(lon) { 1300 } else { 200 });
+    let lines = territories(&made, "", true).lines();
+    let between = lines.iter().filter(|line| line.sites == [0, 1]).flat_map(|line| &line.points);
+    assert!(between.filter(|(x, y)| (3.0..6.0).contains(x) && y.abs() < 3.0).count() > 10);
 }
 
 #[test]
