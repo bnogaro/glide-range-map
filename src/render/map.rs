@@ -185,12 +185,13 @@ fn place_chart(sheet: &ChartSheet, layout: &Layout) -> String {
     let zoom = sheet.metres_per_point() / layout.projected_per_point;
     let (east, north) = sheet.to_projected(0.0, sheet.height_pt);
     let (x, y) = layout.from_projected(east, north);
+    let drawn = layout.drawn();
     format!(
         "q {:.4} {:.4} {:.4} {:.4} re W n {:.8} {:.8} {:.8} {:.8} {x:.4} {y:.4} cm /Chart Do Q\n",
-        layout.left,
-        layout.bottom,
-        layout.width,
-        layout.height,
+        drawn.left,
+        drawn.bottom,
+        drawn.width,
+        drawn.height,
         zoom * cos,
         zoom * sin,
         -zoom * sin,
@@ -259,7 +260,8 @@ impl<'a> Scene<'a> {
         let layout = self.layout;
         let rings = self.rings();
         let (labels, places, warnings) = self.labels(&rings, stretches);
-        let frame = (layout.left, layout.bottom, layout.width, layout.height);
+        let drawn = layout.drawn();
+        let frame = (drawn.left, drawn.bottom, drawn.width, drawn.height);
         canvas.save();
         canvas.clip(frame.0, frame.1, frame.2, frame.3);
         canvas.save();
@@ -293,9 +295,12 @@ impl<'a> Scene<'a> {
         canvas.restore();
         canvas.append(&labels);
         canvas.restore();
-        canvas.line_colour(BLACK);
-        canvas.line_width(0.8);
-        canvas.rectangle(layout.left, layout.bottom, layout.width, layout.height, Paint::Stroke);
+        // A cut a little aside would show beside a frame.
+        if layout.around == 0.0 {
+            canvas.line_colour(BLACK);
+            canvas.line_width(0.8);
+            canvas.rectangle(layout.left, layout.bottom, layout.width, layout.height, Paint::Stroke);
+        }
         warnings
     }
 
@@ -356,7 +361,10 @@ impl<'a> Scene<'a> {
         let extents: Vec<Option<f64>> = (0..self.sites.len())
             .into_par_iter()
             .map(|n| {
-                let on_map = |point| layout.contains(layout.from_plane(point));
+                let on_map = |point| {
+                    let point = layout.from_plane(point);
+                    layout.contains(point) || layout.around > 0.0 && layout.draws(point)
+                };
                 self.territories.as_ref().zip(self.numbers[n])?.0.extent_km(self.numbers[n]?, on_map)
             })
             .collect();

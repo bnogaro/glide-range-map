@@ -227,7 +227,7 @@ pub fn draw_back(
     contents: &Contents,
 ) -> Vec<u8> {
     let page_size = page.back_size();
-    let margin = page.paper.margin();
+    let margin = page.text_margin();
     let (width, height) = (page_size.0 - 2.0 * margin, page_size.1 - 2.0 * margin);
     let title = title(page);
     let title_size = TITLE_SIZE.min(TITLE_SIZE * width / Font::Bold.width(&title, TITLE_SIZE));

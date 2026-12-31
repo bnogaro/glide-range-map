@@ -214,6 +214,13 @@ The VAC charts are downloaded once and kept until the SIA publishes the next one
 28 days. Without them there is no booklet: choose "None" to make one offline. Check the date
 in the contents of the booklet, and print it again when it has passed.
 
+To have it printed by a print shop, tick "For a print shop" (`--print-shop`) and send the file as
+it is. Each page has 5 mm more on every side, to be cut off: 115 × 158 mm for A6, and 158 × 220 mm for A5. The
+maps go to the edge of the paper and over the fold, without a frame. Everything else stays 5 mm away
+from the cut and 10 mm from the binding, except on a map over two pages, where names and altitudes only
+avoid the fold itself. Blank pages at the end make a multiple of four. Fonts and pictures are in the
+file, but letters are not turned into shapes.
+
 On the command line:
 
 ```console
@@ -331,4 +338,5 @@ Commit messages follow [Conventional Commits](https://www.conventionalcommits.or
 GPL-3.0 or later. The fonts have their own licence, the OFL, in `assets/`:
 [Inter](https://rsms.me/inter/) in the window, and
 [Barlow Condensed](https://github.com/jpt/barlow) and
-[Archivo Narrow](https://github.com/Omnibus-Type/ArchivoNarrow) on the map.
+[Archivo Narrow](https://github.com/Omnibus-Type/ArchivoNarrow) for the labels of the map, and
+[Liberation Sans](https://github.com/liberationfonts/liberation-fonts) for its other texts.

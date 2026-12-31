@@ -408,6 +408,21 @@ fn the_booklet_has_its_settings_only_when_it_is_chosen() {
     window.wait_for_text("small.pdf");
     assert_eq!(*window.answers.name.lock().unwrap(), "livret_Montagne-Noire_A6.pdf");
 
+    window.open("Booklet");
+    let before = window.view();
+    window.click("For a print shop");
+    window.wait_for_map();
+    assert!(window.has("pages of 115 × 158 mm") && window.has("Page 1 of 4"), "{:?}", window.harness.root());
+    // Shown as it is after the cut.
+    assert!((window.view().aspect_ratio() - before.aspect_ratio()).abs() < 0.01);
+    window.click("Next pages");
+    assert!(window.has("Explanations and contents, Blank page"));
+    *window.answers.save.lock().unwrap() = Some(window.path("shop.pdf"));
+    window.click("Save the PDF…");
+    window.wait_for_text("shop.pdf");
+    assert_eq!(*window.answers.name.lock().unwrap(), "livret_Montagne-Noire_A6_115x158mm.pdf");
+    window.open("Map");
+
     // The sheet it was on before comes back.
     window.click("A3");
     window.wait_for_map();

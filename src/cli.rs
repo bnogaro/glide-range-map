@@ -80,6 +80,10 @@ struct MapArguments {
     /// With --booklet, the size of its pages when it is closed
     #[arg(long, default_value = "a5", value_parser = ["a5", "a6"], requires = "booklet")]
     booklet_page: String,
+    /// With --booklet, a file for a print shop: 5 mm more on each side of the pages, to cut off. Maps go to the edge
+    /// of the paper, text stays away from it, and blank pages at the end make a multiple of four
+    #[arg(long, requires = "booklet")]
+    print_shop: bool,
     /// With --booklet, every page of the VAC charts, not only the first landing chart of each airfield
     #[arg(long, requires = "booklet")]
     all_vac_pages: bool,
@@ -292,6 +296,7 @@ fn write_map(
             Some(_) => leaf.facing(),
         },
         landscape: !map.portrait && map.booklet.get(n) != Some(&1),
+        to_the_edge: map.print_shop,
         scale: if map.scale.is_empty() { sheet.scale.round() } else { f64::from(of_map(&map.scale, n)) },
         language: Language::from_code(&map.language).unwrap_or(Language::French),
         overlap: !map.no_overlap,
@@ -324,7 +329,9 @@ fn write_map(
             pages.len(),
             leaf.code().to_uppercase()
         ));
-        said.result(if leaf == Paper::A6 {
+        said.result(if map.print_shop {
+            "Send it to a print shop as it is: each page has 5 mm on every side to cut off"
+        } else if leaf == Paper::A6 {
             "Print it at 100% on both sides of A6 paper, or as a booklet on A5 paper"
         } else {
             "Print it at 100% on both sides of A5 paper, or as a booklet on A4 paper"

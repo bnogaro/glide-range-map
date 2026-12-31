@@ -17,6 +17,12 @@ const SMALL_MARGIN: f64 = 5.0 * MM;
 /// is lost there would be missing from the map.
 pub const INNER_MARGIN: f64 = 5.0 * MM;
 
+/// What a print shop cuts off on each side of a page. The chart goes on there, because no cut is exact.
+pub const CUT: f64 = 5.0 * MM;
+/// From the cut to anything that must be read. Print shops ask for it, and more beside the binding.
+pub const SAFE: f64 = 5.0 * MM;
+pub const BINDING: f64 = 10.0 * MM;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Paper {
     /// Two A5 pages side by side, each with its own margin on the inside. Only for a booklet, which is turned to read
@@ -87,12 +93,17 @@ impl Paper {
         if self.one_page() == Self::A6 { SMALL_MARGIN } else { PAGE_MARGIN }
     }
 
-    /// The short side and the long one, in points.
+    /// The short side and the long one, in points. Two facing pages lack the white between them.
     pub fn sides(self) -> (f64, f64) {
+        self.sides_with(INNER_MARGIN)
+    }
+
+    /// With this white on each side of the fold.
+    fn sides_with(self, white: f64) -> (f64, f64) {
         match self {
             Self::FacingA5 | Self::FacingA6 => {
                 let (width, height) = self.one_page().sides();
-                (height, 2.0 * (width - INNER_MARGIN))
+                (height, 2.0 * (width - white))
             }
             Self::A6 => (105.0 * MM, 148.0 * MM),
             Self::A5 => (148.0 * MM, 210.0 * MM),
@@ -126,6 +137,8 @@ pub struct PageSettings {
     pub created: Date,
     pub paper: Paper,
     pub landscape: bool,
+    /// Whether the pages are for a print shop: the chart goes over their edges and over the fold, without a frame.
+    pub to_the_edge: bool,
     pub scale: f64,
     pub language: Language,
     /// Whether every site keeps its full circles, or only the ground where it needs the least altitude.
@@ -152,13 +165,28 @@ impl PageSettings {
 
     /// In points.
     pub fn page_size(&self) -> (f64, f64) {
-        let (short, long) = self.paper.sides();
+        let (short, long) = self.paper.sides_with(self.white_at_fold());
         if self.landscape { (long, short) } else { (short, long) }
     }
 
     /// Of the page with the explanations.
     pub fn back_size(&self) -> (f64, f64) {
         if self.paper.is_facing() { self.paper.one_page().sides() } else { self.page_size() }
+    }
+
+    /// On each of two facing pages. A print shop has no trouble there.
+    fn white_at_fold(&self) -> f64 {
+        if self.to_the_edge { 0.0 } else { INNER_MARGIN }
+    }
+
+    /// From the edge of the page to the map, or for a print shop to what must be read on it.
+    fn margin(&self) -> f64 {
+        if self.to_the_edge { SAFE } else { self.paper.margin() }
+    }
+
+    /// Around the explanations. Which side has the binding depends on the page.
+    pub fn text_margin(&self) -> f64 {
+        if self.to_the_edge { BINDING } else { self.paper.margin() }
     }
 
     /// The map can be narrower than the page, and the legend is not.
@@ -189,6 +217,11 @@ impl PageSettings {
 #[derive(Clone, Debug)]
 pub struct Layout {
     pub page_size: (f64, f64),
+    /// How far the chart and the lines go on around the map: no label or site is there. It is over the edge of the
+    /// page, for a print shop to cut.
+    pub around: f64,
+    /// White on each side of the fold.
+    pub white_at_fold: f64,
     pub left: f64,
     pub bottom: f64,
     pub width: f64,
@@ -247,7 +280,8 @@ impl Layout {
     /// Under the map stays room for a legend of this height.
     pub fn new(page: &PageSettings, sheet: &ChartSheet, legend_height: f64) -> Self {
         let page_size = page.page_size();
-        let margin = page.paper.margin();
+        let margin = page.margin();
+        let around = if page.to_the_edge { SAFE + CUT } else { 0.0 };
         let frame = (page_size.0 - 2.0 * margin, page_size.1 - legend_height - 2.0 * margin);
         let metres_per_point = page.scale * METRES_PER_POINT;
         let projection = sheet.projection.clone();
@@ -258,10 +292,14 @@ impl Layout {
         // A projection stretches distances, web maps by 1.4 in France: without this, the scale would be wrong.
         let projected_per_point = metres_per_point * projection.stretch(projection.inverse(east, north).1);
         // Nothing is drawn beside the chart: the map moves to stay on it, and is smaller when the chart is.
-        let (width, height) = sheet.largest_frame(frame, projected_per_point);
-        let half = (width / 2.0 * projected_per_point, height / 2.0 * projected_per_point);
+        let drawn = (frame.0 + 2.0 * around, frame.1 + 2.0 * around);
+        let drawn = sheet.largest_frame(drawn, projected_per_point);
+        let (width, height) = (drawn.0 - 2.0 * around, drawn.1 - 2.0 * around);
+        let half = (drawn.0 / 2.0 * projected_per_point, drawn.1 / 2.0 * projected_per_point);
         Self {
             page_size,
+            around,
+            white_at_fold: page.white_at_fold(),
             left: margin,
             // The legend stays right under the map.
             bottom: page_size.1 - margin - height,
@@ -288,7 +326,11 @@ impl Layout {
     /// The size of its page, or of each of the two.
     pub fn one_page(&self) -> (f64, f64) {
         let (width, height) = self.page_size;
-        if self.is_facing() { (width.max(height) / 2.0 + INNER_MARGIN, width.min(height)) } else { (width, height) }
+        if self.is_facing() {
+            (width.max(height) / 2.0 + self.white_at_fold, width.min(height))
+        } else {
+            (width, height)
+        }
     }
 
     /// Whether the booklet is turned to read it.
@@ -305,7 +347,8 @@ impl Layout {
         /// From the centre to the fold.
         const ROOM: f64 = 15.0 * MM;
         let Some(fold) = self.fold else { return self };
-        let half = (self.width / 2.0 * self.projected_per_point, self.height / 2.0 * self.projected_per_point);
+        let half = [self.width, self.height].map(|side| (side / 2.0 + self.around) * self.projected_per_point);
+        let half = (half[0], half[1]);
         let moved = |step: i32| {
             let aside = f64::from(step) * STEP * self.projected_per_point;
             let centre = match fold {
@@ -353,8 +396,11 @@ impl Layout {
                 let sites = places.iter().filter(|&&place| area.touches_disc(place, MARK_RADIUS)).count();
                 (area.touches_disc(centre, MARK_RADIUS), sites)
             };
-            let first = area(self.left, self.bottom);
-            let others = [(right - width, self.bottom), (self.left, top - height), (right - width, top - height)];
+            // One of the sides of a single page is at the binding.
+            let aside = if self.around > 0.0 && !self.is_facing() { BINDING - SAFE } else { 0.0 };
+            let (left, right) = (self.left + aside, right - aside);
+            let first = area(left, self.bottom);
+            let others = [(right - width, self.bottom), (left, top - height), (right - width, top - height)];
             // The first of those that hide the same.
             others
                 .into_iter()
@@ -367,6 +413,22 @@ impl Layout {
     /// Whether a point would be on the map without the key.
     pub fn hides(&self, point: (f64, f64)) -> bool {
         self.key.is_some() && !self.contains(point) && Self { key: None, ..self.clone() }.contains(point)
+    }
+
+    /// Everything that is drawn, also what is cut off.
+    pub fn drawn(&self) -> Area {
+        let around = self.around;
+        Area {
+            left: self.left - around,
+            bottom: self.bottom - around,
+            width: self.width + 2.0 * around,
+            height: self.height + 2.0 * around,
+        }
+    }
+
+    /// Whether the ground at a point can be seen, or only the key hides it.
+    pub fn draws(&self, point: (f64, f64)) -> bool {
+        self.drawn().touches_disc(point, 0.0)
     }
 
     pub fn scale(&self) -> f64 {
@@ -450,6 +512,7 @@ pub mod tests {
             created: "2026-12-29".parse().unwrap(),
             paper: Paper::A3,
             landscape: true,
+            to_the_edge: false,
             scale: 250_000.0,
             language: Language::English,
             overlap: false,

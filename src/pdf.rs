@@ -9,7 +9,7 @@ use std::time::SystemTime;
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 
 use crate::canvas::{Opacity, number};
-use crate::fonts::{Embedded, Font};
+use crate::fonts::Font;
 use crate::messages::Error;
 use crate::sites::file_name;
 
@@ -325,7 +325,8 @@ pub struct Sheet<'a> {
 }
 
 /// The objects of a font that goes inside the file: the font as the page names it, its measures, and its letters.
-fn embedded_font(font: Font, embedded: &Embedded, first: usize) -> [Vec<u8>; 3] {
+fn embedded_font(font: Font, first: usize) -> [Vec<u8>; 3] {
+    let embedded = font.embedded();
     let name = font.name();
     let widths = font.widths().map(|width| width.to_string()).join(" ");
     let bounds = embedded.bounds.map(|side| side.to_string()).join(" ");
@@ -375,7 +376,7 @@ fn stream(instructions: &[u8]) -> Vec<u8> {
 /// The whole file of a map: its page, and the back of that page if there is one.
 pub fn write_page(chart: &ChartForm, sheet: &Sheet<'_>) -> Vec<u8> {
     let front = [sheet.under.as_bytes(), sheet.drawing].concat();
-    let leaf = |stream| Leaf { size: sheet.size, streams: vec![stream] };
+    let leaf = |stream| Leaf { size: sheet.size, cut: 0.0, streams: vec![stream] };
     let mut leaves = vec![leaf(0)];
     let mut streams = vec![front.as_slice()];
     if let Some(back) = sheet.back {
@@ -402,6 +403,8 @@ pub struct Binding<'a> {
 /// A page, with the numbers of its instructions in their order.
 pub struct Leaf {
     pub size: (f64, f64),
+    /// What is cut off on each side after printing.
+    pub cut: f64,
     pub streams: Vec<usize>,
 }
 
@@ -417,8 +420,14 @@ pub fn bind(chart: &ChartForm, binding: &Binding<'_>) -> Option<Vec<u8>> {
 
     let first = offsets.len() + 1;
     let (catalogue, pages, resources, info) = (first, first + 1, first + 2, first + 3);
-    let embedded = binding.font.embedded().map(|embedded| embedded_font(binding.font, embedded, info + 1));
-    let stream_1 = info + 1 + embedded.as_ref().map_or(0, |objects| objects.len());
+    let mut used = Font::LEGEND.to_vec();
+    if !used.contains(&binding.font) {
+        used.push(binding.font);
+    }
+    // The numbers of their first objects are where the page finds them.
+    let embedded: Vec<[Vec<u8>; 3]> =
+        used.iter().enumerate().map(|(n, font)| embedded_font(*font, info + 1 + 3 * n)).collect();
+    let stream_1 = info + 1 + 3 * embedded.len();
     let leaf_1 = stream_1 + binding.streams.len();
     let mut add = |body: &[u8]| {
         offsets.push(file.len());
@@ -434,15 +443,9 @@ pub fn bind(chart: &ChartForm, binding: &Binding<'_>) -> Option<Vec<u8>> {
     let count = binding.leaves.len();
     let kids = references(&mut (leaf_1..leaf_1 + count));
     add(format!("<</Type /Pages /Count {count} /Kids [{kids}]>>").as_bytes());
-    let mut fonts: String = Font::LEGEND
-        .map(|font| {
-            let name = font.name();
-            format!("/{name} <</Type /Font /Subtype /Type1 /BaseFont /{name} /Encoding /WinAnsiEncoding>>")
-        })
-        .concat();
-    if embedded.is_some() {
-        let _ = std::fmt::Write::write_fmt(&mut fonts, format_args!("/{} {} 0 R", binding.font.name(), info + 1));
-    }
+    let fonts: Vec<String> =
+        used.iter().enumerate().map(|(n, font)| format!("/{} {} 0 R", font.name(), info + 1 + 3 * n)).collect();
+    let fonts = fonts.join(" ");
     let opacities: String = Opacity::ALL
         .map(|opacity| format!("/{} <</CA {value} /ca {value}>>", opacity.name(), value = opacity.value()))
         .concat();
@@ -462,8 +465,14 @@ pub fn bind(chart: &ChartForm, binding: &Binding<'_>) -> Option<Vec<u8>> {
     for leaf in binding.leaves {
         let (width, height) = (number(leaf.size.0), number(leaf.size.1));
         let contents = references(&mut leaf.streams.iter().map(|stream| stream_1 + stream));
+        let trim = if leaf.cut > 0.0 {
+            let ends = [leaf.cut, leaf.cut, leaf.size.0 - leaf.cut, leaf.size.1 - leaf.cut].map(number);
+            format!("/BleedBox [0 0 {width} {height}] /TrimBox [{}] ", ends.join(" "))
+        } else {
+            String::new()
+        };
         add(format!(
-            "<</Type /Page /Parent {pages} 0 R /MediaBox [0 0 {width} {height}] /Contents [{contents}] \
+            "<</Type /Page /Parent {pages} 0 R /MediaBox [0 0 {width} {height}] {trim}/Contents [{contents}] \
              /Resources {resources} 0 R>>"
         )
         .as_bytes());

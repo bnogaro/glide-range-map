@@ -80,6 +80,8 @@ pub struct BookletForm {
     pub second: SecondMap,
     pub vac: Vac,
     pub checklists: Vec<String>,
+    /// Whether the file is for a print shop, with an edge to cut off.
+    pub to_the_edge: bool,
 }
 
 impl Default for BookletForm {
@@ -99,6 +101,7 @@ impl Default for BookletForm {
             },
             vac: Vac::Landing,
             checklists: Vec::new(),
+            to_the_edge: false,
         }
     }
 }
@@ -121,6 +124,7 @@ impl BookletForm {
             },
             "vac": self.vac.code(),
             "checklists": self.checklists,
+            "to_the_edge": self.to_the_edge,
         })
     }
 
@@ -134,6 +138,7 @@ impl BookletForm {
                 "second" => booklet.second = SecondMap::load(value)?,
                 "vac" => booklet.vac = Vac::from_code(value.as_str()?)?,
                 "checklists" => booklet.checklists = texts(value)?,
+                "to_the_edge" => booklet.to_the_edge = value.as_bool()?,
                 _ => return None,
             }
         }
@@ -431,6 +436,7 @@ impl Form {
             created,
             paper: self.paper,
             landscape: self.landscape,
+            to_the_edge: false,
             scale: self.scale,
             language: self.language,
             overlap: self.overlap,
@@ -451,6 +457,7 @@ impl Form {
         let on = |pages: Pages, page: PageSettings| PageSettings {
             paper: pages.paper(self.booklet.page),
             landscape: pages.facing && pages.landscape,
+            to_the_edge: self.booklet.to_the_edge,
             ..page
         };
         let second = &self.booklet.second;

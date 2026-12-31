@@ -276,6 +276,17 @@ const FRENCH: &[(&str, &str)] = &[
     ("the map must move by a number of kilometres", "la carte doit être décalée d'un nombre de kilomètres"),
     ("Booklet", "Livret"),
     ("{size} pages", "Pages {size}"),
+    ("Blank page", "Page blanche"),
+    ("Printing", "Impression"),
+    ("For a print shop", "Pour un imprimeur"),
+    (
+        "The maps go to the edge of the paper, with 5 mm more to cut off, and text stays away from it.",
+        "Les cartes vont jusqu'au bord du papier, avec 5 mm de fond perdu, et les textes en restent éloignés.",
+    ),
+    (
+        "For a print shop: pages of {width} × {height} mm, with 5 mm to cut off.",
+        "Pour un imprimeur : pages de {width} × {height} mm, dont 5 mm de fond perdu.",
+    ),
     ("One page", "Une page"),
     ("Two facing pages", "Deux pages"),
     ("Turn the booklet to the right to read it.", "Tournez le livret vers la droite pour la lire."),

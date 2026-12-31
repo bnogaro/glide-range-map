@@ -14,7 +14,7 @@ use super::widgets::{
     Chooser, FIELD_MARGIN, chip, cross, icon_button, icon_only, link, link_button, number_field, number_row, plain,
     section, title, toggle,
 };
-use super::{App, Section, words};
+use super::{App, Section, uncut_mm, words};
 use crate::booklet::{Vac, letter};
 use crate::form::{PAGES, Pages, SCALES, SPACINGS_KM, key, offered_groups};
 use crate::messages::{Message, short};
@@ -146,11 +146,20 @@ impl App {
         if button.inner.clicked() {
             self.save_pdf(ui.ctx());
         }
-        let hint = self.say(match (self.form.booklet.is_on, self.form.booklet.page) {
-            (true, Paper::A6) => "Print it at 100% on both sides of A6 paper, or as a booklet on A5 paper.",
-            (true, _) => "Print it at 100% on both sides of A5 paper, or as a booklet on A4 paper.",
-            (false, _) => "Print it at 100%, without fitting it to the page.",
-        });
+        let uncut = |page| {
+            let (width, height) = uncut_mm(page);
+            let values = vec![("width", width.into()), ("height", height.into())];
+            self.tell(&Message::new("For a print shop: pages of {width} × {height} mm, with 5 mm to cut off.", values))
+        };
+        let hint = if self.form.booklet.is_on && self.form.booklet.to_the_edge {
+            uncut(self.form.booklet.page)
+        } else {
+            self.say(match (self.form.booklet.is_on, self.form.booklet.page) {
+                (true, Paper::A6) => "Print it at 100% on both sides of A6 paper, or as a booklet on A5 paper.",
+                (true, _) => "Print it at 100% on both sides of A5 paper, or as a booklet on A4 paper.",
+                (false, _) => "Print it at 100%, without fitting it to the page.",
+            })
+        };
         ui.vertical_centered(|ui| {
             ui.label(RichText::new(hint).small().color(look::SOFT));
             if !self.form.booklet.is_on && self.form.paper.explains_on_back() {
@@ -463,6 +472,11 @@ impl App {
         });
         self.checklists(ui);
         self.hint(ui, "Drop PDF files here to add them. Their white margins are cut off.");
+
+        title(ui, &self.say("Printing"));
+        let name = self.say("For a print shop");
+        ui.checkbox(&mut self.form.booklet.to_the_edge, name);
+        self.hint(ui, "The maps go to the edge of the paper, with 5 mm more to cut off, and text stays away from it.");
     }
 
     fn second_map(&mut self, ui: &mut Ui) {

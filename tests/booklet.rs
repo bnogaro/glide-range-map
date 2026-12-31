@@ -203,6 +203,61 @@ fn a_booklet_can_have_a6_pages() {
     assert!((zoom - 105.0 / 148.0).abs() < 0.005, "{zoom}");
 }
 
+/// Of a box of a page, in millimetres.
+fn sides(document: &Document, page: usize, name: &[u8]) -> Vec<f64> {
+    let page = document.get_dictionary(document.get_pages()[&(page as u32)]).unwrap();
+    let sides = page.get(name).unwrap().as_array().unwrap();
+    sides.iter().map(|side| f64::from(side.as_float().unwrap()) / 72.0 * 25.4).collect()
+}
+
+#[test]
+fn a_booklet_for_a_print_shop_follows_its_template() {
+    let sia = sia(&[(LIST.0, LIST.1.to_vec()), ("AD-2.LFMG.pdf", pdf((420, 595), &VAC))]);
+    let is_near =
+        |found: &[f64], wanted: &[f64]| found.iter().zip(wanted).all(|(one, other)| (one - other).abs() < 0.02);
+    for (name, wide, high) in [("a6", 105.0, 148.0), ("a5", 148.0, 210.0)] {
+        let options = ["--booklet", "1,2", "--scale", "125000,250000", "--booklet-page", name, "--print-shop"];
+        let (said, code, document) = booklet(&options, &sia);
+        assert_eq!(code, 0, "{}", said.notes);
+        let document = document.unwrap();
+        // Two maps, the explanations and a chart, then what is missing to fold sheets of four pages.
+        assert_eq!(document.get_pages().len(), 8);
+        for page in 1..=8 {
+            assert!(is_near(&sides(&document, page, b"MediaBox"), &[0.0, 0.0, wide + 10.0, high + 10.0]));
+            assert!(is_near(&sides(&document, page, b"TrimBox"), &[5.0, 5.0, wide + 5.0, high + 5.0]));
+        }
+        assert!(!content(&document, 6).contains("Do"));
+        // The chart covers all of the paper, also what is cut off, from 5 mm beside the page.
+        let of_first = content(&document, 1);
+        let covered: Vec<f64> = of_first
+            .split("q ")
+            .nth(1)
+            .unwrap()
+            .split_whitespace()
+            .take(4)
+            .map(|number| number.parse::<f64>().unwrap() / 72.0 * 25.4)
+            .collect();
+        assert!(is_near(&covered, &[-5.0, -5.0, wide + 10.0, high + 10.0]), "{covered:?}");
+    }
+}
+
+#[test]
+fn every_font_is_in_the_file() {
+    let sia = sia(&[(LIST.0, LIST.1.to_vec()), ("AD-2.LFMG.pdf", pdf((420, 595), &VAC))]);
+    let (_, _, document) = booklet(&["--booklet", "1"], &sia);
+    let document = document.unwrap();
+    let names: Vec<String> = document
+        .objects
+        .values()
+        .filter_map(|object| object.as_dict().ok())
+        .filter(|font| font.has(b"FontFile2"))
+        .map(|font| String::from_utf8(font.get(b"FontName").unwrap().as_name().unwrap().to_vec()).unwrap())
+        .collect();
+    for name in ["LiberationSans", "LiberationSans-Bold", "BarlowCondensed-SemiBold"] {
+        assert!(names.iter().any(|known| known == name), "{names:?}");
+    }
+}
+
 #[test]
 fn a_booklet_can_have_every_page_of_the_charts() {
     let sia = sia(&[(LIST.0, LIST.1.to_vec()), ("AD-2.LFMG.pdf", pdf((420, 595), &VAC))]);
@@ -254,6 +309,7 @@ fn options_of_a_booklet_need_one() {
         &["--booklet", "1", "--north", "0,15"],
         &["--booklet", "1", "--booklet-page", "a4"],
         &["--booklet-page", "a6"],
+        &["--print-shop"],
     ] {
         assert_eq!(booklet(options, &sia(&[])).1, 2, "{options:?}");
     }

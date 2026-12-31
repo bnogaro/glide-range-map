@@ -226,7 +226,7 @@ impl OpenBooklet {
     pub fn picture(&self, pdf: &Arc<Vec<u8>>, opening: usize) -> Result<Picture, Error> {
         let paper = Paper::open(Arc::clone(pdf))?;
         let pages: Vec<Picture> =
-            self.pages_at(opening).map(|page| paper.whole(page, PICTURE_SCALE)).collect::<Result<_, _>>()?;
+            self.pages_at(opening).map(|page| paper.after_the_cut(page, self.page_size())).collect::<Result<_, _>>()?;
         let picture = beside(&pages);
         Ok(if self.is_turned_at(opening) { turned(&picture) } else { picture })
     }
@@ -345,6 +345,15 @@ impl Paper {
         let (width, height) = page.render_dimensions();
         let pixels = |side: f32| (f64::from(side) * scale).ceil();
         Self::part_of(page, (0.0, 0.0), (pixels(width), pixels(height)), scale)
+    }
+
+    /// A page as it is once a print shop has cut it to this size, in points.
+    fn after_the_cut(&self, number: usize, (width, height): (f64, f64)) -> Result<Picture, Error> {
+        let page = self.page(number)?;
+        let whole = page.render_dimensions();
+        let corner = ((f64::from(whole.0) - width) / 2.0, (f64::from(whole.1) - height) / 2.0);
+        let pixels = |side: f64| (side * PICTURE_SCALE - 1e-3).ceil();
+        Self::part_of(page, corner, (pixels(width), pixels(height)), PICTURE_SCALE)
     }
 
     /// A part of the first page: its corner in points from the top left, its size in pixels, and pixels per point.

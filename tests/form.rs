@@ -23,7 +23,7 @@ fn saved_settings_come_back_the_same() {
         "largest_km": null, "north_km": 15, "east_km": -2.5
     });
     let booklet = json!({
-        "is_on": true, "page": "a6", "pages": {"facing": false, "landscape": true}, "second": second, "vac": "all",
+        "is_on": true, "page": "a6", "to_the_edge": true, "pages": {"facing": false, "landscape": true}, "second": second, "vac": "all",
         "checklists": ["CRIS.pdf", "TVBCR.pdf"]
     });
     fields.insert("booklet".into(), booklet);
@@ -61,6 +61,7 @@ fn other_files_are_not_settings() {
         json!({"booklet": {"pages": {"facing": true}}}),
         json!({"booklet": {"vac": "some"}}),
         json!({"booklet": {"page": "a4"}}),
+        json!({"booklet": {"to_the_edge": 5}}),
         json!({"booklet": {"checklists": [1]}}),
         json!({"booklet": {"second": {"scale": 123}}}),
         json!({"booklet": {"second": {"spacing_km": 0}}}),

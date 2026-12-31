@@ -28,12 +28,13 @@ use regex::Regex;
 
 use crate::airspace::read_airspace;
 use crate::booklet::Page;
+use crate::canvas::MM;
 use crate::form::{Form, key};
 use crate::internet::{Internet, Progress, Web};
 use crate::library::Library;
 use crate::messages::{Error, Message, Value};
 use crate::preview::{OpenBooklet, Outcome, Picture, Shown, draw, draw_booklet};
-use crate::render::{self, in_thousands};
+use crate::render::{self, CUT, Paper, in_thousands};
 use crate::sites::LandingSite;
 use downloads::Area;
 use files::{Added, Chart, Dialogs, Role, SystemDialogs};
@@ -733,6 +734,7 @@ impl App {
                 self.say_with("Map at 1:{scale}", "scale", scale)
             }
             Page::Explanations => self.say("Explanations and contents"),
+            Page::Blank => self.say("Blank page"),
             Page::Added(mark, name) => format!("{mark} {name}"),
         }
     }
@@ -795,6 +797,13 @@ fn says_no_circles(warning: &Message) -> bool {
     warning.core().template.contains("no circles")
 }
 
+/// The width and height of a page for a print shop, before it is cut.
+fn uncut_mm(page: Paper) -> (f64, f64) {
+    let (width, height) = page.sides();
+    let uncut = |side: f64| ((side + 2.0 * CUT) / MM).round();
+    (uncut(width), uncut(height))
+}
+
 /// Something to read on the desk.
 fn card<R>(ui: &mut Ui, inside: impl FnOnce(&mut Ui) -> R) -> R {
     let frame = Frame::new().fill(Color32::WHITE).stroke(Stroke::new(1.0, look::LINE)).corner_radius(9.0);
@@ -812,7 +821,12 @@ fn file_name_for(centre: &str, form: &Form) -> String {
     let kind = if form.booklet.is_on { "livret" } else { "carte" };
     let start = if centre.is_empty() { kind.to_owned() } else { format!("{kind}_{centre}") };
     if form.booklet.is_on {
-        return format!("{start}_{}.pdf", form.booklet.page.code().to_uppercase());
+        let page = form.booklet.page.code().to_uppercase();
+        if form.booklet.to_the_edge {
+            let (width, height) = uncut_mm(form.booklet.page);
+            return format!("{start}_{page}_{width}x{height}mm.pdf");
+        }
+        return format!("{start}_{page}.pdf");
     }
     format!("{start}_{}_{}.pdf", form.paper.code().to_uppercase(), form.scale)
 }

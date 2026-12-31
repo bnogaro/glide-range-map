@@ -12,7 +12,7 @@ use crate::messages::{Error, Message, Value, fill};
 use crate::pdf::{Binding, Leaf, Pages, bind};
 use crate::preview::{Paper as Preview, Picture};
 use crate::render::{
-    Badge, CHART_NUMBER, Contents, Drawn, Entry, INNER_MARGIN, Layout, MapRequest, Paper, back_of, draw_map,
+    BINDING, Badge, CHART_NUMBER, CUT, Contents, Drawn, Entry, Layout, MapRequest, Paper, SAFE, back_of, draw_map,
     in_thousands, sites_in_frame,
 };
 use crate::vac::{Atlas, Cycle, code_of};
@@ -77,6 +77,8 @@ pub enum Page {
     Explanations,
     /// With its number or letter, and its name.
     Added(String, String),
+    /// A print shop folds sheets of four pages.
+    Blank,
 }
 
 /// A map in a booklet.
@@ -94,10 +96,10 @@ impl PlacedMap {
         if !self.layout.is_facing() {
             return (x, y);
         }
-        // The two pages have white between them, and the map has none.
-        let width = self.layout.one_page().0;
-        let fold = width - INNER_MARGIN;
-        let across = if x < width { x.min(fold) } else { (x - 2.0 * INNER_MARGIN).max(fold) };
+        // The two pages can have white between them, and the map has none.
+        let (width, white) = (self.layout.one_page().0, self.layout.white_at_fold);
+        let fold = width - white;
+        let across = if x < width { x.min(fold) } else { (x - 2.0 * white).max(fold) };
         if self.layout.is_turned() { (y, self.layout.page_size.1 - across) } else { (across, y) }
     }
 }
@@ -190,6 +192,9 @@ pub fn make_booklet(
     }
     pages.insert(if explained_first { 0 } else { pages.len() }, Page::Explanations);
     pages.extend(added.iter().map(|page| Page::Added(page.mark.clone(), page.title.clone())));
+    let to_the_edge = requests.iter().any(|request| request.page.to_the_edge);
+    let blank = if to_the_edge { pages.len().next_multiple_of(4) - pages.len() } else { 0 };
+    pages.extend(vec![Page::Blank; blank]);
     let first = 2 + papers.iter().map(|paper| pages_of(*paper)).sum::<usize>();
     // Pages of the same thing follow each other.
     let entries = added
@@ -201,7 +206,7 @@ pub fn make_booklet(
         })
         .collect();
     let back = back_of(&requests, &Contents { note, entries });
-    let pdf = write(&maps, &papers, (&back, explained_first), &added, first)
+    let pdf = write(&maps, &papers, (&back, explained_first), &added, Ends { first, blank, to_the_edge })
         .ok_or_else(|| Error::plain("a page of the booklet could not be written"))?;
     Ok(Booklet { pdf, pages, maps: placed, warnings })
 }
@@ -299,12 +304,21 @@ fn charts(requests: &[MapRequest<'_>], extras: Extras<'_>, internet: &dyn Intern
     Ok(charts)
 }
 
+/// How the pages are around what is on them.
+struct Ends {
+    /// The number of the first added page.
+    first: usize,
+    /// Blank pages after the last one.
+    blank: usize,
+    to_the_edge: bool,
+}
+
 fn write(
     maps: &[Drawn],
     papers: &[Paper],
     (back, explained_first): (&[u8], bool),
     added: &[Added],
-    first: usize,
+    Ends { first, blank, to_the_edge }: Ends,
 ) -> Option<Vec<u8>> {
     let size = papers.first()?.one_page().sides();
     let mut streams = vec![back.to_vec()];
@@ -314,7 +328,7 @@ fn write(
         streams.extend([drawn.under.clone().into_bytes(), drawn.drawing.clone()]);
         if paper.is_facing() {
             // The map is written once, and each page shows its half.
-            streams.extend(halves(drawn.layout.page_size).map(String::into_bytes));
+            streams.extend(halves(&drawn.layout).map(String::into_bytes));
             leaves.extend([vec![map + 2, map, map + 1], vec![map + 3, map, map + 1]]);
         } else {
             leaves.push(vec![map, map + 1]);
@@ -323,11 +337,22 @@ fn write(
     leaves.insert(if explained_first { 0 } else { leaves.len() }, vec![0]);
     for (n, page) in added.iter().enumerate() {
         leaves.push(vec![streams.len()]);
-        streams.push(place(page, n, first + n, size));
+        streams.push(place(page, n, first + n, size, to_the_edge));
     }
     // They are all of the same chart, with the same letters.
     let drawn = maps.first()?;
-    let leaves: Vec<Leaf> = leaves.into_iter().map(|streams| Leaf { size, streams }).collect();
+    leaves.extend(vec![Vec::new(); blank]);
+    let cut = if to_the_edge { CUT } else { 0.0 };
+    if to_the_edge {
+        // Everything is placed from the corner of the page as it is after the cut.
+        let inwards = format!("1 0 0 1 {} {} cm\n", number(cut), number(cut));
+        for leaf in &mut leaves {
+            leaf.insert(0, streams.len());
+        }
+        streams.push(inwards.into_bytes());
+    }
+    let size = (size.0 + 2.0 * cut, size.1 + 2.0 * cut);
+    let leaves: Vec<Leaf> = leaves.into_iter().map(|streams| Leaf { size, cut, streams }).collect();
     let files: Vec<&[u8]> = added.iter().map(|page| page.file.as_slice()).collect();
     let streams: Vec<&[u8]> = streams.iter().map(Vec::as_slice).collect();
     bind(
@@ -339,32 +364,40 @@ fn write(
 /// Instructions that put the first half of a map on the left page and hide the rest, and those for the right page.
 ///
 /// A map higher than wide is turned: its top is on the left, so the booklet is turned to the right to read it.
-fn halves((width, height): (f64, f64)) -> [String; 2] {
+///
+/// For a print shop, each half goes on over all the edges of its page.
+fn halves(layout: &Layout) -> [String; 2] {
+    let ((width, height), white) = (layout.page_size, layout.white_at_fold);
     let half = width.max(height) / 2.0;
+    let over = if layout.around > 0.0 { CUT } else { 0.0 };
     let page = |matrix: String, left: f64, bottom: f64| {
         let (across, up) = if width > height { (half, height) } else { (width, half) };
+        let (left, bottom, across, up) = (left - over, bottom - over, across + 2.0 * over, up + 2.0 * over);
         format!("{matrix} cm {} {} {} {} re W n\n", number(left), number(bottom), number(across), number(up))
     };
     if width > height {
-        let right = format!("1 0 0 1 {} 0", number(INNER_MARGIN - half));
+        let right = format!("1 0 0 1 {} 0", number(white - half));
         [page("1 0 0 1 0 0".to_owned(), 0.0, 0.0), page(right, half, 0.0)]
     } else {
         let turned = |top: f64| format!("0 1 -1 0 {} 0", number(top));
-        [page(turned(height), 0.0, half), page(turned(INNER_MARGIN + half), 0.0, 0.0)]
+        [page(turned(height), 0.0, half), page(turned(white + half), 0.0, 0.0)]
     }
 }
 
 /// Instructions that draw an added page, with its number or letter on the outside of the booklet.
-fn place(page: &Added, n: usize, page_number: usize, size: (f64, f64)) -> Vec<u8> {
+fn place(page: &Added, n: usize, page_number: usize, size: (f64, f64), to_the_edge: bool) -> Vec<u8> {
     let smaller = size.0 / Paper::A5.sides().0;
     let (foot, outside) = (FOOT * smaller, OUTSIDE * smaller);
     let is_left = page_number.is_multiple_of(2);
+    // Beside the binding.
+    let inside = if to_the_edge { BINDING } else { MARGIN };
     let (shown, zoom, left, bottom) = match page.kind {
         Kind::Checklist => {
             let part = page.part;
-            let room = (size.0 - 2.0 * MARGIN, size.1 - MARGIN - foot);
+            let room = (size.0 - MARGIN - inside, size.1 - MARGIN - foot);
             let zoom = (room.0 / part.width).min(room.1 / part.height);
-            let left = (size.0 - zoom * part.width) / 2.0 - zoom * part.left;
+            let from = if is_left { MARGIN } else { inside };
+            let left = from + (room.0 - zoom * part.width) / 2.0 - zoom * part.left;
             (part, zoom, left, foot + (room.1 - zoom * part.height) / 2.0 - zoom * part.bottom)
         }
         Kind::Chart => {
@@ -372,14 +405,24 @@ fn place(page: &Added, n: usize, page_number: usize, size: (f64, f64)) -> Vec<u8
             let fitted = (size.0 / width).min(size.1 / height);
             let zoom = if (1.0 / TOLERANCE..=TOLERANCE).contains(&fitted) { 1.0 } else { fitted };
             let part = page.part;
-            let left = if zoom * part.width + outside + MARGIN > size.0 {
-                (size.0 - zoom * width) / 2.0
-            } else if is_left {
-                outside - zoom * part.left
+            let whole = Part { left: 0.0, bottom: 0.0, width, height };
+            if to_the_edge {
+                // Its own white margins are smaller than what a print shop asks for.
+                let room = (size.0 - outside - inside, size.1 - 2.0 * SAFE);
+                let zoom = zoom.min(room.0 / part.width).min(room.1 / part.height);
+                let from = if is_left { outside } else { size.0 - outside - zoom * part.width };
+                let bottom = SAFE + (room.1 - zoom * part.height) / 2.0;
+                (whole, zoom, from - zoom * part.left, bottom - zoom * part.bottom)
             } else {
-                size.0 - outside - zoom * (part.left + part.width)
-            };
-            (Part { left: 0.0, bottom: 0.0, width, height }, zoom, left, (size.1 - zoom * height) / 2.0)
+                let left = if zoom * part.width + outside + MARGIN > size.0 {
+                    (size.0 - zoom * width) / 2.0
+                } else if is_left {
+                    outside - zoom * part.left
+                } else {
+                    size.0 - outside - zoom * (part.left + part.width)
+                };
+                (whole, zoom, left, (size.1 - zoom * height) / 2.0)
+            }
         }
     };
     let mut drawing = format!(
