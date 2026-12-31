@@ -15,7 +15,7 @@ use crate::canvas::{Canvas, Colour, MM, Paint};
 use crate::charts::ChartSheet;
 use crate::fonts::Font;
 use crate::glide::{Circle, GlideSettings, circles_for};
-use crate::messages::{Error, Message};
+use crate::messages::{Error, Message, fill};
 use crate::pdf::{ChartForm, Sheet, write_page};
 use crate::sites::{LandingSite, SiteKind, without_repeats};
 use crate::terrain::Reach;
@@ -23,6 +23,11 @@ use crate::territories::{Contender, Territories};
 
 /// Space between a site and its name.
 const NAME_GAP: f64 = 8.0;
+
+/// Of the arrow at the edge of the map, from its middle to its tip.
+const ARROW: f64 = 5.0;
+/// An arrow without room for its name moves this far along the edge, in points.
+const ARROW_MOVE: f64 = 40.0 * MM;
 
 /// Of a line that only follows the side of a mountain.
 const FAINT_WIDTH: f64 = 0.35;
@@ -50,18 +55,18 @@ pub struct MapRequest<'a> {
 
 /// What is known about the sites in the frame. Each one goes by its position in the lists.
 struct Scene<'a> {
-    layout: &'a Layout,
+    layout: Layout,
     settings: &'a GlideSettings,
     page: &'a PageSettings,
     sites: Vec<&'a LandingSite>,
+    /// How many of them are on the map. The others come after, and only have circles there.
+    on_map: usize,
     grounds: Vec<Option<Reach>>,
     /// The number of each site among those that share the ground: none without an elevation.
     numbers: Vec<Option<usize>>,
     /// Only when the circles do not overlap.
     territories: Option<Territories>,
     ruler: Ruler,
-    /// The code of an airfield, and the number of its chart in a booklet.
-    charts: &'a [(String, String)],
 }
 
 pub struct Map {
@@ -91,7 +96,7 @@ pub struct Drawn {
 }
 
 pub fn render_map(request: &MapRequest<'_>) -> Result<Map, Error> {
-    let Drawn { chart, title, under, drawing, font, layout, warnings } = draw_map(request, &[])?;
+    let Drawn { chart, title, under, drawing, font, layout, warnings } = Plan::new(request)?.draw(&[])?;
     let back =
         request.page.paper.explains_on_back().then(|| back_of(std::slice::from_ref(request), &Contents::default()));
     let sheet =
@@ -107,15 +112,9 @@ pub fn back_of(requests: &[MapRequest<'_>], contents: &Contents) -> Vec<u8> {
     draw_back(first.sheet, first.sites, (first.settings, first.page), &maps[1..], contents)
 }
 
-/// The sites on the map, and those that its key hides.
-pub fn sites_in_frame<'a>(request: &MapRequest<'a>) -> Result<Vec<&'a LandingSite>, Error> {
-    request.page.check()?;
-    let (_, layout) = arrange(request);
-    let is_there = |site: &&LandingSite| {
-        let place = layout.from_geographic(site.lon, site.lat);
-        layout.contains(place) || layout.hides(place)
-    };
-    Ok(without_repeats(request.sites).into_iter().filter(is_there).collect())
+/// How far outside the map a site can be for its circles to reach it. None when they are not wanted.
+pub fn off_map_km(settings: &GlideSettings, page: &PageSettings) -> Option<f64> {
+    page.off_map.then(|| settings.largest_km())
 }
 
 fn arrange(request: &MapRequest<'_>) -> (Explained, Layout) {
@@ -135,57 +134,100 @@ fn arrange(request: &MapRequest<'_>) -> (Explained, Layout) {
     }
 }
 
-/// A site whose code is among these has the number of its chart before its name.
-pub fn draw_map(request: &MapRequest<'_>, charts: &[(String, String)]) -> Result<Drawn, Error> {
-    let MapRequest { chart, sheet, sites, settings, page, .. } = *request;
-    page.check()?;
-    if settings.glide_ratios().len() > RATIO_COLOURS.len() {
-        let values = vec![("count", RATIO_COLOURS.len().into())];
-        return Err(Error::new("a map shows at most {count} glide ratios", values));
-    }
-    let ruler = Ruler::new(page.scale, settings);
-    let (legend, layout) = arrange(request);
-    let mut warnings = Vec::new();
-    if !sheet.shows(page.centre.lon, page.centre.lat) {
-        warnings.push(Message::plain("the centre is outside the chart: the map shows the part nearest to it"));
-    }
-    let scene = Scene::new(&layout, sites, settings, page, charts)?;
-    let about = |template, site: &LandingSite| Message::new(template, vec![("site", site.name.as_str().into())]);
-    let is_hidden = |site: &&LandingSite| layout.hides(layout.from_geographic(site.lon, site.lat));
-    for site in without_repeats(sites).into_iter().filter(is_hidden) {
-        warnings.push(about("{site}: under the text box, so it is not on the map", site));
-    }
-    for site in scene.sites.iter().filter(|site| site.elevation_m.is_none()) {
-        warnings.push(about("{site}: elevation unknown, no circles", site));
-    }
-    for (site, _) in
-        scene.sites.iter().zip(&scene.grounds).filter(|(_, ground)| ground.as_ref().is_some_and(|g| !g.known))
-    {
-        warnings.push(about("{site}: the terrain file does not cover all of its circles, so they are cut there", site));
+/// What a map will show, before it is drawn.
+pub struct Plan<'a> {
+    pub request: MapRequest<'a>,
+    explained: Explained,
+    scene: Scene<'a>,
+    rings: Vec<Ring>,
+    /// How far the ground of each site goes, when they share it.
+    extents: Vec<Option<f64>>,
+    /// Whether each site has its mark on the map, or an arrow because something of its circles or ground is there.
+    named: Vec<bool>,
+}
+
+impl<'a> Plan<'a> {
+    pub fn new(request: &MapRequest<'a>) -> Result<Self, Error> {
+        let MapRequest { sites, settings, page, .. } = *request;
+        page.check()?;
+        if settings.glide_ratios().len() > RATIO_COLOURS.len() {
+            let values = vec![("count", RATIO_COLOURS.len().into())];
+            return Err(Error::new("a map shows at most {count} glide ratios", values));
+        }
+        let (explained, layout) = arrange(request);
+        let scene = Scene::new(layout, sites, settings, page)?;
+        let (rings, extents) = (scene.rings(), scene.extents());
+        let mut named: Vec<bool> = (0..scene.sites.len()).map(|n| n < scene.on_map || extents[n].is_some()).collect();
+        for ring in &rings {
+            named[ring.site] = named[ring.site] || ring.is_seen_in(&scene.layout);
+        }
+        Ok(Self { request: *request, explained, scene, rings, extents, named })
     }
 
-    let lines_of = scene.territories.as_ref().filter(|_| page.draws_lines());
-    let stretches = lines_of.map_or(Vec::new(), |shared| shared_stretches(&layout, shared, settings));
-    let mut canvas = Canvas::default();
-    warnings.extend(scene.draw(&mut canvas, &stretches));
-    match &legend {
-        Explained::Under(legend) => legend.draw(&mut canvas, &layout, settings, page, ruler),
-        Explained::Over(key) => {
-            if let Some(area) = layout.key {
-                key.draw(&mut canvas, area, page, ruler);
+    /// Those that the key hides, and that nothing on the map names.
+    fn hidden(&self) -> Vec<&'a LandingSite> {
+        let layout = &self.scene.layout;
+        let is_named =
+            |site: &LandingSite| self.scene.sites.iter().zip(&self.named).any(|(&known, &on)| on && known == site);
+        without_repeats(self.request.sites)
+            .into_iter()
+            .filter(|site| layout.hides(layout.from_geographic(site.lon, site.lat)) && !is_named(site))
+            .collect()
+    }
+
+    /// The sites that the map names, and those that its key hides.
+    pub fn sites(&self) -> Vec<&'a LandingSite> {
+        let named = self.scene.sites.iter().zip(&self.named).filter(|(_, named)| **named).map(|(site, _)| *site);
+        named.chain(self.hidden()).collect()
+    }
+
+    /// A site whose code is among these has the number of its chart before its name.
+    pub fn draw(self, charts: &[(String, String)]) -> Result<Drawn, Error> {
+        let MapRequest { chart, sheet, settings, page, .. } = self.request;
+        let (scene, layout) = (&self.scene, &self.scene.layout);
+        let mut warnings = Vec::new();
+        if !sheet.shows(page.centre.lon, page.centre.lat) {
+            warnings.push(Message::plain("the centre is outside the chart: the map shows the part nearest to it"));
+        }
+        let about = |template, site: &LandingSite| Message::new(template, vec![("site", site.name.as_str().into())]);
+        for site in self.hidden() {
+            warnings.push(about("{site}: under the text box, so it is not on the map", site));
+        }
+        for site in scene.sites.iter().filter(|site| site.elevation_m.is_none()) {
+            warnings.push(about("{site}: elevation unknown, no circles", site));
+        }
+        for (n, site) in scene.sites.iter().enumerate() {
+            if self.named[n] && scene.grounds[n].as_ref().is_some_and(|ground| !ground.known) {
+                warnings.push(about(
+                    "{site}: the terrain file does not cover all of its circles, so they are cut there",
+                    site,
+                ));
             }
         }
-    }
 
-    Ok(Drawn {
-        chart: ChartForm::read(chart, sheet.page)?,
-        title: title(page),
-        under: place_chart(sheet, &layout),
-        drawing: canvas.into_content(),
-        font: page.lettering.font(),
-        layout,
-        warnings,
-    })
+        let lines_of = scene.territories.as_ref().filter(|_| page.draws_lines());
+        let stretches = lines_of.map_or(Vec::new(), |shared| shared_stretches(layout, shared, settings));
+        let mut canvas = Canvas::default();
+        warnings.extend(self.draw_scene(&mut canvas, &stretches, charts));
+        match &self.explained {
+            Explained::Under(legend) => legend.draw(&mut canvas, layout, settings, page, scene.ruler),
+            Explained::Over(key) => {
+                if let Some(area) = layout.key {
+                    key.draw(&mut canvas, area, page, scene.ruler);
+                }
+            }
+        }
+
+        Ok(Drawn {
+            chart: ChartForm::read(chart, sheet.page)?,
+            title: title(page),
+            under: place_chart(sheet, layout),
+            drawing: canvas.into_content(),
+            font: page.lettering.font(),
+            layout: self.scene.layout,
+            warnings,
+        })
+    }
 }
 
 /// Instructions that draw the chart where the map needs it.
@@ -210,14 +252,19 @@ fn place_chart(sheet: &ChartSheet, layout: &Layout) -> String {
 
 impl<'a> Scene<'a> {
     fn new(
-        layout: &'a Layout,
+        layout: Layout,
         sites: &'a [LandingSite],
         settings: &'a GlideSettings,
         page: &'a PageSettings,
-        charts: &'a [(String, String)],
     ) -> Result<Self, Error> {
-        let in_frame = |site: &&LandingSite| layout.contains(layout.from_geographic(site.lon, site.lat));
-        let sites: Vec<&LandingSite> = without_repeats(sites).into_iter().filter(in_frame).collect();
+        let off_map_km = off_map_km(settings, page);
+        let in_reach = |site: &&LandingSite| layout.is_in_reach(site, off_map_km);
+        let (mut sites, outside): (Vec<_>, Vec<_>) = without_repeats(sites)
+            .into_iter()
+            .filter(in_reach)
+            .partition(|site| layout.contains(layout.from_geographic(site.lon, site.lat)));
+        let on_map = sites.len();
+        sites.extend(outside);
         let mut grounds = match &page.ground {
             Some(ground) => ground.limits(&sites, settings, CIRCLE_POINTS)?,
             None => vec![None; sites.len()],
@@ -229,7 +276,7 @@ impl<'a> Scene<'a> {
             for (n, site) in sites.iter().enumerate() {
                 if let Some(elevation_m) = site.elevation_m {
                     numbers[n] = Some(contenders.len());
-                    contenders.push(contender(layout, site, elevation_m, grounds[n].take()));
+                    contenders.push(contender(&layout, site, elevation_m, grounds[n].take()));
                 }
             }
             let mut shared = Territories::new(contenders, &settings.sharing_ratios(), settings.largest_km());
@@ -249,7 +296,7 @@ impl<'a> Scene<'a> {
             territories = Some(shared);
         }
         let ruler = Ruler::new(page.scale, settings);
-        Ok(Self { layout, settings, page, sites, grounds, numbers, territories, ruler, charts })
+        Ok(Self { layout, settings, page, sites, on_map, grounds, numbers, territories, ruler })
     }
 
     fn rings(&self) -> Vec<Ring> {
@@ -260,32 +307,70 @@ impl<'a> Scene<'a> {
                     (Some(territories), Some(number)) => territories.owns(number, self.layout.to_plane(point)),
                     _ => true,
                 };
-                rings_of(self.layout, n, self.sites[n], self.settings, self.grounds[n].as_ref(), owns)
+                rings_of(&self.layout, n, self.sites[n], self.settings, self.grounds[n].as_ref(), owns)
             })
             .collect()
     }
 
-    fn draw(&self, canvas: &mut Canvas, stretches: &[Stretch]) -> Vec<Message> {
-        let layout = self.layout;
-        let rings = self.rings();
-        let (labels, places, warnings) = self.labels(&rings, stretches);
+    /// How far the ground of each site goes on the map, when they share it.
+    ///
+    /// Nobody needs the extent of a site without circles: the search for it is the longest.
+    fn extents(&self) -> Vec<Option<f64>> {
+        let layout = &self.layout;
+        (0..self.sites.len())
+            .into_par_iter()
+            .map(|n| {
+                let on_map = |point| {
+                    let point = layout.from_plane(point);
+                    layout.contains(point) || layout.around > 0.0 && layout.draws(point)
+                };
+                self.territories.as_ref().zip(self.numbers[n])?.0.extent_km(self.numbers[n]?, on_map)
+            })
+            .collect()
+    }
+
+    /// Row of altitudes good for all of a site's ground, when the circle around that ground is not on the map.
+    ///
+    /// Without them, the last circle drawn would be read for the ground outside it, which is too low.
+    /// Terrain can block a glide ratio in some of the ground, also that of the lines. The lowest one is clear in all
+    /// of it, because its path is the highest.
+    fn whole_area(&self, site: &LandingSite, extent: f64, own: &[&Ring], lowest_only: bool) -> Option<Row> {
+        if !self.page.writes_whole_area() {
+            return None;
+        }
+        let around = circles_for(site, self.settings).into_iter().find(|circle| circle.radius_km >= extent)?;
+        if own.iter().any(|ring| ring.circle.radius_km == around.radius_km && ring.shows_in(&self.layout)) {
+            return None;
+        }
+        let lowest = self.settings.lowest_ratio();
+        let kept = around.altitudes.iter().filter(|(ratio, _)| !lowest_only || *ratio == lowest).copied().collect();
+        let mut row = vec![(format!("{}:", self.page.language.texts().whole), BLACK)];
+        row.extend(altitudes(&Circle { altitudes: kept, ..around }, self.settings));
+        Some(row)
+    }
+}
+
+impl Plan<'_> {
+    fn draw_scene(&self, canvas: &mut Canvas, stretches: &[Stretch], charts: &[(String, String)]) -> Vec<Message> {
+        let (layout, page, rings) = (&self.scene.layout, self.scene.page, &self.rings);
+        let (labels, places, warnings) = self.labels(stretches, charts);
         let drawn = layout.drawn();
         let frame = (drawn.left, drawn.bottom, drawn.width, drawn.height);
         canvas.save();
         canvas.clip(frame.0, frame.1, frame.2, frame.3);
         canvas.save();
-        if !self.page.lettering.background {
+        if !page.lettering.background {
             // A line through an altitude could make it look like another one.
             canvas.clip_around(frame, &places);
         }
         for (colour, width) in [(HALO, 3.2), (CIRCLE_COLOUR, 1.3)] {
-            for ring in &rings {
+            for ring in rings {
                 // Where the lines are not circles, colours tell the glide ratios apart.
                 canvas.dashes(if ring.partial && ring.is_round { &[1.5, 2.5] } else { &[] });
                 // Each glide ratio has its own lines there, which can cross.
                 canvas.line_colour(match &ring.circle.altitudes[..] {
                     [(ratio, _)] if colour == CIRCLE_COLOUR && ring.partial && !ring.is_round => {
-                        ratio_colour(self.settings, *ratio)
+                        ratio_colour(self.scene.settings, *ratio)
                     }
                     _ => colour,
                 });
@@ -300,7 +385,7 @@ impl<'a> Scene<'a> {
             }
         }
         canvas.dashes(&[]);
-        self.ruler.draw(canvas, layout, stretches);
+        self.scene.ruler.draw(canvas, layout, stretches);
         canvas.restore();
         canvas.append(&labels);
         canvas.restore();
@@ -314,110 +399,94 @@ impl<'a> Scene<'a> {
     }
 
     /// Marks, names and altitudes, with the corners of each label.
-    fn labels(&self, rings: &[Ring], stretches: &[Stretch]) -> (Canvas, Vec<Corners>, Vec<Message>) {
-        let layout = self.layout;
+    fn labels(&self, stretches: &[Stretch], charts: &[(String, String)]) -> (Canvas, Vec<Corners>, Vec<Message>) {
+        let Scene { layout, settings, page, ruler, territories, sites, on_map, .. } = &self.scene;
         let mut canvas = Canvas::default();
-        let mut placer = LabelPlacer::new(layout, self.page.lettering);
-        let mut warnings = self.draw_marks_and_names(&mut canvas, &mut placer, rings);
-        let marked = self
-            .territories
+        let mut placer = LabelPlacer::new(layout, page.lettering);
+        let mut warnings = self.draw_marks_and_names(&mut canvas, &mut placer, charts);
+        let marked = territories
             .as_ref()
-            .map_or(Vec::new(), |territories| marked_points(layout, territories, stretches, self.settings, self.ruler));
+            .map_or(Vec::new(), |territories| marked_points(layout, territories, stretches, settings, *ruler));
         // A circle has many places for its label, and these points only one.
         for point in &marked {
             placer.take_mark(point.place);
         }
-        // Small circles have the fewest places for a label, so they choose first.
-        let mut smallest_first: Vec<&Ring> = rings.iter().collect();
-        smallest_first.sort_by(|a, b| a.circle.radius_km.total_cmp(&b.circle.radius_km));
-        for ring in smallest_first {
-            if !draw_circle_labels(&mut canvas, &mut placer, ring, self.settings) {
+        // Small circles have the fewest places for a label, so they choose first. Those from outside the map take what
+        // is left.
+        let mut in_order: Vec<&Ring> = self.rings.iter().collect();
+        in_order.sort_by(|a, b| {
+            (a.site >= *on_map).cmp(&(b.site >= *on_map)).then(a.circle.radius_km.total_cmp(&b.circle.radius_km))
+        });
+        for ring in in_order {
+            if !draw_circle_labels(&mut canvas, &mut placer, ring, settings) {
                 warnings.push(Message::new(
                     "{site}: no room for the altitudes on the {radius:g} km circle",
-                    vec![
-                        ("site", self.sites[ring.site].name.as_str().into()),
-                        ("radius", ring.circle.radius_km.into()),
-                    ],
+                    vec![("site", sites[ring.site].name.as_str().into()), ("radius", ring.circle.radius_km.into())],
                 ));
             }
         }
         // Last, because the circles are needed on every map.
-        let written = draw_marked_points(&mut canvas, &mut placer, &marked, stretches, self.settings);
-        let without = self.ruler.label_the_others(&mut canvas, &mut placer, stretches, &written, self.settings);
-        self.ruler.number_long_bars(&mut canvas, &mut placer, stretches, self.settings);
+        let written = draw_marked_points(&mut canvas, &mut placer, &marked, stretches, settings);
+        let without = ruler.label_the_others(&mut canvas, &mut placer, stretches, &written, settings);
+        ruler.number_long_bars(&mut canvas, &mut placer, stretches, settings);
         warnings.extend(without.into_iter().map(|number| self.no_altitude(&stretches[number])));
         (canvas, placer.labels, warnings)
     }
 
     fn no_altitude(&self, stretch: &Stretch) -> Message {
         let [site, other] = stretch.line.sites.map(|wanted| {
-            let n = self.numbers.iter().position(|number| *number == Some(wanted));
-            n.map_or("", |n| self.sites[n].name.as_str())
+            let n = self.scene.numbers.iter().position(|number| *number == Some(wanted));
+            n.map_or("", |n| self.scene.sites[n].name.as_str())
         });
         let values = vec![("site", site.into()), ("other", other.into())];
         Message::new("{site} and {other}: no room for an altitude on the line between them", values)
     }
 
-    fn draw_marks_and_names(&self, canvas: &mut Canvas, placer: &mut LabelPlacer<'_>, rings: &[Ring]) -> Vec<Message> {
-        let layout = self.layout;
-        let places: Vec<(f64, f64)> =
-            self.sites.iter().map(|site| layout.from_geographic(site.lon, site.lat)).collect();
-        for (site, &place) in self.sites.iter().zip(&places) {
+    fn draw_marks_and_names(
+        &self,
+        canvas: &mut Canvas,
+        placer: &mut LabelPlacer<'_>,
+        charts: &[(String, String)],
+    ) -> Vec<Message> {
+        let Scene { layout, settings, page, sites, on_map, grounds, numbers, territories, .. } = &self.scene;
+        let places: Vec<(f64, f64)> = sites.iter().map(|site| layout.from_geographic(site.lon, site.lat)).collect();
+        for (site, &place) in sites.iter().zip(&places).take(*on_map) {
             draw_site_mark(canvas, site.kind, place);
             placer.take_mark(place);
         }
-        // Nobody needs the extent of a site without circles: the search for it is the longest.
-        let extents: Vec<Option<f64>> = (0..self.sites.len())
-            .into_par_iter()
-            .map(|n| {
-                let on_map = |point| {
-                    let point = layout.from_plane(point);
-                    layout.contains(point) || layout.around > 0.0 && layout.draws(point)
-                };
-                self.territories.as_ref().zip(self.numbers[n])?.0.extent_km(self.numbers[n]?, on_map)
-            })
-            .collect();
         let mut warnings = Vec::new();
-        for (n, site) in self.sites.iter().enumerate() {
-            let mut rows = vec![name_row(site, self.settings)];
-            let chart = self.charts.iter().find(|(code, _)| *code == site.code).map(|(_, number)| number.as_str());
-            let own: Vec<&Ring> = rings.iter().filter(|ring| ring.site == n).collect();
+        for (n, site) in sites.iter().enumerate() {
+            let is_outside = n >= *on_map;
+            let mut rows = vec![name_row(site, settings)];
+            let chart = charts.iter().find(|(code, _)| *code == site.code).map(|(_, number)| number.as_str());
+            let own: Vec<&Ring> = self.rings.iter().filter(|ring| ring.site == n).collect();
             let about = |template| Message::new(template, vec![("site", site.name.as_str().into())]);
-            if let Some(ground) = self.grounds[n].as_ref().filter(|_| own.is_empty()) {
-                warnings.push(no_circles(site, ground));
-            } else if self.territories.is_some() && self.numbers[n].is_some() {
-                match extents[n] {
+            // That a neighbour needs less everywhere is only worth a word about a site that is on the map.
+            if let Some(ground) = grounds[n].as_ref().filter(|_| own.is_empty()) {
+                if !is_outside || page.overlap {
+                    warnings.push(no_circles(site, ground));
+                }
+            } else if territories.is_some() && numbers[n].is_some() {
+                match self.extents[n] {
+                    None if is_outside => {}
                     None => {
                         warnings.push(about("{site}: no circles, because sites nearby need less altitude everywhere"));
                     }
-                    Some(extent) => rows.extend(self.whole_area(site, extent, &own, self.grounds[n].is_some())),
+                    Some(extent) => rows.extend(self.scene.whole_area(site, extent, &own, grounds[n].is_some())),
                 }
             }
-            if !draw_site_name(canvas, placer, places[n], &rows, chart) {
+            let has_room = if !is_outside {
+                draw_site_name(canvas, placer, places[n], &rows, chart)
+            } else if self.named[n] {
+                draw_arrow(canvas, placer, places[n], &rows, chart, page.language.texts().away)
+            } else {
+                true
+            };
+            if !has_room {
                 warnings.push(about("{site}: no room for its name, which may cover another label"));
             }
         }
         warnings
-    }
-
-    /// Row of altitudes good for all of a site's ground, when the circle around that ground is not on the map.
-    ///
-    /// Without them, the last circle drawn would be read for the ground outside it, which is too low.
-    /// Terrain can block a glide ratio in some of the ground, also that of the lines. The lowest one is clear in all
-    /// of it, because its path is the highest.
-    fn whole_area(&self, site: &LandingSite, extent: f64, own: &[&Ring], lowest_only: bool) -> Option<Row> {
-        if !self.page.writes_whole_area() {
-            return None;
-        }
-        let around = circles_for(site, self.settings).into_iter().find(|circle| circle.radius_km >= extent)?;
-        if own.iter().any(|ring| ring.circle.radius_km == around.radius_km && ring.shows_in(self.layout)) {
-            return None;
-        }
-        let lowest = self.settings.lowest_ratio();
-        let kept = around.altitudes.iter().filter(|(ratio, _)| !lowest_only || *ratio == lowest).copied().collect();
-        let mut row = vec![(format!("{}:", self.page.language.texts().whole), BLACK)];
-        row.extend(altitudes(&Circle { altitudes: kept, ..around }, self.settings));
-        Some(row)
     }
 }
 
@@ -470,4 +539,47 @@ fn draw_site_name(
     label.draw(canvas);
     placer.take(label);
     free.is_some()
+}
+
+/// Name a site outside the map, beside an arrow towards it at the nearest place of the edge that is free. Its name has
+/// the distance from there: nobody must take the arrow for the site. False when there is no room.
+fn draw_arrow(
+    canvas: &mut Canvas,
+    placer: &mut LabelPlacer<'_>,
+    site: (f64, f64),
+    rows: &[Row],
+    chart: Option<&str>,
+    away: &str,
+) -> bool {
+    let layout = placer.layout;
+    let edge = layout.edge_places(site, ARROW);
+    let Some(&nearest) = edge.first() else { return false };
+    let rows_at = |(x, y): (f64, f64)| {
+        // Rounded up, as the altitudes are.
+        let distance = ((x - site.0).hypot(y - site.1) * layout.metres_per_point / 1000.0).ceil();
+        let mut rows = rows.to_vec();
+        rows[0].push((fill(away, &[("distance", (distance as usize).into())]), BLACK));
+        rows
+    };
+    let is_near = |place: &(f64, f64)| (place.0 - nearest.0).hypot(place.1 - nearest.1) <= ARROW_MOVE;
+    let free = edge.iter().copied().filter(|place| is_near(place) && placer.is_free(*place, ARROW)).find(|&place| {
+        let rows = rows_at(place);
+        let label = Label::new(&rows, placer.lettering, place).numbered(chart, CHART_NUMBER);
+        label.beside(NAME_GAP).iter().any(|label| placer.fits(label, None))
+    });
+    let place = free.unwrap_or(nearest);
+    let angle = (site.1 - place.1).atan2(site.0 - place.0);
+    let corner = |along: f64, aside: f64| {
+        let (sin, cos) = angle.sin_cos();
+        (place.0 + along * cos - aside * sin, place.1 + along * sin + aside * cos)
+    };
+    canvas.line_colour(Colour::WHITE);
+    canvas.fill_colour(CIRCLE_COLOUR);
+    canvas.line_width(0.8);
+    canvas.polygon(
+        &[corner(ARROW, 0.0), corner(-0.7 * ARROW, 0.7 * ARROW), corner(-0.7 * ARROW, -0.7 * ARROW)],
+        Paint::Both,
+    );
+    placer.take_disc(place, ARROW);
+    draw_site_name(canvas, placer, place, &rows_at(place), chart)
 }

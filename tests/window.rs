@@ -788,6 +788,12 @@ fn sites_are_switched_one_by_one_or_all_at_once() {
     window.click("Outlanding fields");
     assert!(window.summary("Sites").starts_with("12 of 12 "));
 
+    assert!(!window.has("Loin"));
+    window.click("Also sites just outside the map");
+    assert!(window.form().off_map);
+    window.click("Also sites just outside the map");
+    assert!(!window.form().off_map);
+
     window.fill("Find a site on the map", "vallee");
     assert!(window.has("Vallée Est") && !window.has("Plateau"));
     window.fill("Find a site on the map", "nowhere");

@@ -22,7 +22,7 @@ use crate::glide::GlideSettings;
 use crate::internet::Internet;
 use crate::library::{Library, read_placed};
 use crate::messages::{Error, Message};
-use crate::render::{Centre, ExplainedOn, Layout, Map, MapRequest, PageSettings, render_map};
+use crate::render::{Centre, ExplainedOn, Layout, Map, MapRequest, PageSettings, off_map_km, render_map};
 use crate::sites::LandingSite;
 
 /// Pixels per point: the chart's small print stays readable when zoomed in.
@@ -36,7 +36,8 @@ pub struct Drawing {
     pub picture: Picture,
     pub layout: Layout,
     pub centre: Centre,
-    /// Every site in the frame, also those that are switched off.
+    /// Every site in the frame, also those that are switched off. With circles from outside the map, also the sites close
+    /// enough for them.
     pub in_frame: Vec<LandingSite>,
     /// When it is one. The layout is then that of its first map.
     pub booklet: Option<OpenBooklet>,
@@ -125,9 +126,10 @@ fn prepare(form: &Form, library: &Library, created: Date, stages: &mut Stages) -
 }
 
 /// The sites that are on one of these maps. The remarks about others, as from a file for all of France, are dropped.
-fn in_frame(sites: &[LandingSite], layouts: &[&Layout], warnings: &mut Vec<Message>) -> Vec<LandingSite> {
-    let is_in =
-        |site: &&LandingSite| layouts.iter().any(|layout| layout.contains(layout.from_geographic(site.lon, site.lat)));
+///
+/// Each map comes with the reach of the sites outside it, when their circles are drawn too.
+fn in_frame(sites: &[LandingSite], maps: &[(&Layout, Option<f64>)], warnings: &mut Vec<Message>) -> Vec<LandingSite> {
+    let is_in = |site: &&LandingSite| maps.iter().any(|(layout, off_map_km)| layout.is_in_reach(site, *off_map_km));
     let found: Vec<LandingSite> = sites.iter().filter(is_in).cloned().collect();
     warnings.retain(|warning| warning.text_of("site").is_none_or(|name| found.iter().any(|site| site.name == name)));
     found
@@ -139,7 +141,7 @@ pub fn draw(form: &Form, library: &Library, created: Date) -> Result<Outcome, Er
     let (sites, mut warnings, ready) = prepare(form, library, created, &mut stages)?;
     let Some(ready) = ready else { return Ok(Outcome { sites, warnings, drawing: None, stages: stages.done }) };
     let Map { pdf, layout, warnings: more_warnings } = render_map(&ready.request(&ready.settings, &ready.page))?;
-    let in_frame = in_frame(&sites, &[&layout], &mut warnings);
+    let in_frame = in_frame(&sites, &[(&layout, off_map_km(&ready.settings, &ready.page))], &mut warnings);
     warnings.extend(more_warnings);
     stages.end("write_pdf");
     let pdf = Arc::new(pdf);
@@ -173,8 +175,9 @@ pub fn draw_booklet(
     let requests: Vec<MapRequest<'_>> = maps.iter().map(|(settings, page)| ready.request(settings, page)).collect();
     let extras = Extras { vac: form.booklet.vac, checklists: &checklists, kept: Some(&library.vac()) };
     let Booklet { pdf, pages, maps: placed, warnings: more_warnings } = make_booklet(&requests, extras, internet)?;
-    let layouts: Vec<&Layout> = placed.iter().map(|map| &map.layout).collect();
-    let in_frame = in_frame(&sites, &layouts, &mut warnings);
+    let reached: Vec<(&Layout, Option<f64>)> =
+        placed.iter().zip(&maps).map(|(map, (settings, page))| (&map.layout, off_map_km(settings, page))).collect();
+    let in_frame = in_frame(&sites, &reached, &mut warnings);
     warnings.extend(more_warnings);
     stages.end("write_pdf");
     let pdf = Arc::new(pdf);

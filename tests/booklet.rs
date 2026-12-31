@@ -322,6 +322,22 @@ fn a_missing_chart_is_told() {
 }
 
 #[test]
+fn an_airfield_outside_the_map_has_its_chart_when_its_circles_are_there() {
+    let sia = sia(&[(LIST.0, LIST.1.to_vec()), ("AD-2.LFMG.pdf", pdf((420, 595), &VAC))]);
+    // LFMG is about 20 km from this centre, outside a map that is 13 km wide.
+    let always = ["--centre", "Plateau", "--booklet", "1", "--scale", "100000"];
+    for (more, pages) in [(vec![], 2), (vec!["--off-map", "--largest", "5"], 2), (vec!["--off-map"], 3)] {
+        let options: Vec<&str> = always.iter().chain(&more).copied().collect();
+        let (said, code, document) = booklet(&options, &sia);
+        assert_eq!(code, 0, "{}", said.notes);
+        let document = document.unwrap();
+        assert_eq!(document.get_pages().len(), pages, "{more:?}");
+        // The number is before its name at the edge.
+        assert_eq!(content(&document, 1).matches("(1) Tj").count(), pages - 2);
+    }
+}
+
+#[test]
 fn options_of_a_booklet_need_one() {
     for options in [
         &["--booklet", "3"][..],

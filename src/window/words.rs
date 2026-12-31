@@ -453,6 +453,7 @@ const FRENCH: &[(&str, &str)] = &[
         "{site} and {other}: no room for an altitude on the line between them",
         "{site} et {other} : pas de place pour une altitude sur la ligne entre eux",
     ),
+    ("Also sites just outside the map", "Aussi les terrains juste hors de la carte"),
     ("Middle lines", "Lignes médianes"),
     ("Glide ratio where the circles stop", "Finesse pour l'arrêt des cercles"),
     ("Glide ratio of the middle lines", "Finesse des lignes médianes"),

@@ -106,6 +106,9 @@ struct MapArguments {
     /// With --no-overlap, write beside a site the altitude good for all of its ground
     #[arg(long)]
     whole_area: bool,
+    /// Also draw the circles of sites outside the map, where they reach it. An arrow at the edge names each site
+    #[arg(long)]
+    off_map: bool,
     /// `XCSoar` map file (.xcm), to cut the circles where the terrain blocks the glide
     #[arg(long)]
     terrain: Option<PathBuf>,
@@ -302,6 +305,7 @@ fn write_map(
         overlap: !map.no_overlap,
         whole_area: map.whole_area,
         middle_lines: !map.no_lines,
+        off_map: map.off_map,
         lettering: Lettering {
             width: LetterWidth::from_code(&map.letters).unwrap_or(LetterWidth::Narrow),
             size: map.letter_size,

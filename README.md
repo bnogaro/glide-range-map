@@ -196,6 +196,12 @@ own is only made larger or smaller: at 1:125 000, the SIA chart shows nothing mo
 twice as large. The smaller the page and the larger the scale, the fewer sites fit on it,
 and a site outside the map has no circles on it.
 
+To see those of its neighbours too, tick "Also sites just outside the map" in the "Sites" section, or add
+`--off-map`. Every site whose largest circle reaches the map then has the part of its circles that is
+on it. A purple arrow at the edge points to the site, with its name, its elevation and how far away it is
+from the arrow. On A5, this also brings back a site under the box. In a booklet, such an airfield has its
+VAC chart as the others do. Terrain and airspace count all the way to the site, so your terrain file has to cover it.
+
 On A5, the map fills the page. The glide ratios, the scale and the warning are in a box in
 the corner of the map that hides the fewest sites, and the explanations are on a second page,
 to print on the back. A site under the box is left out, with a warning.
@@ -298,8 +304,8 @@ Beyond the last
 visible circle of a site, more altitude is needed than that circle says: add
 `--whole-area` to write beside its name the altitude good for all of the
 ground left to it. A site beyond the largest
-circle does not compete, and neither does one outside the map or without a
-known elevation.
+circle does not compete, and neither does one without a known elevation, or outside the map
+unless you add `--off-map`.
 
 Run `cargo run --release -- --help` for the margin, spacing, unit,
 paper and scale options.
@@ -320,7 +326,7 @@ make package       # the download for your system, in dist/
 make release       # opens the pull request of the next version
 ```
 
-`tests/maps.rs` compares eleven maps, text by text and line by line, with the
+`tests/maps.rs` compares sixteen maps, text by text and line by line, with the
 expected ones. `tests/window.rs` clicks through the window without a screen. All
 their files are made up.
 

@@ -193,6 +193,8 @@ scenarios! {
     split_detours: "split-detours",
     split_airspace_detours: "split-airspace-detours",
     english_feet_three_ratios: "english-feet-three-ratios",
+    off_map: "off-map-a5",
+    split_off_map: "split-off-map-detours-a5",
 }
 
 #[test]
@@ -299,6 +301,62 @@ fn a_site_under_the_text_box_is_named() {
     let drawing = outcome.drawing.unwrap();
     assert_eq!(drawing.in_frame.len(), 4);
     assert!(!drawn(&drawing.pdf).texts.iter().any(|(text, _)| text.starts_with("South-west")));
+
+    // With the circles from outside the map, an arrow beside the box names it.
+    let mut form = form("overlap", &changes);
+    form.off_map = true;
+    let outcome = draw(&form, &Library::new(folder.path().into()), "2026-12-29".parse().unwrap()).unwrap();
+    assert!(!outcome.warnings.iter().any(|warning| warning.to_string().contains("text box")), "{:?}", outcome.warnings);
+    let drawing = outcome.drawing.unwrap();
+    assert_eq!(drawing.in_frame.len(), 5);
+    let texts = drawn(&drawing.pdf).texts;
+    let named = texts.iter().position(|(text, _)| text.starts_with("South-west")).unwrap();
+    assert!(texts[named + 1].0.starts_with("à ") && texts[named + 1].0.ends_with(" km"), "{:?}", texts[named + 1]);
+}
+
+/// The names on a map, with the distance of those outside it.
+fn names(changes: &Value) -> Vec<(String, Option<String>)> {
+    let texts = drawn(&map(&form("overlap", changes)).drawing.unwrap().pdf).texts;
+    let is_name = |text: &str| text.ends_with(" m") && text.contains("  ");
+    let after = |n: usize| texts.get(n + 1).map(|(text, _)| text.clone()).filter(|text| text.starts_with("à "));
+    (0..texts.len()).filter(|&n| is_name(&texts[n].0)).map(|n| (texts[n].0.clone(), after(n))).collect()
+}
+
+#[test]
+fn only_sites_whose_circles_reach_the_map_are_added() {
+    let page = |largest: f64, off_map: bool| {
+        names(&json!({"paper": "a5", "scale": 125_000, "largest_km": largest, "off_map": off_map}))
+    };
+    let inside = page(20.0, false);
+    assert!(inside.iter().all(|(_, away)| away.is_none()));
+    let mut before = inside.len();
+    for largest in [5.0, 10.0, 20.0] {
+        let all = page(largest, true);
+        // Those on the map stay, without a distance.
+        assert_eq!(all[..inside.len()], inside);
+        let outside = &all[inside.len()..];
+        assert!(all.len() > before, "{largest}: {all:?}");
+        before = all.len();
+        for (name, away) in outside {
+            let km: f64 = away.as_ref().unwrap()["à ".len()..].trim_end_matches(" km").parse().unwrap();
+            // Rounded up, and from the arrow, which can move aside to make room.
+            assert!(km >= 1.0 && km <= largest + 3.0, "{name}: {km}");
+        }
+        assert!(!all.iter().any(|(name, _)| name.starts_with("Loin")));
+    }
+}
+
+/// A neighbour outside the map can need less altitude than the sites on it.
+#[test]
+fn separate_circles_are_shared_with_sites_outside_the_map() {
+    let lines = |off_map: bool| {
+        let changes = json!({"paper": "a5", "scale": 125_000, "off_map": off_map});
+        let outcome = map(&form("split", &changes));
+        // Nothing is said about those that have no ground on the map.
+        assert!(!outcome.warnings.iter().any(|warning| warning.to_string().contains("less altitude everywhere")));
+        drawn(&outcome.drawing.unwrap().pdf).lines.len()
+    };
+    assert!(lines(true) > lines(false));
 }
 
 #[test]

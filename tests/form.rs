@@ -17,6 +17,7 @@ fn saved_settings_come_back_the_same() {
     fields.insert("largest_km".into(), Value::Null);
     fields.insert("line_ratio_number".into(), json!(3));
     fields.insert("middle_lines".into(), json!(false));
+    fields.insert("off_map".into(), json!(true));
     fields.insert("paper".into(), json!("a4"));
     let second = json!({
         "is_there": true, "pages": {"facing": true, "landscape": false}, "scale": 250_000, "spacing_km": 5,
@@ -47,6 +48,7 @@ fn other_files_are_not_settings() {
         json!({"spacing_km": 3}),
         json!({"feet": 1}),
         json!({"middle_lines": 1}),
+        json!({"off_map": 1}),
         json!({"detours": "yes"}),
         json!({"kinds": [1]}),
         json!({"allowed": ["H"]}),

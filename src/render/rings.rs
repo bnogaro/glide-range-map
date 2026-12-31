@@ -73,6 +73,27 @@ impl Ring {
     pub fn shows_in(&self, layout: &Layout) -> bool {
         self.arcs.iter().any(|arc| self.points_shown(layout, arc) > 0)
     }
+
+    /// Whether any of it is printed, also where it could have no label.
+    pub fn is_seen_in(&self, layout: &Layout) -> bool {
+        self.arcs.iter().flatten().any(|&index| layout.sees(self.points[index]))
+    }
+
+    /// The arcs that a label can be on. Around a site outside the map, only what is on the map: the rest is most of
+    /// the circle, and the places tried on it would be too far apart.
+    fn arcs_for_labels(&self, layout: &Layout) -> Vec<Vec<usize>> {
+        if layout.contains(self.centre) {
+            return self.arcs.clone();
+        }
+        let shown = |arc: &Vec<usize>| {
+            let mut shown = vec![false; self.points.len()];
+            for &index in arc {
+                shown[index] = layout.contains(self.points[index]);
+            }
+            runs(&shown)
+        };
+        self.arcs.iter().flat_map(shown).collect()
+    }
 }
 
 /// The circles of a site, in several parts where the ground does not allow the same glide ratios everywhere.
@@ -198,8 +219,9 @@ pub fn draw_circle_labels(
     let width = lettering.widest(&rows);
 
     // The longest arc is the easiest to find.
+    let on_map = ring.arcs_for_labels(placer.layout);
     let mut arcs: Vec<(usize, &Vec<usize>)> =
-        ring.arcs.iter().map(|arc| (ring.points_shown(placer.layout, arc), arc)).collect();
+        on_map.iter().map(|arc| (ring.points_shown(placer.layout, arc), arc)).collect();
     arcs.sort_by_key(|(shown, _)| std::cmp::Reverse(*shown));
     if width <= radius {
         let half_label = ((width / 2.0 / radius).asin().to_degrees() * POINTS_PER_DEGREE as f64).ceil() as usize;
