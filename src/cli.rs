@@ -13,7 +13,7 @@ use crate::charts::{ChartSheet, file_digest, identify_chart};
 use crate::glide::{GlideSettings, Unit, circles_for, spaced_radii};
 use crate::internet::{Internet, Web};
 use crate::messages::{Error, Message, short};
-use crate::render::{Centre, LetterWidth, Lettering, Map, MapRequest, PageSettings, Paper, render_map};
+use crate::render::{Centre, ExplainedOn, LetterWidth, Lettering, Map, MapRequest, PageSettings, Paper, render_map};
 use crate::sites::{LandingSite, add_sites, read_sites};
 use crate::terrain::{CLEARANCE_M, Ground};
 use crate::texts::Language;
@@ -313,7 +313,7 @@ fn write_map(
     let requests: Vec<MapRequest<'_>> = settings
         .iter()
         .zip(&pages)
-        .map(|(settings, page)| MapRequest { chart, sheet, sites, settings, page, explained_on: None })
+        .map(|(settings, page)| MapRequest { chart, sheet, sites, settings, page, explained_on: ExplainedOn::Back })
         .collect();
     if !map.booklet.is_empty() {
         let extras = Extras {

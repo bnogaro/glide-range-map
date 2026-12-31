@@ -22,7 +22,7 @@ use crate::glide::GlideSettings;
 use crate::internet::Internet;
 use crate::library::{Library, read_placed};
 use crate::messages::{Error, Message};
-use crate::render::{Centre, Layout, Map, MapRequest, PageSettings, render_map};
+use crate::render::{Centre, ExplainedOn, Layout, Map, MapRequest, PageSettings, render_map};
 use crate::sites::LandingSite;
 
 /// Pixels per point: the chart's small print stays readable when zoomed in.
@@ -71,7 +71,14 @@ struct Ready {
 
 impl Ready {
     fn request<'a>(&'a self, settings: &'a GlideSettings, page: &'a PageSettings) -> MapRequest<'a> {
-        MapRequest { chart: &self.chart, sheet: &self.sheet, sites: &self.drawn, settings, page, explained_on: None }
+        MapRequest {
+            chart: &self.chart,
+            sheet: &self.sheet,
+            sites: &self.drawn,
+            settings,
+            page,
+            explained_on: ExplainedOn::Back,
+        }
     }
 }
 

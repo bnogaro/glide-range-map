@@ -198,6 +198,8 @@ pub fn ratio_text(page: &PageSettings, ratio: f64) -> String {
 pub struct Contents {
     /// About the charts of the airfields.
     pub note: Option<String>,
+    /// Whether the lines between sites are explained here, because the keys of the maps do not.
+    pub has_line_titles: bool,
     /// What there is, in its order.
     pub entries: Vec<Entry>,
 }
@@ -232,6 +234,10 @@ pub fn draw_back(
     let title = title(page);
     let title_size = TITLE_SIZE.min(TITLE_SIZE * width / Font::Bold.width(&title, TITLE_SIZE));
     let mut texts = explanations(sheet, sites, (settings, page), others);
+    // Right before what is said about these lines.
+    let lines = if contents.has_line_titles { line_titles((settings, page), others) } else { Vec::new() };
+    let sample_after = lines.len();
+    texts.splice(1..1, lines.into_iter().map(|title| (Font::Bold, title)));
     texts.extend(contents.note.iter().map(|note| (Font::Bold, note.clone())));
     let entries = &contents.entries;
     // In two columns, under their title and an empty row.
@@ -240,8 +246,14 @@ pub fn draw_back(
     let mut size = BACK_SIZE;
     // A list of many files or zones needs smaller letters to stay on the page.
     let paragraphs = loop {
-        let paragraphs: Vec<(Font, Vec<String>)> =
+        let mut paragraphs: Vec<(Font, Vec<String>)> =
             texts.iter().map(|(font, text)| (*font, wrapped(*font, text, size, width))).collect();
+        if sample_after > 0 {
+            let (font, lines) = &mut paragraphs[sample_after];
+            if lines.last().is_none_or(|last| font.width(last, size) + GAP + SAMPLE_WIDTH > width) {
+                lines.push(String::new());
+            }
+        }
         let lines: usize = paragraphs.iter().map(|(_, lines)| lines.len()).sum();
         let used = TITLE_SIZE + (LINE * lines as f64 + BACK_GAP * paragraphs.len() as f64 + ENTRY * rows as f64) * size;
         let fits = |(font, lines): &(Font, Vec<String>)| lines.iter().all(|line| font.width(line, size) <= width);
@@ -255,11 +267,17 @@ pub fn draw_back(
     canvas.fill_colour(BLACK);
     let mut y = page_size.1 - margin - TITLE_SIZE;
     canvas.text(margin, y, Font::Bold, title_size, &title);
-    for (font, lines) in paragraphs {
+    for (n, (font, lines)) in paragraphs.iter().enumerate() {
         y -= BACK_GAP * size;
         for line in lines {
             y -= LINE * size;
-            canvas.text(margin, y, font, size, &line);
+            canvas.text(margin, y, *font, size, line);
+        }
+        if let Some(last) = lines.last().filter(|_| n > 0 && n == sample_after) {
+            // Alone on its row, it goes a little lower: the long bars are higher than letters.
+            let (after, up) = if last.is_empty() { (0.0, 0.0) } else { (font.width(last, size) + GAP, 0.35) };
+            Ruler::new(page.scale, settings).draw_sample(&mut canvas, margin + after, y + up * size);
+            canvas.fill_colour(BLACK);
         }
     }
     if rows > 0 {
@@ -275,6 +293,20 @@ pub fn draw_back(
         canvas.text(left + MARK_ROOM * size, y, Font::Regular, size, &entry.name);
     }
     canvas.into_content()
+}
+
+/// What the bars of the lines between sites mean, for each map where they mean something else.
+fn line_titles((settings, page): Drawing<'_>, others: &[Drawing<'_>]) -> Vec<String> {
+    if !page.draws_lines() {
+        return Vec::new();
+    }
+    let title = |(settings, page): &Drawing<'_>| line_title(settings, page, Ruler::new(page.scale, settings));
+    let first = title(&(settings, page));
+    if others.iter().all(|other| title(other) == first) {
+        return vec![first];
+    }
+    let of_map = |map: &Drawing<'_>| format!("{} (1:{})", title(map), in_thousands(map.1.scale));
+    std::iter::once(&(settings, page)).chain(others).map(of_map).collect()
 }
 
 pub fn warning(page: &PageSettings) -> &'static str {

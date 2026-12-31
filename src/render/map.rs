@@ -27,6 +27,16 @@ const NAME_GAP: f64 = 8.0;
 /// Of a line that only follows the side of a mountain.
 const FAINT_WIDTH: f64 = 0.35;
 
+/// Where to read how to use a map, besides the key on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExplainedOn {
+    /// The back of a sheet, which can be out of sight: the key has all that a pilot needs.
+    Back,
+    /// The back of the only map of a booklet, or this page of it. What is there is not on the map too.
+    BackInBooklet,
+    Page(usize),
+}
+
 /// Everything that decides what a map shows.
 #[derive(Clone, Copy, Debug)]
 pub struct MapRequest<'a> {
@@ -35,8 +45,7 @@ pub struct MapRequest<'a> {
     pub sites: &'a [LandingSite],
     pub settings: &'a GlideSettings,
     pub page: &'a PageSettings,
-    /// The page of a booklet that explains the map. Without a booklet, it is the back of the map.
-    pub explained_on: Option<usize>,
+    pub explained_on: ExplainedOn,
 }
 
 /// What is known about the sites in the frame. Each one goes by its position in the lists.

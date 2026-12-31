@@ -203,6 +203,33 @@ fn a_booklet_can_have_a6_pages() {
     assert!((zoom - 105.0 / 148.0).abs() < 0.005, "{zoom}");
 }
 
+#[test]
+fn the_box_on_the_map_leaves_the_reading_to_the_explanations() {
+    let sia = sia(&[(LIST.0, LIST.1.to_vec()), ("AD-2.LFMG.pdf", pdf((420, 595), &VAC))]);
+    // The maps, the page that explains them, and what it says of each kind of line between sites.
+    for (options, maps, explained, scales) in [
+        (&["--booklet", "1"][..], vec![1], 2, vec![]),
+        (&["--booklet", "2"], vec![2, 3], 1, vec![]),
+        (&["--booklet", "1,1", "--scale", "125000,500000"], vec![1, 2], 3, vec!["\\(1:125 000\\)", "\\(1:500 000\\)"]),
+    ] {
+        let (said, code, document) = booklet(&[options, &["--no-overlap"]].concat(), &sia);
+        assert_eq!(code, 0, "{}", said.notes);
+        let document = document.unwrap();
+        let explanations = content(&document, explained);
+        assert_eq!(explanations.matches("(Pour changer de terrain").count(), scales.len().max(1), "{explanations}");
+        assert!(scales.iter().all(|scale| explanations.contains(scale)), "{explanations}");
+        assert!(explanations.contains("Ne remplace") || explanations.contains("remplace pas"));
+        for map in maps {
+            let text = content(&document, map);
+            assert!(!text.contains("Pour changer") && !text.contains("ignorent"), "{options:?}");
+        }
+    }
+    // The back of a single sheet can be out of sight.
+    let (_, _, document) = booklet(&["--paper", "a5", "--no-overlap"], &sia);
+    let front = content(&document.unwrap(), 1);
+    assert!(front.contains("Pour changer") && front.contains("ignorent"));
+}
+
 /// Of a box of a page, in millimetres.
 fn sides(document: &Document, page: usize, name: &[u8]) -> Vec<f64> {
     let page = document.get_dictionary(document.get_pages()[&(page as u32)]).unwrap();
