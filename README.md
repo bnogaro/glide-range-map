@@ -63,8 +63,8 @@ the world from [XCSoar](https://download.xcsoar.org/), [planeur.net](https://git
 and [openAIP](https://www.openaip.net/) (CC BY-NC 4.0). The airspace includes that of
 the countries around, where openAIP has it. The chart is not included, because the SIA
 wants an account. "Where to find it?", beside each kind of file, links to the pages to
-download it by hand. Nothing else in the program uses the internet, except `--booklet` on
-the command line.
+download it by hand. Nothing else in the program uses the internet, except a
+booklet, for its VAC charts.
 
 Names and altitudes are written in narrow letters, straight on the chart, with only a thin
 white edge. In the "Map" section, you can choose wider letters, their size, and a white
@@ -204,7 +204,17 @@ Print the PDF at 100%, without fitting it to the page, or the scale is wrong.
 
 ### Print a booklet for the flight
 
-This is a first version, on the command line only:
+In the "Map" section, choose "Booklet" as the paper. The map goes on one page, or over
+two facing pages. A "Booklet" section then has the rest: a second map, the VAC charts, and
+your checklists. The preview shows the pages as in the booklet, two at a time: turn them with
+the arrows above it, or the Page Up and Page Down keys. A click on the first map centres it
+there. A click on the second map moves only that one, for example towards where you fly cross-country.
+
+The VAC charts are downloaded once and kept until the SIA publishes the next ones, every
+28 days. Without them there is no booklet: choose "None" to make one offline. Check the date
+in the contents of the booklet, and print it again when it has passed.
+
+On the command line:
 
 ```console
 $ cargo run --release -- sites.cup --chart carte_toulouse_edition_02_2026.pdf --centre LFMG --no-overlap \

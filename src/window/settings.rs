@@ -11,11 +11,12 @@ use super::files::Role;
 use super::look::{self, Icon};
 use super::sources::source;
 use super::widgets::{
-    Chooser, FIELD_MARGIN, chip, cross, icon_button, link, link_button, number_field, number_row, plain, section,
-    title, toggle,
+    Chooser, FIELD_MARGIN, chip, cross, icon_button, icon_only, link, link_button, number_field, number_row, plain,
+    section, title, toggle,
 };
 use super::{App, Section, words};
-use crate::form::{SCALES, SPACINGS_KM, key, offered_groups};
+use crate::booklet::{Vac, letter};
+use crate::form::{Pages, SCALES, SPACINGS_KM, key, offered_groups};
 use crate::messages::{Message, short};
 use crate::render::{LetterWidth, Paper};
 use crate::sites::{LandingSite, METRES_PER_FOOT, SiteKind};
@@ -56,13 +57,18 @@ impl App {
             .show(ui, |ui| self.save_map(ui));
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
+            let has_booklet = self.form.booklet.is_on;
             for (which, icon, name) in [
                 (Section::Files, Icon::Files, "Files"),
                 (Section::Map, Icon::Map, "Map"),
+                (Section::Booklet, Icon::Booklet, "Booklet"),
                 (Section::Circles, Icon::Circles, "Circles"),
                 (Section::Airspace, Icon::Airspace, "Airspace"),
                 (Section::Sites, Icon::Sites, "Sites"),
-            ] {
+            ]
+            .into_iter()
+            .filter(|(which, ..)| has_booklet || *which != Section::Booklet)
+            {
                 let is_open = self.open == Some(which);
                 let (summary, colour) = self.summary(which);
                 if section(ui, icon, &self.say(name), (&summary, colour), is_open) {
@@ -76,6 +82,7 @@ impl App {
                         match which {
                             Section::Files => self.files(ui),
                             Section::Map => self.sheet(ui),
+                            Section::Booklet => self.booklet(ui),
                             Section::Circles => self.circles(ui),
                             Section::Airspace => self.airspace(ui),
                             Section::Sites => self.sites(ui),
@@ -139,10 +146,14 @@ impl App {
         if button.inner.clicked() {
             self.save_pdf(ui.ctx());
         }
-        let hint = self.say("Print it at 100%, without fitting it to the page.");
+        let hint = self.say(if self.form.booklet.is_on {
+            "Print it at 100% on both sides of A5 paper, or as a booklet on A4 paper."
+        } else {
+            "Print it at 100%, without fitting it to the page."
+        });
         ui.vertical_centered(|ui| {
             ui.label(RichText::new(hint).small().color(look::SOFT));
-            if self.form.paper.explains_on_back() {
+            if !self.form.booklet.is_on && self.form.paper.explains_on_back() {
                 let hint = self.say("Print on both sides: the explanations are on the back, page 2.");
                 ui.label(RichText::new(hint).small().color(look::SOFT));
             }
@@ -162,10 +173,23 @@ impl App {
             }
             Section::Map => {
                 let way = self.say(if form.landscape { "Landscape" } else { "Portrait" }).to_lowercase();
-                let paper = format!("{} {way}", form.paper.code().to_uppercase());
+                let paper = if form.booklet.is_on {
+                    self.say("Booklet").to_lowercase()
+                } else {
+                    format!("{} {way}", form.paper.code().to_uppercase())
+                };
                 let centre = self.outcome.drawing.as_ref().map_or("", |drawing| drawing.centre.name.as_str());
                 let parts = [scale_name(form.scale), paper, centre.to_owned()];
                 parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(", ")
+            }
+            Section::Booklet => {
+                let booklet = &form.booklet;
+                let maps = if booklet.second.is_there { "Two maps" } else { "One map" };
+                let vac = (booklet.vac != Vac::None).then(|| self.say("with VAC charts"));
+                let count = booklet.checklists.len();
+                let lists = (count > 0).then(|| self.say_with("checklists: {count}", "count", count));
+                let parts = [Some(self.say(maps)), vac, lists];
+                parts.into_iter().flatten().collect::<Vec<_>>().join(", ")
             }
             Section::Circles => {
                 let ratios: Vec<String> =
@@ -359,10 +383,25 @@ impl App {
         ui.label(RichText::new(self.say("Or click on the map to centre it there.")).small().color(look::SOFT));
         let width = ui.available_width();
         title(ui, &self.say("Paper"));
-        let papers = [Paper::A5, Paper::A4, Paper::A3].map(|paper| (paper, paper.code().to_uppercase()));
-        toggle(ui, &mut self.form.paper, &papers, width);
-        let ways = [(true, self.say("Landscape")), (false, self.say("Portrait"))];
-        toggle(ui, &mut self.form.landscape, &ways, width);
+        // The booklet is one more kind of paper, so that a simple map has nothing more to look at.
+        let papers = [Paper::A5, Paper::A4, Paper::A3].map(|paper| (Some(paper), paper.code().to_uppercase()));
+        let papers: Vec<_> = papers.into_iter().chain([(None, self.say("Booklet"))]).collect();
+        let mut paper = (!self.form.booklet.is_on).then_some(self.form.paper);
+        toggle(ui, &mut paper, &papers, width);
+        self.form.booklet.is_on = paper.is_none();
+        self.form.paper = paper.unwrap_or(self.form.paper);
+        if self.form.booklet.is_on {
+            let mut pages = self.form.booklet.pages;
+            self.pages(ui, &mut pages);
+            self.form.booklet.pages = pages;
+            let name = self.say("Second map, VAC charts, checklists…");
+            if link(ui, &name, &name) {
+                self.open = Some(Section::Booklet);
+            }
+        } else {
+            let ways = [(true, self.say("Landscape")), (false, self.say("Portrait"))];
+            toggle(ui, &mut self.form.landscape, &ways, width);
+        }
         title(ui, &self.say("Scale"));
         toggle(ui, &mut self.form.scale, &SCALES.map(|scale| (scale, scale_name(scale))), width);
         title(ui, &self.say("Names and altitudes"));
@@ -373,6 +412,102 @@ impl App {
         number_row(ui, &mut self.typed, &shown, (&name, "pt"), &mut self.form.letter_size);
         let name = self.say("White background");
         ui.checkbox(&mut self.form.label_background, name);
+    }
+
+    // Booklet
+
+    /// How a map lies on the A5 pages.
+    fn pages(&self, ui: &mut Ui, pages: &mut Pages) {
+        let width = ui.available_width();
+        toggle(ui, &mut pages.facing, &[(false, self.say("One page")), (true, self.say("Two facing pages"))], width);
+        if pages.facing {
+            let ways = [(true, self.say("Landscape")), (false, self.say("Portrait"))];
+            toggle(ui, &mut pages.landscape, &ways, width);
+            if !pages.landscape {
+                self.hint(ui, "Turn the booklet to the right to read it.");
+            }
+        }
+    }
+
+    fn hint(&self, ui: &mut Ui, text: &'static str) {
+        ui.label(RichText::new(self.say(text)).small().color(look::SOFT));
+    }
+
+    /// What a booklet has besides the first map, in the order of its pages.
+    fn booklet(&mut self, ui: &mut Ui) {
+        let width = ui.available_width();
+        title(ui, &self.say("Second map"));
+        let name = self.say("Add a map at another scale");
+        ui.checkbox(&mut self.form.booklet.second.is_there, name);
+        if self.form.booklet.second.is_there {
+            self.second_map(ui);
+        }
+
+        title(ui, &self.say("VAC charts"));
+        let names = Vac::ALL.into_iter().zip(["Landing", "All pages", "None"]);
+        let names: Vec<(Vac, String)> = names.map(|(vac, name)| (vac, self.say(name))).collect();
+        toggle(ui, &mut self.form.booklet.vac, &names, width);
+        if self.form.booklet.vac != Vac::None {
+            self.hint(ui, "Of each airfield on the maps, downloaded from the SIA. France only.");
+        }
+
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(self.say("Checklists")).font(look::bold(13.0)));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if link(ui, &self.say("Add…"), &self.say("Add checklists (PDF)…")) {
+                    self.ask(ui.ctx(), Role::Checklist);
+                }
+            });
+        });
+        self.checklists(ui);
+        self.hint(ui, "Drop PDF files here to add them. Their white margins are cut off.");
+    }
+
+    fn second_map(&mut self, ui: &mut Ui) {
+        let width = ui.available_width();
+        let mut pages = self.form.booklet.second.pages;
+        self.pages(ui, &mut pages);
+        self.form.booklet.second.pages = pages;
+        title(ui, &self.say("Scale"));
+        toggle(ui, &mut self.form.booklet.second.scale, &SCALES.map(|scale| (scale, scale_name(scale))), width);
+        title(ui, &self.say("A circle every"));
+        let spacings = SPACINGS_KM.map(|km| (km, format!("{} km", self.decimal(km))));
+        toggle(ui, &mut self.form.booklet.second.spacing_km, &spacings, width);
+        let (up_to, largest) = (self.say("Up to"), self.say("Largest circle of the second map (km)"));
+        number_row(ui, &mut self.typed, &up_to, (&largest, "km"), &mut self.form.booklet.second.largest_km);
+        title(ui, &self.say("Moved from the centre of the first map"));
+        self.hint(ui, "Or click on the second map to centre it there.");
+        let rows = [
+            ("To the north", "Second map: kilometres to the north"),
+            ("To the east", "Second map: kilometres to the east"),
+        ];
+        let rows = rows.map(|(shown, name)| (self.say(shown), self.say(name)));
+        let second = &mut self.form.booklet.second;
+        for ((shown, name), value) in rows.iter().zip([&mut second.north_km, &mut second.east_km]) {
+            number_row(ui, &mut self.typed, shown, (name, "km"), value);
+        }
+        ui.add_space(6.0);
+    }
+
+    /// Each with its letter, a way up and a way out.
+    fn checklists(&mut self, ui: &mut Ui) {
+        let names = self.form.booklet.checklists.clone();
+        for (n, name) in names.iter().enumerate() {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(letter(n)).font(look::bold(13.0)));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if cross(ui, &self.say_with("Remove {name}", "name", name.as_str())) {
+                        self.form.booklet.checklists.retain(|known| known != name);
+                    }
+                    if n > 0 && icon_only(ui, Icon::Up, &self.say_with("Move {name} up", "name", name.as_str()), 24.0) {
+                        self.form.booklet.checklists.swap(n - 1, n);
+                    }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.add(eframe::egui::Label::new(name.as_str()).truncate());
+                    });
+                });
+            });
+        }
     }
 
     // Circles
@@ -388,6 +523,9 @@ impl App {
         });
 
         title(ui, &self.say("A circle every"));
+        if self.form.booklet.is_on && self.form.booklet.second.is_there {
+            self.hint(ui, "On the first map. Those of the second one are set in the Booklet section.");
+        }
         let mut spacings: Vec<(f64, String)> =
             SPACINGS_KM.iter().map(|&km| (km, format!("{} km", self.decimal(km)))).collect();
         spacings.push((0.0, self.say("Other")));
@@ -602,7 +740,7 @@ impl App {
     }
 
     fn is_without_circles(&self, site: &LandingSite) -> bool {
-        let is_about = |warning: &&Message| warning.text_of("site") == Some(site.name.as_str());
+        let is_about = |warning: &&Message| warning.core().text_of("site") == Some(site.name.as_str());
         self.outcome.warnings.iter().filter(is_about).any(super::says_no_circles)
     }
 }

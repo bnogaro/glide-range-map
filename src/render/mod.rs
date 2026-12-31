@@ -12,7 +12,7 @@ mod ruler;
 
 pub use labels::{Badge, LETTER_SIZES, LetterWidth, Lettering};
 pub use layout::{Centre, INNER_MARGIN, Layout, PageSettings, Paper};
-pub use legend::{Contents, Entry};
+pub use legend::{Contents, Entry, in_thousands};
 pub use lines::{MarkedPoint, Stretch, marked_points, shared_stretches};
 pub use map::{Drawn, Map, MapRequest, back_of, draw_map, render_map, sites_in_frame};
 pub use ruler::Ruler;

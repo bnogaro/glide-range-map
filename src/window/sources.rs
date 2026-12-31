@@ -47,13 +47,13 @@ const AIRSPACE: Source = Source {
     pages: &[("planeur.net: airspace", "https://github.com/planeur-net/airspace"), OPENAIP],
 };
 
-/// Settings are the only kind that is not downloaded.
+/// Settings and checklists are those of the user.
 pub fn source(role: Role) -> Option<&'static Source> {
     match role {
         Role::Chart => Some(&CHART),
         Role::Sites => Some(&SITES),
         Role::Terrain => Some(&TERRAIN),
         Role::Airspace => Some(&AIRSPACE),
-        Role::Settings => None,
+        Role::Settings | Role::Checklist => None,
     }
 }

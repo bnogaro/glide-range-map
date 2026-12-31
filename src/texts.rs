@@ -106,7 +106,7 @@ static FRENCH: Texts = Texts {
         altitude: "Altitude minimale sur chaque ligne, en {unit} (QNH) :",
         between: "Entre deux lignes, lire la plus haute.",
         beyond: "Au-delà de la dernière ligne visible, il faut plus haut.",
-        margin: "Marge de {margin:g} m au-dessus du terrain. Lignes à {radii} km de vol.",
+        margin: "Marge de {margin:g} m au-dessus du terrain. Lignes à {radii} de vol.",
         warning_with_ground: "Les lignes ignorent le vent et les espaces aériens. Ne remplace pas la carte officielle \
             en vigueur.",
         ground: "Chaque ligne compte avec les détours : le vol passe à côté ou au-dessus du relief, à {clearance:g} m du \
@@ -153,7 +153,7 @@ static ENGLISH: Texts = Texts {
         altitude: "Lowest altitude on each line, in {unit} (QNH):",
         between: "Between two lines, read the higher one.",
         beyond: "Beyond the last visible line, more altitude is needed.",
-        margin: "Margin of {margin:g} m above the field. Lines at {radii} km of glide.",
+        margin: "Margin of {margin:g} m above the field. Lines at {radii} of glide.",
         warning_with_ground: "Lines ignore wind and airspace. This map does not replace the current official chart.",
         ground: "Each line counts with detours: the glide passes beside or above the terrain, at least {clearance:g} m \
             from the ground ({file}), and its way is not drawn. Thin lines: slopes higher than the line.",

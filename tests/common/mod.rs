@@ -5,6 +5,7 @@ use glide_range_map::airspace::Grid;
 use glide_range_map::glide::{GlideSettings, Unit};
 use glide_range_map::sites::{LandingSite, SiteKind};
 use glide_range_map::terrain::Terrain;
+use lopdf::{Dictionary, Document, Object, Stream, dictionary};
 
 /// Size of the cells of a made-up terrain, in degrees.
 pub const STEP: f64 = 0.0025;
@@ -43,4 +44,32 @@ pub fn usual() -> GlideSettings {
 pub fn terrain(columns: usize, height: impl Fn(usize) -> i16) -> Terrain {
     let heights_m = (0..ROWS).flat_map(|_| (0..columns).map(&height)).collect();
     Terrain { heights_m, grid: Grid { west: WEST, north: NORTH, step_lon: STEP, step_lat: STEP, rows: ROWS, columns } }
+}
+
+/// A file with these texts, one on each page, in the corner of a page of this size.
+pub fn pdf(size: (i64, i64), texts: &[&str]) -> Vec<u8> {
+    let mut document = Document::with_version("1.4");
+    let pages = document.new_object_id();
+    let font = dictionary! {"Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica"};
+    let kids: Vec<Object> = texts
+        .iter()
+        .map(|text| {
+            let content = format!("BT /F 9 Tf 40 50 Td ({text}) Tj ET");
+            let content = document.add_object(Stream::new(Dictionary::new(), content.into_bytes()));
+            document.add_object(dictionary! {"Type" => "Page", "Parent" => pages, "Contents" => content}).into()
+        })
+        .collect();
+    document.set_object(
+        pages,
+        dictionary! {
+            "Type" => "Pages", "Count" => kids.len() as i64, "Kids" => kids,
+            "Resources" => dictionary! {"Font" => dictionary! {"F" => font}},
+            "MediaBox" => vec![0.into(), 0.into(), size.0.into(), size.1.into()],
+        },
+    );
+    let catalogue = document.add_object(dictionary! {"Type" => "Catalog", "Pages" => pages});
+    document.trailer.set("Root", catalogue);
+    let mut file = Vec::new();
+    document.save_to(&mut file).unwrap();
+    file
 }

@@ -7,7 +7,7 @@ use std::time::{Instant, SystemTime};
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_interpret::util::TransformExt;
 use hayro::hayro_syntax::Pdf;
-use hayro::hayro_syntax::page::Page;
+use hayro::hayro_syntax::page::Page as PdfPage;
 use hayro::kurbo::Affine;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::vello_cpu::{Pixmap, RasterizerSettings, RenderContext, Resources, TargetInit};
@@ -15,11 +15,14 @@ use hayro::{RenderCache, RenderSettings, render_into};
 use jiff::civil::Date;
 use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
 
+use crate::booklet::{Booklet, Extras, PAGE, Page, PlacedMap, make_booklet};
 use crate::charts::{ChartSheet, file_digest, identify_chart};
 use crate::form::{Form, load_sites};
+use crate::glide::GlideSettings;
+use crate::internet::Internet;
 use crate::library::{Library, read_placed};
 use crate::messages::{Error, Message};
-use crate::render::{Centre, Layout, Map, MapRequest, render_map};
+use crate::render::{Centre, Layout, Map, MapRequest, PageSettings, render_map};
 use crate::sites::LandingSite;
 
 /// Pixels per point: the chart's small print stays readable when zoomed in.
@@ -35,6 +38,8 @@ pub struct Drawing {
     pub centre: Centre,
     /// Every site in the frame, also those that are switched off.
     pub in_frame: Vec<LandingSite>,
+    /// When it is one. The layout is then that of its first map.
+    pub booklet: Option<OpenBooklet>,
 }
 
 impl Drawing {
@@ -54,52 +59,211 @@ pub struct Outcome {
     pub stages: Vec<(&'static str, f64)>,
 }
 
-pub fn draw(form: &Form, library: &Library, created: Date) -> Result<Outcome, Error> {
-    let mut stages = Vec::new();
-    let mut start = Instant::now();
-    let mut stage = |name| {
-        stages.push((name, start.elapsed().as_secs_f64()));
-        start = Instant::now();
-    };
+/// Everything that a map is made of.
+struct Ready {
+    chart: PathBuf,
+    sheet: Arc<ChartSheet>,
+    settings: GlideSettings,
+    page: PageSettings,
+    /// Those that are switched on.
+    drawn: Vec<LandingSite>,
+}
+
+impl Ready {
+    fn request<'a>(&'a self, settings: &'a GlideSettings, page: &'a PageSettings) -> MapRequest<'a> {
+        MapRequest { chart: &self.chart, sheet: &self.sheet, sites: &self.drawn, settings, page, explained_on: None }
+    }
+}
+
+struct Stages {
+    done: Vec<(&'static str, f64)>,
+    start: Instant,
+}
+
+impl Stages {
+    fn new() -> Self {
+        Self { done: Vec::new(), start: Instant::now() }
+    }
+
+    fn end(&mut self, name: &'static str) {
+        self.done.push((name, self.start.elapsed().as_secs_f64()));
+        self.start = Instant::now();
+    }
+}
+
+/// The sites, what is wrong with their files, and the rest when nothing is missing.
+type Prepared = (Vec<LandingSite>, Vec<Message>, Option<Ready>);
+
+fn prepare(form: &Form, library: &Library, created: Date, stages: &mut Stages) -> Result<Prepared, Error> {
     let (sites, mut warnings) = load_sites(form, library);
-    stage("read_sites");
+    stages.end("read_sites");
     if form.chart.is_empty() || sites.is_empty() {
-        return Ok(Outcome { sites, warnings, drawing: None, stages });
+        return Ok((sites, warnings, None));
     }
     let chart = library.file_path(&form.chart);
     let sheet = match known_chart(&chart) {
         Err(error) if error.is_missing_file() => {
             let values = vec![("file", form.chart.as_str().into())];
             warnings.push(Message::new("{file}: this file is missing, add it again", values));
-            return Ok(Outcome { sites, warnings, drawing: None, stages });
+            return Ok((sites, warnings, None));
         }
         found => found?,
     };
-    stage("identify_chart");
-
+    stages.end("identify_chart");
     let settings = form.glide_settings()?;
     let centre = form.centre(&sites, &sheet).ok_or_else(|| Error::plain("no site to put at the centre of the map"))?;
-    let page = form.page_settings(library, centre.clone(), created)?;
-    let drawn: Vec<LandingSite> = sites.iter().filter(|site| form.draws(site)).cloned().collect();
-    let request = MapRequest {
-        chart: &chart,
-        sheet: &sheet,
-        sites: &drawn,
-        settings: &settings,
-        page: &page,
-        explained_on: None,
-    };
-    let Map { pdf, layout, warnings: more_warnings } = render_map(&request)?;
-    let is_in_frame = |site: &&LandingSite| layout.contains(layout.from_geographic(site.lon, site.lat));
-    let in_frame: Vec<LandingSite> = sites.iter().filter(is_in_frame).cloned().collect();
-    // A file for all of France has remarks about sites that this map does not show.
-    warnings.retain(|warning| warning.text_of("site").is_none_or(|name| in_frame.iter().any(|site| site.name == name)));
+    let page = form.page_settings(library, centre, created)?;
+    let drawn = sites.iter().filter(|site| form.draws(site)).cloned().collect();
+    Ok((sites, warnings, Some(Ready { chart, sheet, settings, page, drawn })))
+}
+
+/// The sites that are on one of these maps. The remarks about others, as from a file for all of France, are dropped.
+fn in_frame(sites: &[LandingSite], layouts: &[&Layout], warnings: &mut Vec<Message>) -> Vec<LandingSite> {
+    let is_in =
+        |site: &&LandingSite| layouts.iter().any(|layout| layout.contains(layout.from_geographic(site.lon, site.lat)));
+    let found: Vec<LandingSite> = sites.iter().filter(is_in).cloned().collect();
+    warnings.retain(|warning| warning.text_of("site").is_none_or(|name| found.iter().any(|site| site.name == name)));
+    found
+}
+
+/// The map of a form, on its own sheet.
+pub fn draw(form: &Form, library: &Library, created: Date) -> Result<Outcome, Error> {
+    let mut stages = Stages::new();
+    let (sites, mut warnings, ready) = prepare(form, library, created, &mut stages)?;
+    let Some(ready) = ready else { return Ok(Outcome { sites, warnings, drawing: None, stages: stages.done }) };
+    let Map { pdf, layout, warnings: more_warnings } = render_map(&ready.request(&ready.settings, &ready.page))?;
+    let in_frame = in_frame(&sites, &[&layout], &mut warnings);
     warnings.extend(more_warnings);
-    stage("write_pdf");
+    stages.end("write_pdf");
     let pdf = Arc::new(pdf);
     let picture = Paper::open(Arc::clone(&pdf))?.picture()?;
-    stage("make_picture");
-    Ok(Outcome { sites, warnings, drawing: Some(Drawing { pdf, picture, layout, centre, in_frame }), stages })
+    stages.end("make_picture");
+    let drawing = Drawing { pdf, picture, layout, centre: ready.page.centre, in_frame, booklet: None };
+    Ok(Outcome { sites, warnings, drawing: Some(drawing), stages: stages.done })
+}
+
+/// What to show of a booklet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    /// One of its maps, from 0.
+    Map(usize),
+    Opening(usize),
+}
+
+/// The booklet of a form, with a picture of one of its openings.
+pub fn draw_booklet(
+    form: &Form,
+    library: &Library,
+    created: Date,
+    internet: &dyn Internet,
+    shown: Shown,
+) -> Result<Outcome, Error> {
+    let mut stages = Stages::new();
+    let (sites, mut warnings, ready) = prepare(form, library, created, &mut stages)?;
+    let Some(ready) = ready else { return Ok(Outcome { sites, warnings, drawing: None, stages: stages.done }) };
+    let checklists = form.checklists(library)?;
+    let maps = form.booklet_maps(ready.settings.clone(), ready.page.clone())?;
+    let requests: Vec<MapRequest<'_>> = maps.iter().map(|(settings, page)| ready.request(settings, page)).collect();
+    let extras = Extras { vac: form.booklet.vac, checklists: &checklists, kept: Some(&library.vac()) };
+    let Booklet { pdf, pages, maps: placed, warnings: more_warnings } = make_booklet(&requests, extras, internet)?;
+    let layouts: Vec<&Layout> = placed.iter().map(|map| &map.layout).collect();
+    let in_frame = in_frame(&sites, &layouts, &mut warnings);
+    warnings.extend(more_warnings);
+    stages.end("write_pdf");
+    let pdf = Arc::new(pdf);
+    let layout = placed[0].layout.clone();
+    let mut open = OpenBooklet { pages, maps: placed, opening: 0 };
+    open.opening = match shown {
+        Shown::Map(number) => open.maps.get(number).unwrap_or(&open.maps[0]).first_page.div_ceil(2),
+        Shown::Opening(opening) => opening.min(open.openings() - 1),
+    };
+    let picture = open.picture(&pdf, open.opening)?;
+    stages.end("make_picture");
+    let drawing = Drawing { pdf, picture, layout, centre: ready.page.centre, in_frame, booklet: Some(open) };
+    Ok(Outcome { sites, warnings, drawing: Some(drawing), stages: stages.done })
+}
+
+/// A booklet as it lies open: its first page alone, then two pages at a time.
+#[derive(Clone)]
+pub struct OpenBooklet {
+    pub pages: Vec<Page>,
+    pub maps: Vec<PlacedMap>,
+    /// The one in the picture.
+    pub opening: usize,
+}
+
+impl OpenBooklet {
+    pub fn openings(&self) -> usize {
+        self.pages.len() / 2 + 1
+    }
+
+    /// The pages that are seen together, from 0.
+    pub fn pages_at(&self, opening: usize) -> std::ops::Range<usize> {
+        (2 * opening).saturating_sub(1)..(2 * opening + 1).min(self.pages.len())
+    }
+
+    /// The maps that are there.
+    fn maps_at(&self, opening: usize) -> impl Iterator<Item = (usize, &PlacedMap)> {
+        let pages = self.pages_at(opening);
+        self.maps.iter().enumerate().filter(move |(_, map)| pages.contains(&map.first_page))
+    }
+
+    pub fn has_map_at(&self, opening: usize) -> bool {
+        self.maps_at(opening).next().is_some()
+    }
+
+    /// Whether the reader turns the booklet there.
+    fn is_turned_at(&self, opening: usize) -> bool {
+        self.maps_at(opening).any(|(_, map)| map.layout.is_turned())
+    }
+
+    /// The pages side by side, upright for who reads them.
+    pub fn picture(&self, pdf: &Arc<Vec<u8>>, opening: usize) -> Result<Picture, Error> {
+        let paper = Paper::open(Arc::clone(pdf))?;
+        let pages: Vec<Picture> =
+            self.pages_at(opening).map(|page| paper.whole(page, PICTURE_SCALE)).collect::<Result<_, _>>()?;
+        let picture = beside(&pages);
+        Ok(if self.is_turned_at(opening) { turned(&picture) } else { picture })
+    }
+
+    /// The map at a pixel of that picture, by its number, with where it is on the page of the map. None beside a map.
+    pub fn point_at(&self, opening: usize, (x, y): (f64, f64)) -> Option<(usize, (f64, f64))> {
+        let (x, y) = (x / PICTURE_SCALE, y / PICTURE_SCALE);
+        // From the bottom left of the pages as they are printed.
+        let (x, y) = if self.is_turned_at(opening) { (y, x) } else { (x, PAGE.1 - y) };
+        let first = self.pages_at(opening).start;
+        self.maps_at(opening).find_map(|(number, map)| {
+            let left = (map.first_page - first) as f64 * PAGE.0;
+            let is_on_page = x >= left && (map.layout.is_facing() || x < left + PAGE.0);
+            let point = is_on_page.then(|| map.on_map((x - left, y)))?;
+            map.layout.contains(point).then_some((number, point))
+        })
+    }
+}
+
+/// Pages of the same height, from left to right.
+fn beside(pages: &[Picture]) -> Picture {
+    let (width, height) = (pages.iter().map(|page| page.width).sum(), pages.iter().map(|page| page.height).max());
+    let height = height.unwrap_or(0);
+    let mut rgba = Vec::with_capacity(4 * width * height);
+    for row in 0..height {
+        for page in pages {
+            rgba.extend_from_slice(&page.rgba[4 * row * page.width..][..4 * page.width]);
+        }
+    }
+    Picture { width, height, rgba }
+}
+
+/// A quarter turn to the right.
+fn turned(picture: &Picture) -> Picture {
+    let (width, height) = (picture.height, picture.width);
+    let mut rgba = Vec::with_capacity(picture.rgba.len());
+    for y in 0..height {
+        for x in 0..width {
+            rgba.extend_from_slice(&picture.rgba[4 * ((picture.height - 1 - x) * picture.width + y)..][..4]);
+        }
+    }
+    Picture { width, height, rgba }
 }
 
 struct Known {
@@ -146,7 +310,7 @@ fn not_drawn() -> Error {
     Error::plain("the picture of the map could not be drawn")
 }
 
-/// The first page of a file, ready to be drawn at any size.
+/// The pages of a file, ready to be drawn at any size.
 pub struct Paper(Pdf);
 
 impl Paper {
@@ -155,36 +319,45 @@ impl Paper {
         if pdf.pages().is_empty() { Err(not_drawn()) } else { Ok(Self(pdf)) }
     }
 
-    fn page(&self) -> &Page<'_> {
-        &self.0.pages()[0]
+    fn page(&self, number: usize) -> Result<&PdfPage<'_>, Error> {
+        self.0.pages().get(number).ok_or_else(not_drawn)
     }
 
-    /// The whole page, as the user sees it next to the settings.
+    /// The whole first page, as the user sees it next to the settings.
     fn picture(&self) -> Result<Picture, Error> {
-        self.whole(PICTURE_SCALE)
+        self.whole(0, PICTURE_SCALE)
     }
 
-    /// The whole page, with this many pixels on its longest side.
+    /// The whole first page, with this many pixels on its longest side.
     pub fn overview(&self, pixels: f64) -> Result<Picture, Error> {
-        let (width, height) = self.page().render_dimensions();
-        self.whole(pixels / f64::from(width.max(height)))
+        let (width, height) = self.page(0)?.render_dimensions();
+        self.whole(0, pixels / f64::from(width.max(height)))
     }
 
-    fn whole(&self, scale: f64) -> Result<Picture, Error> {
-        let (width, height) = self.page().render_dimensions();
+    fn whole(&self, number: usize, scale: f64) -> Result<Picture, Error> {
+        let page = self.page(number)?;
+        let (width, height) = page.render_dimensions();
         let pixels = |side: f32| (f64::from(side) * scale).ceil();
-        self.part((0.0, 0.0), (pixels(width), pixels(height)), scale)
+        Self::part_of(page, (0.0, 0.0), (pixels(width), pixels(height)), scale)
     }
 
-    /// A part of the page: its corner in points from the top left, its size in pixels, and pixels per point.
-    pub fn part(&self, (left, top): (f64, f64), (width, height): (f64, f64), scale: f64) -> Result<Picture, Error> {
+    /// A part of the first page: its corner in points from the top left, its size in pixels, and pixels per point.
+    pub fn part(&self, corner: (f64, f64), size: (f64, f64), scale: f64) -> Result<Picture, Error> {
+        Self::part_of(self.page(0)?, corner, size, scale)
+    }
+
+    fn part_of(
+        page: &PdfPage<'_>,
+        (left, top): (f64, f64),
+        (width, height): (f64, f64),
+        scale: f64,
+    ) -> Result<Picture, Error> {
         let fits = |side: f64| (1.0..=f64::from(u16::MAX)).contains(&side);
         if !fits(width) || !fits(height) {
             return Err(not_drawn());
         }
         // One thread reads the page while others draw it. Drawing it in bands, each from the start, is not faster.
         let mut context = RenderContext::new(width as u16, height as u16);
-        let page = self.page();
         let transform = Affine::translate((-left * scale, -top * scale))
             * Affine::scale(scale)
             * page.initial_transform(true).to_kurbo();

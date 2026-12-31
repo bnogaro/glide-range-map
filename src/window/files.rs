@@ -21,14 +21,17 @@ pub enum Role {
     Terrain,
     Airspace,
     Settings,
+    /// For the end of a booklet.
+    Checklist,
 }
 
 impl Role {
+    /// A file dropped on the window is for the first that takes its kind.
     const ALL: [Self; 5] = [Self::Chart, Self::Sites, Self::Terrain, Self::Airspace, Self::Settings];
 
     pub fn extensions(self) -> &'static [&'static str] {
         match self {
-            Self::Chart => &["pdf"],
+            Self::Chart | Self::Checklist => &["pdf"],
             Self::Sites => &["cup", "cupx"],
             Self::Terrain => &["xcm"],
             Self::Airspace => &["txt", "air"],
@@ -58,7 +61,7 @@ impl Dialogs for SystemDialogs {
         let capitals = role.extensions().iter().map(|extension| extension.to_uppercase());
         let extensions: Vec<String> = role.extensions().iter().map(ToString::to_string).chain(capitals).collect();
         let dialog = rfd::FileDialog::new().add_filter(role.extensions().join(", ").to_uppercase(), &extensions);
-        if role == Role::Sites {
+        if matches!(role, Role::Sites | Role::Checklist) {
             dialog.pick_files().unwrap_or_default()
         } else {
             dialog.pick_file().into_iter().collect()
@@ -82,6 +85,7 @@ pub enum Added {
     Terrain(String),
     Airspace(String),
     Settings(Box<Form>),
+    Checklist(String),
 }
 
 /// A chart that is kept, with its position.
@@ -115,6 +119,7 @@ pub fn add(role: Role, path: &Path, library: &Library) -> Result<Added, Error> {
         }
         Role::Terrain => check_terrain(path).and_then(|()| library.keep(path)).map(Added::Terrain),
         Role::Airspace => read_airspace(path).and_then(|_| library.keep(path)).map(Added::Airspace),
+        Role::Checklist => Pages::open(path).and_then(|_| library.keep_checklist(path)).map(Added::Checklist),
         Role::Settings => {
             let data = std::fs::read(path).map_err(Error::on(path))?;
             let data = serde_json::from_slice(&data).map_err(|_| Error::plain("this is not a settings file"))?;

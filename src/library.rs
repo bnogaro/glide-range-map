@@ -30,19 +30,32 @@ impl Library {
 
     /// Where a file of this name is kept. A name from a settings file never leads out of the folder.
     pub fn file_path(&self, name: &str) -> PathBuf {
+        self.place("files", name)
+    }
+
+    /// Where a checklist is kept: apart from the charts, which are PDF files too and could have the same name.
+    pub fn checklist_path(&self, name: &str) -> PathBuf {
+        self.place("checklists", name)
+    }
+
+    /// The folder of the downloaded VAC charts.
+    pub fn vac(&self) -> PathBuf {
+        self.folder.join("vac")
+    }
+
+    fn place(&self, kind: &str, name: &str) -> PathBuf {
         let last = name.rsplit(['/', '\\']).find(|part| !part.is_empty()).unwrap_or("");
         let last = if matches!(last, "" | "." | "..") { "unnamed" } else { last };
-        self.folder.join("files").join(last)
+        self.folder.join(kind).join(last)
     }
 
     /// Copy a file here, for the next start. The name it is kept under.
     pub fn keep(&self, source: &Path) -> Result<String, Error> {
-        let target = self.file_path(&file_name(source));
-        let is_there = source.canonicalize().is_ok_and(|source| target.canonicalize().is_ok_and(|kept| kept == source));
-        if !is_there {
-            replace(&target, |partial| std::fs::copy(source, partial).map(|_| ()))?;
-        }
-        Ok(file_name(&target))
+        keep_as(source, &self.file_path(&file_name(source)))
+    }
+
+    pub fn keep_checklist(&self, source: &Path) -> Result<String, Error> {
+        keep_as(source, &self.checklist_path(&file_name(source)))
     }
 
     /// The settings of the last map, or None when there are none that can be read.
@@ -57,6 +70,14 @@ impl Library {
     fn last(&self) -> PathBuf {
         self.folder.join("last.json")
     }
+}
+
+fn keep_as(source: &Path, target: &Path) -> Result<String, Error> {
+    let is_there = source.canonicalize().is_ok_and(|source| target.canonicalize().is_ok_and(|kept| kept == source));
+    if !is_there {
+        replace(target, |partial| std::fs::copy(source, partial).map(|_| ()))?;
+    }
+    Ok(file_name(target))
 }
 
 /// Keep a chart that the user placed, with its position beside it.

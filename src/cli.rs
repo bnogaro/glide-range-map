@@ -8,7 +8,7 @@ use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser};
 
 use crate::airspace::{ALLOWED, Airspace, GROUPS, read_airspace};
-use crate::booklet::{Booklet, Extras, make_booklet};
+use crate::booklet::{Booklet, Extras, Vac, make_booklet};
 use crate::charts::{ChartSheet, file_digest, identify_chart};
 use crate::glide::{GlideSettings, Unit, circles_for, spaced_radii};
 use crate::internet::{Internet, Web};
@@ -307,10 +307,14 @@ fn write_map(
         .map(|(settings, page)| MapRequest { chart, sheet, sites, settings, page, explained_on: None })
         .collect();
     if !map.booklet.is_empty() {
-        let extras = Extras { all_vac_pages: map.all_vac_pages, checklists: &map.checklist };
-        let Booklet { pdf, pages, warnings } = make_booklet(&requests, extras, internet)?;
+        let extras = Extras {
+            vac: if map.all_vac_pages { Vac::AllPages } else { Vac::Landing },
+            checklists: &map.checklist,
+            kept: None,
+        };
+        let Booklet { pdf, pages, warnings, .. } = make_booklet(&requests, extras, internet)?;
         write(&map.output, &pdf, &warnings, said)?;
-        said.result(&format!("{} written, with {pages} pages of A5", map.output.display()));
+        said.result(&format!("{} written, with {} pages of A5", map.output.display(), pages.len()));
         said.result("Print it at 100% on both sides of A5 paper, or as a booklet on A4 paper");
         return Ok(());
     }

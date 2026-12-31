@@ -155,6 +155,19 @@ pub fn icon_button(
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
+/// A small button with only a drawing. The name is for screen readers and on hover.
+pub fn icon_only(ui: &mut Ui, icon: Icon, name: &str, side: f32) -> bool {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(side), Sense::click());
+    let is_enabled = ui.is_enabled();
+    response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, is_enabled, name));
+    if is_enabled && (response.hovered() || response.has_focus()) {
+        ui.painter().rect_filled(rect, 7.0, look::PALE);
+    }
+    let colour = if is_enabled { look::ACCENT } else { look::LINE };
+    icon.paint(ui.painter(), Rect::from_center_size(rect.center(), Vec2::splat(18.0)), colour);
+    response.on_hover_text(name).on_hover_cursor(CursorIcon::PointingHand).clicked()
+}
+
 /// A small cross that takes something away.
 pub fn cross(ui: &mut Ui, name: &str) -> bool {
     let button = Button::new(RichText::new("×").size(17.0).color(look::SOFT)).frame(false);

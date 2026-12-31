@@ -237,6 +237,16 @@ impl Layout {
         }
     }
 
+    /// Whether it goes over two facing pages.
+    pub fn is_facing(&self) -> bool {
+        self.fold.is_some()
+    }
+
+    /// Whether the booklet is turned to read it.
+    pub fn is_turned(&self) -> bool {
+        matches!(self.fold, Some(Fold::Level(_)))
+    }
+
     /// Move the map aside, as little as it takes, so that its centre is not in the fold and that the fold cuts the
     /// fewest of these sites. Without a fold, nothing changes.
     #[must_use]

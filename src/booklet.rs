@@ -1,6 +1,6 @@
 //! A booklet of A5 pages for the flight: one or two maps, the charts of its airfields, then the user's own checklists.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rayon::prelude::*;
@@ -12,11 +12,13 @@ use crate::messages::{Error, Message, Value, fill};
 use crate::pdf::{Binding, Leaf, Pages, bind};
 use crate::preview::{Paper as Preview, Picture};
 use crate::render::{
-    Badge, CHART_NUMBER, Contents, Drawn, Entry, INNER_MARGIN, MapRequest, Paper, back_of, draw_map, sites_in_frame,
+    Badge, CHART_NUMBER, Contents, Drawn, Entry, INNER_MARGIN, Layout, MapRequest, Paper, back_of, draw_map,
+    in_thousands, sites_in_frame,
 };
-use crate::vac::{Cycle, code_of, read_chart, read_codes};
+use crate::vac::{Atlas, Cycle, code_of};
 
-const PAGE: (f64, f64) = (148.0 * MM, 210.0 * MM);
+/// The size of a page, in points.
+pub const PAGE: (f64, f64) = (148.0 * MM, 210.0 * MM);
 /// White around a checklist: what most printers need. Its letter is under it.
 const MARGIN: f64 = 5.0 * MM;
 const FOOT: f64 = 12.5 * MM;
@@ -29,16 +31,75 @@ const TOLERANCE: f64 = 1.02;
 /// What a booklet has besides its maps.
 #[derive(Clone, Copy, Debug)]
 pub struct Extras<'a> {
-    /// Every page of the charts of an airfield, instead of only its first landing chart.
-    pub all_vac_pages: bool,
+    pub vac: Vac,
     pub checklists: &'a [PathBuf],
+    /// Where the downloaded charts are kept, if they are.
+    pub kept: Option<&'a Path>,
+}
+
+/// Which charts of the airfields are in a booklet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Vac {
+    None,
+    /// Only the first landing chart of each airfield.
+    Landing,
+    AllPages,
+}
+
+impl Vac {
+    pub const ALL: [Self; 3] = [Self::Landing, Self::AllPages, Self::None];
+
+    pub fn from_code(code: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|vac| vac.code() == code)
+    }
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Landing => "landing",
+            Self::AllPages => "all",
+        }
+    }
 }
 
 pub struct Booklet {
     pub pdf: Vec<u8>,
-    pub pages: usize,
+    /// What is on each page.
+    pub pages: Vec<Page>,
+    pub maps: Vec<PlacedMap>,
     /// For the user.
     pub warnings: Vec<Message>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Page {
+    /// By its number among the maps, from 0.
+    Map(usize),
+    Explanations,
+    /// With its number or letter, and its name.
+    Added(String, String),
+}
+
+/// A map in a booklet.
+#[derive(Clone, Debug)]
+pub struct PlacedMap {
+    /// From 0.
+    pub first_page: usize,
+    pub layout: Layout,
+}
+
+impl PlacedMap {
+    /// Where a point of its first page, or of two facing ones side by side as they are printed, is on the map. It can
+    /// be beside the map. In points from the bottom left.
+    pub fn on_map(&self, (x, y): (f64, f64)) -> (f64, f64) {
+        if !self.layout.is_facing() {
+            return (x, y);
+        }
+        // The two pages have white between them, and the map has none.
+        let across =
+            if x < PAGE.0 { x.min(PAGE.0 - INNER_MARGIN) } else { (x - 2.0 * INNER_MARGIN).max(PAGE.0 - INNER_MARGIN) };
+        if self.layout.is_turned() { (y, self.layout.page_size.1 - across) } else { (across, y) }
+    }
 }
 
 /// A page of another file.
@@ -119,18 +180,16 @@ pub fn make_booklet(
     let added = charts;
 
     let maps: Vec<Drawn> = requests.iter().map(|request| draw_map(request, &numbers)).collect::<Result<_, _>>()?;
-    let mut warnings = Vec::new();
-    for (request, drawn) in requests.iter().zip(&maps) {
-        warnings.extend(drawn.warnings.iter().map(|warning| {
-            if maps.len() == 1 {
-                return warning.clone();
-            }
-            let scale = Value::Text(format!("{:.0}", request.page.scale));
-            let values = vec![("scale", scale), ("warning", Value::Message(Box::new(warning.clone())))];
-            Message::new("map at 1:{scale}: {warning}", values)
-        }));
-    }
+    let mut warnings = warnings_of(&requests, &maps);
     warnings.extend(chart_warnings);
+    let mut pages = Vec::new();
+    let mut placed = Vec::new();
+    for (n, (paper, drawn)) in papers.iter().zip(&maps).enumerate() {
+        placed.push(PlacedMap { first_page: pages.len() + usize::from(explained_first), layout: drawn.layout.clone() });
+        pages.extend(vec![Page::Map(n); pages_of(*paper)]);
+    }
+    pages.insert(if explained_first { 0 } else { pages.len() }, Page::Explanations);
+    pages.extend(added.iter().map(|page| Page::Added(page.mark.clone(), page.title.clone())));
     let first = 2 + papers.iter().map(|paper| pages_of(*paper)).sum::<usize>();
     // Pages of the same thing follow each other.
     let entries = added
@@ -144,7 +203,29 @@ pub fn make_booklet(
     let back = back_of(&requests, &Contents { note, entries });
     let pdf = write(&maps, &papers, (&back, explained_first), &added, first)
         .ok_or_else(|| Error::plain("a page of the booklet could not be written"))?;
-    Ok(Booklet { pdf, pages: first - 1 + added.len(), warnings })
+    Ok(Booklet { pdf, pages, maps: placed, warnings })
+}
+
+/// What each map has to say, once when both say it, and otherwise with the scale of the map.
+fn warnings_of(requests: &[MapRequest<'_>], maps: &[Drawn]) -> Vec<Message> {
+    let mut warnings: Vec<Message> = Vec::new();
+    for (n, (request, drawn)) in requests.iter().zip(maps).enumerate() {
+        for warning in &drawn.warnings {
+            if maps[..n].iter().any(|earlier| earlier.warnings.contains(warning)) {
+                continue;
+            }
+            if maps.iter().all(|other| other.warnings.contains(warning)) {
+                warnings.push(warning.clone());
+                continue;
+            }
+            let values = vec![
+                ("scale", in_thousands(request.page.scale).into()),
+                ("warning", Value::Message(Box::new(warning.clone()))),
+            ];
+            warnings.push(Message::new("map at 1:{scale}: {warning}", values));
+        }
+    }
+    warnings
 }
 
 fn add(pages: &mut Pages, number: usize, (mark, title): (String, String), kind: Kind) -> Result<Added, Error> {
@@ -155,7 +236,7 @@ fn add(pages: &mut Pages, number: usize, (mark, title): (String, String), kind: 
 }
 
 /// A, B, C... Few people have more checklists than there are letters: then A2, B2...
-fn letter(n: usize) -> String {
+pub fn letter(n: usize) -> String {
     let letter = char::from(b'A' + (n % 26) as u8);
     if n < 26 { letter.to_string() } else { format!("{letter}{}", n / 26 + 1) }
 }
@@ -171,7 +252,7 @@ struct Charts {
 
 fn charts(requests: &[MapRequest<'_>], extras: Extras<'_>, internet: &dyn Internet) -> Result<Charts, Error> {
     let mut sites = Vec::new();
-    for request in requests {
+    for request in requests.iter().filter(|_| extras.vac != Vac::None) {
         sites.extend(sites_in_frame(request)?);
     }
     sites.retain(|site| code_of(site).is_some());
@@ -182,23 +263,22 @@ fn charts(requests: &[MapRequest<'_>], extras: Extras<'_>, internet: &dyn Intern
         return Ok(charts);
     };
     let cycle = Cycle::on(page.created);
-    let codes = read_codes(internet, cycle)?;
+    let atlas = Atlas { internet, kept: extras.kept, cycle };
+    let codes = atlas.read_codes()?;
     let (there, without): (Vec<_>, Vec<_>) =
         sites.into_iter().partition(|site| code_of(site).is_some_and(|code| codes.iter().any(|known| known == code)));
     let about = |template, site: &str| Message::new(template, vec![("site", site.into())]);
     charts.warnings.extend(without.iter().map(|site| about("{site}: the SIA has no VAC chart of it", &site.name)));
-    let read: Vec<_> = there
-        .par_iter()
-        .map(|site| read_chart(internet, cycle, code_of(site).unwrap_or_default()))
-        .collect::<Result<_, _>>()?;
+    let read: Vec<_> =
+        there.par_iter().map(|site| atlas.read_chart(code_of(site).unwrap_or_default())).collect::<Result<_, _>>()?;
     for (n, (site, mut chart)) in there.iter().zip(read).enumerate() {
         let number = (n + 1).to_string();
-        if chart.landing.is_none() && !extras.all_vac_pages {
+        if chart.landing.is_none() && extras.vac == Vac::Landing {
             let template =
                 "{site}: no page says that it is a landing chart, so the first page of its VAC chart is used";
             charts.warnings.push(about(template, &site.name));
         }
-        let wanted = if extras.all_vac_pages {
+        let wanted = if extras.vac == Vac::AllPages {
             (0..chart.pages.sizes.len()).collect()
         } else {
             vec![chart.landing.unwrap_or(0)]
@@ -213,7 +293,7 @@ fn charts(requests: &[MapRequest<'_>], extras: Extras<'_>, internet: &dyn Intern
     if !charts.pages.is_empty() {
         let texts = page.language.texts();
         let force = fill(texts.vac, &[("from", cycle.from.into()), ("until", cycle.until.into())]);
-        let only = (!extras.all_vac_pages).then_some(texts.vac_first);
+        let only = (extras.vac == Vac::Landing).then_some(texts.vac_first);
         charts.note = Some([Some(force.as_str()), only].into_iter().flatten().collect::<Vec<_>>().join(" "));
     }
     Ok(charts)

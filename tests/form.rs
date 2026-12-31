@@ -18,7 +18,17 @@ fn saved_settings_come_back_the_same() {
     fields.insert("line_ratio_number".into(), json!(3));
     fields.insert("middle_lines".into(), json!(false));
     fields.insert("paper".into(), json!("a4"));
+    let second = json!({
+        "is_there": true, "pages": {"facing": true, "landscape": false}, "scale": 250_000, "spacing_km": 5,
+        "largest_km": null, "north_km": 15, "east_km": -2.5
+    });
+    let booklet = json!({
+        "is_on": true, "pages": {"facing": false, "landscape": true}, "second": second, "vac": "all",
+        "checklists": ["CRIS.pdf", "TVBCR.pdf"]
+    });
+    fields.insert("booklet".into(), booklet);
     let form = Form::load(&Value::Object(fields)).unwrap();
+    assert_eq!((form.booklet.second.north_km, form.booklet.checklists.len()), (Some(15.0), 2));
     assert_eq!(form.language, Language::English);
     assert_eq!(Form::load(&form.save()).unwrap(), form);
     assert_eq!(Form::load(&Form::default().save()).unwrap(), Form::default());
@@ -46,6 +56,15 @@ fn other_files_are_not_settings() {
         json!({"centre_point": [1]}),
         json!({"margin_m": "300"}),
         json!({"elevations_m": {"A": null}}),
+        json!({"booklet": true}),
+        json!({"booklet": {"unknown": 1}}),
+        json!({"booklet": {"pages": {"facing": true}}}),
+        json!({"booklet": {"vac": "some"}}),
+        json!({"booklet": {"checklists": [1]}}),
+        json!({"booklet": {"second": {"scale": 123}}}),
+        json!({"booklet": {"second": {"spacing_km": 0}}}),
+        json!({"booklet": {"second": {"north_km": "15"}}}),
+        json!({"booklet": {"second": {"unknown": 1}}}),
     ] {
         assert_eq!(Form::load(&data).unwrap_err().to_string(), "this is not a settings file", "{data}");
     }

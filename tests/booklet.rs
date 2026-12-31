@@ -1,41 +1,16 @@
 //! What is in a booklet, and what stops it.
 
+mod common;
+
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 
+use common::pdf;
 use glide_range_map::cli::{Said, run};
 use glide_range_map::internet::Internet;
 use glide_range_map::library::read_placed;
-use lopdf::{Dictionary, Document, Object, Stream, dictionary};
-
-/// A file with these texts, one on each page, in the corner of a page of this size.
-fn pdf(size: (i64, i64), texts: &[&str]) -> Vec<u8> {
-    let mut document = Document::with_version("1.4");
-    let pages = document.new_object_id();
-    let font = dictionary! {"Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica"};
-    let kids: Vec<Object> = texts
-        .iter()
-        .map(|text| {
-            let content = format!("BT /F 9 Tf 40 50 Td ({text}) Tj ET");
-            let content = document.add_object(Stream::new(Dictionary::new(), content.into_bytes()));
-            document.add_object(dictionary! {"Type" => "Page", "Parent" => pages, "Contents" => content}).into()
-        })
-        .collect();
-    document.set_object(
-        pages,
-        dictionary! {
-            "Type" => "Pages", "Count" => kids.len() as i64, "Kids" => kids,
-            "Resources" => dictionary! {"Font" => dictionary! {"F" => font}},
-            "MediaBox" => vec![0.into(), 0.into(), size.0.into(), size.1.into()],
-        },
-    );
-    let catalogue = document.add_object(dictionary! {"Type" => "Catalog", "Pages" => pages});
-    document.trailer.set("Root", catalogue);
-    let mut file = Vec::new();
-    document.save_to(&mut file).unwrap();
-    file
-}
+use lopdf::{Document, Object};
 
 /// What the SIA has, by the end of the address.
 struct Sia(HashMap<&'static str, Vec<u8>>);

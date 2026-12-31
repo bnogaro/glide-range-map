@@ -16,11 +16,14 @@ use jiff::civil::{Date, date};
 use regex::Regex;
 
 use crate::internet::{Internet, Progress, copy};
+use crate::library::write_whole;
 use crate::messages::Error;
 use crate::pdf::Pages;
 use crate::sites::{LandingSite, decode};
 
 const SIA: &str = "https://www.sia.aviation-civile.gouv.fr/media/dvd";
+/// How the folder of each version starts.
+const FOLDER: &str = "eAIP_";
 /// A day on which charts changed. The whole world changes them on the same days, this many days apart.
 const A_CHANGE: Date = date(2026, 12, 24);
 const CYCLE_DAYS: i32 = 28;
@@ -42,8 +45,12 @@ impl Cycle {
         Self { from, until: from.saturating_add((CYCLE_DAYS - 1).days()) }
     }
 
+    fn name(self) -> String {
+        format!("{FOLDER}{}", self.from.strftime("%d_%b_%Y").to_string().to_uppercase())
+    }
+
     fn folder(self) -> String {
-        format!("{SIA}/eAIP_{}/Atlas-VAC", self.from.strftime("%d_%b_%Y").to_string().to_uppercase())
+        format!("{SIA}/{}/Atlas-VAC", self.name())
     }
 }
 
@@ -55,14 +62,65 @@ pub struct Chart {
     pub landing: Option<usize>,
 }
 
-/// The codes of the airfields that have charts in a cycle.
-pub fn read_codes(internet: &dyn Internet, cycle: Cycle) -> Result<Vec<String>, Error> {
-    let list = decode(&download(internet, &format!("{}/Javascript/AeroArraysVac.js", cycle.folder()))?);
-    let code = Regex::new(r#""(LF[A-Z]{2})""#).map_err(|_| no_list())?;
-    let mut codes: Vec<String> = code.captures_iter(&list).map(|found| found[1].to_owned()).collect();
-    codes.sort_unstable();
-    codes.dedup();
-    if codes.is_empty() { Err(no_list()) } else { Ok(codes) }
+/// The charts of one cycle.
+#[derive(Clone, Copy)]
+pub struct Atlas<'a> {
+    pub internet: &'a dyn Internet,
+    /// Where they are kept, so that each one is downloaded once.
+    pub kept: Option<&'a Path>,
+    pub cycle: Cycle,
+}
+
+impl Atlas<'_> {
+    /// The codes of the airfields that have charts.
+    pub fn read_codes(self) -> Result<Vec<String>, Error> {
+        self.forget_others();
+        self.read("Javascript/AeroArraysVac.js", |list| {
+            let list = decode(list);
+            let code = Regex::new(r#""(LF[A-Z]{2})""#).map_err(|_| no_list())?;
+            let mut codes: Vec<String> = code.captures_iter(&list).map(|found| found[1].to_owned()).collect();
+            codes.sort_unstable();
+            codes.dedup();
+            if codes.is_empty() { Err(no_list()) } else { Ok(codes) }
+        })
+    }
+
+    /// The charts of an airfield, by its code from the list.
+    pub fn read_chart(self, code: &str) -> Result<Chart, Error> {
+        let name = format!("AD-2.{code}.pdf");
+        self.read(&format!("PDF_AIPparSSection/VAC/AD/{name}"), |data| {
+            let pages = Pages::read(data, Path::new(&name))?;
+            Ok(Chart { code: code.to_owned(), pages, landing: landing_page(data.to_vec()) })
+        })
+    }
+
+    /// Read a kept file, or else download it, and keep it only when it can be read.
+    fn read<T>(self, path: &str, parse: impl Fn(&[u8]) -> Result<T, Error>) -> Result<T, Error> {
+        let kept = self.kept.map(|kept| kept.join(self.cycle.name()).join(path.rsplit('/').next().unwrap_or(path)));
+        let known = kept.as_ref().and_then(|kept| std::fs::read(kept).ok());
+        if let Some(found) = known.and_then(|data| parse(&data).ok()) {
+            return Ok(found);
+        }
+        let mut data = Vec::new();
+        copy(self.internet, &format!("{}/{path}", self.cycle.folder()), &mut data, &Progress::default())?;
+        let found = parse(&data)?;
+        if let Some(kept) = kept {
+            // Without it, the next booklet only takes longer.
+            let _ = write_whole(&kept, &data);
+        }
+        Ok(found)
+    }
+
+    /// Charts of another cycle are out of date, or not in force yet.
+    fn forget_others(self) {
+        let folders = self.kept.and_then(|kept| std::fs::read_dir(kept).ok()).into_iter().flatten().flatten();
+        for folder in folders {
+            let name = folder.file_name().to_string_lossy().into_owned();
+            if name.starts_with(FOLDER) && name != self.cycle.name() {
+                let _ = std::fs::remove_dir_all(folder.path());
+            }
+        }
+    }
 }
 
 fn no_list() -> Error {
@@ -74,20 +132,6 @@ pub fn code_of(site: &LandingSite) -> Option<&str> {
     let code = site.code.trim();
     (code.len() == 4 && code.starts_with("LF") && code.bytes().all(|letter| letter.is_ascii_uppercase()))
         .then_some(code)
-}
-
-/// The charts of an airfield, by its code from the list.
-pub fn read_chart(internet: &dyn Internet, cycle: Cycle, code: &str) -> Result<Chart, Error> {
-    let name = format!("AD-2.{code}.pdf");
-    let data = download(internet, &format!("{}/PDF_AIPparSSection/VAC/AD/{name}", cycle.folder()))?;
-    let pages = Pages::read(&data, Path::new(&name))?;
-    Ok(Chart { code: code.to_owned(), pages, landing: landing_page(data) })
-}
-
-fn download(internet: &dyn Internet, address: &str) -> Result<Vec<u8>, Error> {
-    let mut data = Vec::new();
-    copy(internet, address, &mut data, &Progress::default())?;
-    Ok(data)
 }
 
 fn landing_page(data: Vec<u8>) -> Option<usize> {
