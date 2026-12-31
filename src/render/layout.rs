@@ -147,6 +147,8 @@ pub struct PageSettings {
     pub whole_area: bool,
     /// Without overlap, whether to draw the lines where the circles of two sites stop.
     pub middle_lines: bool,
+    /// Whether sites outside the map have the part of their circles that is on it.
+    pub off_map: bool,
     pub lettering: Lettering,
     /// Cuts the circles where the terrain blocks the glide.
     pub ground: Option<Ground>,
@@ -431,6 +433,49 @@ impl Layout {
         self.drawn().touches_disc(point, 0.0)
     }
 
+    /// Whether anything drawn at a point can be seen.
+    pub fn sees(&self, point: (f64, f64)) -> bool {
+        self.draws(point) && !self.key.is_some_and(|key| key.touches_disc(point, 0.0))
+    }
+
+    /// Whether a site is on the map, or is so close to it that a circle of this radius could reach it.
+    pub fn is_in_reach(&self, site: &LandingSite, off_map_km: Option<f64>) -> bool {
+        /// The plane is not exactly as long as the ground.
+        const ROOM: f64 = 1.01;
+        let place = self.from_geographic(site.lon, site.lat);
+        self.contains(place)
+            || off_map_km.is_some_and(|km| self.drawn().touches_disc(place, ROOM * km * 1000.0 / self.metres_per_point))
+    }
+
+    /// Places along the edges of what can be seen, for a mark of this radius. The nearest to a point come first.
+    pub fn edge_places(&self, (x, y): (f64, f64), radius: f64) -> Vec<(f64, f64)> {
+        const STEP: f64 = 2.0 * MM;
+        let along = |left: f64, bottom: f64, width: f64, height: f64| {
+            let steps = |length: f64| (length / STEP).ceil().max(1.0) as usize;
+            let (across, up) = (steps(width), steps(height));
+            let level = (0..=across).flat_map(move |n| {
+                let x = left + width * n as f64 / across as f64;
+                [(x, bottom), (x, bottom + height)]
+            });
+            let upright = (1..up).flat_map(move |n| {
+                let y = bottom + height * n as f64 / up as f64;
+                [(left, y), (left + width, y)]
+            });
+            level.chain(upright)
+        };
+        // Rounding must not put them outside.
+        let inside = radius + 1e-6;
+        let frame =
+            along(self.left + inside, self.bottom + inside, self.width - 2.0 * inside, self.height - 2.0 * inside);
+        let around_key = self.key.into_iter().flat_map(|key| {
+            along(key.left - inside, key.bottom - inside, key.width + 2.0 * inside, key.height + 2.0 * inside)
+        });
+        let mut places: Vec<_> = frame.chain(around_key).filter(|&place| self.contains_disc(place, radius)).collect();
+        let distance = |place: &(f64, f64)| (place.0 - x).hypot(place.1 - y);
+        places.sort_by(|one, other| distance(one).total_cmp(&distance(other)));
+        places
+    }
+
     pub fn scale(&self) -> f64 {
         self.metres_per_point / METRES_PER_POINT
     }
@@ -518,6 +563,7 @@ pub mod tests {
             overlap: false,
             whole_area: false,
             middle_lines: true,
+            off_map: false,
             lettering: Lettering::default(),
             ground: None,
         }
@@ -632,6 +678,29 @@ pub mod tests {
             assert!((15.0..20.0).contains(&from_fold(page.centre.lon, page.centre.lat)));
             assert!(sites.iter().all(|site| from_fold(site.lon, site.lat) > 1.9));
             assert_eq!(layout.page_size, plain.page_size);
+        }
+    }
+
+    #[test]
+    fn places_at_the_edge_can_all_be_seen_and_the_nearest_come_first() {
+        for paper in [Paper::A5, Paper::FacingA5] {
+            let page = PageSettings { paper, ..page() };
+            let layout = Layout::new(&page, &sheet(), 0.0).with_key((180.0, 100.0), &page.centre, &[]);
+            let key = layout.key.unwrap();
+            let (right, top) = (layout.left + layout.width, layout.bottom + layout.height);
+            let under_key = (key.left + 5.0, key.bottom + key.height - 5.0);
+            for site in [(right + 300.0, top - 120.0), (right + 50.0, top + 50.0), (layout.left - 9.0, 0.0), under_key]
+            {
+                let places = layout.edge_places(site, 5.0);
+                assert!(places.iter().all(|&place| layout.contains_disc(place, 5.0)));
+                let distances: Vec<f64> = places.iter().map(|at| (at.0 - site.0).hypot(at.1 - site.1)).collect();
+                assert!(distances.is_sorted());
+                // No place of the map is much closer.
+                let inside = |n: usize| (layout.left + (n % 99) as f64 * 6.0, layout.bottom + (n / 99) as f64 * 6.0);
+                let seen = (0..99 * 99).map(inside).filter(|&at| layout.contains_disc(at, 5.0));
+                let closest = seen.map(|at| (at.0 - site.0).hypot(at.1 - site.1)).fold(f64::INFINITY, f64::min);
+                assert!(distances[0] <= closest + 2.0 * MM, "{site:?}: {} {closest}", distances[0]);
+            }
         }
     }
 

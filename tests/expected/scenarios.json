@@ -37,6 +37,11 @@
     "english-feet-three-ratios": {
       "language": "en", "feet": true, "glide_ratios": [15, 25, 35], "spacing_km": 0, "radii": ["2,5", "10", "30"],
       "scale": 500000, "overlap": false, "elevations_m": {"Sans altitude (43.3500, 2.0667)": 350}
+    },
+    "off-map-a5": {"off_map": true, "paper": "a5", "scale": 125000, "whole_area": false},
+    "split-off-map-detours-a5": {
+      "off_map": true, "paper": "a5", "scale": 125000, "overlap": false, "whole_area": true, "terrain": "made-up.xcm",
+      "airspace": "made-up.txt", "detours": true
     }
   }
 }

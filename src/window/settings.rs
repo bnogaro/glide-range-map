@@ -692,6 +692,8 @@ impl App {
                 }
             }
         });
+        let name = self.say("Also sites just outside the map");
+        ui.checkbox(&mut self.form.off_map, name);
         let Some(drawing) = &self.outcome.drawing else { return };
         let mut sites: Vec<LandingSite> = drawing.in_frame.clone();
         sites.sort_by(|one, other| one.name.cmp(&other.name));

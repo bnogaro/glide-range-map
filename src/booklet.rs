@@ -12,8 +12,8 @@ use crate::messages::{Error, Message, Value, fill};
 use crate::pdf::{Binding, Leaf, Pages, bind};
 use crate::preview::{Paper as Preview, Picture};
 use crate::render::{
-    BINDING, Badge, CHART_NUMBER, CUT, Contents, Drawn, Entry, Layout, MapRequest, Paper, SAFE, back_of, draw_map,
-    in_thousands, sites_in_frame,
+    BINDING, Badge, CHART_NUMBER, CUT, Contents, Drawn, Entry, Layout, MapRequest, Paper, Plan, SAFE, back_of,
+    in_thousands,
 };
 use crate::vac::{Atlas, Cycle, code_of};
 
@@ -177,11 +177,12 @@ pub fn make_booklet(
             added.push(add(pages, page, (letter(n), title.clone()), Kind::Checklist)?);
         }
     }
-    let Charts { pages: mut charts, numbers, note, warnings: chart_warnings } = charts(&requests, extras, internet)?;
+    let plans: Vec<Plan<'_>> = requests.iter().map(Plan::new).collect::<Result<_, _>>()?;
+    let Charts { pages: mut charts, numbers, note, warnings: chart_warnings } = charts(&plans, extras, internet)?;
     charts.append(&mut added);
     let added = charts;
 
-    let maps: Vec<Drawn> = requests.iter().map(|request| draw_map(request, &numbers)).collect::<Result<_, _>>()?;
+    let maps: Vec<Drawn> = plans.into_iter().map(|plan| plan.draw(&numbers)).collect::<Result<_, _>>()?;
     let mut warnings = warnings_of(&requests, &maps);
     warnings.extend(chart_warnings);
     let mut pages = Vec::new();
@@ -255,16 +256,16 @@ struct Charts {
     warnings: Vec<Message>,
 }
 
-fn charts(requests: &[MapRequest<'_>], extras: Extras<'_>, internet: &dyn Internet) -> Result<Charts, Error> {
+fn charts(maps: &[Plan<'_>], extras: Extras<'_>, internet: &dyn Internet) -> Result<Charts, Error> {
     let mut sites = Vec::new();
-    for request in requests.iter().filter(|_| extras.vac != Vac::None) {
-        sites.extend(sites_in_frame(request)?);
+    for map in maps.iter().filter(|_| extras.vac != Vac::None) {
+        sites.extend(map.sites());
     }
     sites.retain(|site| code_of(site).is_some());
     sites.sort_by(|one, other| one.code.cmp(&other.code));
     sites.dedup_by(|one, other| code_of(one) == code_of(other));
     let mut charts = Charts { pages: Vec::new(), numbers: Vec::new(), note: None, warnings: Vec::new() };
-    let Some(page) = requests.first().map(|request| request.page).filter(|_| !sites.is_empty()) else {
+    let Some(page) = maps.first().map(|map| map.request.page).filter(|_| !sites.is_empty()) else {
         return Ok(charts);
     };
     let cycle = Cycle::on(page.created);
