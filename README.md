@@ -202,9 +202,9 @@ on it. A purple arrow at the edge points to the site, with its name, its elevati
 from the arrow. On A5, this also brings back a site under the box. In a booklet, such an airfield has its
 VAC chart as the others do. Terrain and airspace count all the way to the site, so your terrain file has to cover it.
 
-On A5, the map fills the page. The glide ratios, the scale and the warning are in a box in
-the corner of the map that hides the fewest sites, and the explanations are on a second page,
-to print on the back. A site under the box is left out, with a warning.
+On A5, the map fills the page. The glide ratios and the scale are in a box in the
+corner of the map that hides the fewest sites. How to read the lines, and what they ignore,
+is on a second page, to print on the back. A site under the box is left out, with a warning.
 
 Print the PDF at 100%, without fitting it to the page, or the scale is wrong.
 
@@ -235,8 +235,7 @@ $ cargo run --release -- sites.cup --chart carte_toulouse_edition_02_2026.pdf --
 ```
 
 It makes A5 pages, to print on both sides of A5 paper, or on A4 paper with the booklet
-printing of your PDF reader. The box on each map only has the scale and the glide ratios: how to read the
-lines, and what they ignore, is on the page with the explanations. For a small cockpit, "A6 pages" (`--booklet-page a6`) makes a booklet
+printing of your PDF reader. For a small cockpit, "A6 pages" (`--booklet-page a6`) makes a booklet
 that is A6 when closed and A5 when open, to print on A5 paper. The maps keep their scale and
 show less ground, and the VAC charts, made for A5, are 30% smaller. In both sizes, print at 100%,
 or the scale of the maps is wrong:

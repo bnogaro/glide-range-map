@@ -224,10 +224,12 @@ fn the_box_on_the_map_leaves_the_reading_to_the_explanations() {
             assert!(!text.contains("Pour changer") && !text.contains("ignorent"), "{options:?}");
         }
     }
-    // The back of a single sheet can be out of sight.
+    // On a single sheet, they are on the back.
     let (_, _, document) = booklet(&["--paper", "a5", "--no-overlap"], &sia);
-    let front = content(&document.unwrap(), 1);
-    assert!(front.contains("Pour changer") && front.contains("ignorent"));
+    let [front, back] = [1, 2].map(|page| content(document.as_ref().unwrap(), page));
+    for words in ["Pour changer", "ignorent"] {
+        assert!(!front.contains(words) && back.contains(words), "{words}");
+    }
 }
 
 /// Of a box of a page, in millimetres.
