@@ -182,7 +182,7 @@ pub fn altitude_title(settings: &GlideSettings, page: &PageSettings) -> String {
     fill(text, &[("unit", settings.unit().symbol().into())])
 }
 
-pub fn line_title(settings: &GlideSettings, page: &PageSettings, ruler: Ruler) -> String {
+fn line_title(settings: &GlideSettings, page: &PageSettings, ruler: Ruler) -> String {
     let (step, long) = (ruler.step.to_string().into(), ruler.long_step().to_string().into());
     let unit = settings.unit().symbol().into();
     let values = [("unit", unit), ("ratio", settings.line_ratio().into()), ("step", step), ("long", long)];
@@ -198,8 +198,6 @@ pub fn ratio_text(page: &PageSettings, ratio: f64) -> String {
 pub struct Contents {
     /// About the charts of the airfields.
     pub note: Option<String>,
-    /// Whether the lines between sites are explained here, because the keys of the maps do not.
-    pub has_line_titles: bool,
     /// What there is, in its order.
     pub entries: Vec<Entry>,
 }
@@ -235,7 +233,7 @@ pub fn draw_back(
     let title_size = TITLE_SIZE.min(TITLE_SIZE * width / Font::Bold.width(&title, TITLE_SIZE));
     let mut texts = explanations(sheet, sites, (settings, page), others);
     // Right before what is said about these lines.
-    let lines = if contents.has_line_titles { line_titles((settings, page), others) } else { Vec::new() };
+    let lines = line_titles((settings, page), others);
     let sample_after = lines.len();
     texts.splice(1..1, lines.into_iter().map(|title| (Font::Bold, title)));
     texts.extend(contents.note.iter().map(|note| (Font::Bold, note.clone())));
@@ -309,7 +307,7 @@ fn line_titles((settings, page): Drawing<'_>, others: &[Drawing<'_>]) -> Vec<Str
     std::iter::once(&(settings, page)).chain(others).map(of_map).collect()
 }
 
-pub fn warning(page: &PageSettings) -> &'static str {
+fn warning(page: &PageSettings) -> &'static str {
     let texts = page.language.texts();
     match (&page.ground, page.airspace()) {
         (_, Some(_)) if page.has_detours() => texts.detours.warning_with_airspace,

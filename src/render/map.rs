@@ -27,16 +27,6 @@ const NAME_GAP: f64 = 8.0;
 /// Of a line that only follows the side of a mountain.
 const FAINT_WIDTH: f64 = 0.35;
 
-/// Where to read how to use a map, besides the key on it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ExplainedOn {
-    /// The back of a sheet, which can be out of sight: the key has all that a pilot needs.
-    Back,
-    /// The back of the only map of a booklet, or this page of it. What is there is not on the map too.
-    BackInBooklet,
-    Page(usize),
-}
-
 /// Everything that decides what a map shows.
 #[derive(Clone, Copy, Debug)]
 pub struct MapRequest<'a> {
@@ -45,7 +35,8 @@ pub struct MapRequest<'a> {
     pub sites: &'a [LandingSite],
     pub settings: &'a GlideSettings,
     pub page: &'a PageSettings,
-    pub explained_on: ExplainedOn,
+    /// The page of a booklet that explains the map. Without a booklet, it is the back of the map.
+    pub explained_on: Option<usize>,
 }
 
 /// What is known about the sites in the frame. Each one goes by its position in the lists.
@@ -121,7 +112,7 @@ pub fn sites_in_frame<'a>(request: &MapRequest<'a>) -> Result<Vec<&'a LandingSit
 fn arrange(request: &MapRequest<'_>) -> (Explained, Layout) {
     let MapRequest { sheet, sites, settings, page, .. } = *request;
     if page.paper.explains_on_back() {
-        let key = Key::new(settings, page, Ruler::new(page.scale, settings), request.explained_on);
+        let key = Key::new(settings, page, request.explained_on);
         let layout = Layout::new(page, sheet, 0.0).clear_of_fold(sheet, &page.centre, sites).with_key(
             key.size,
             &page.centre,
@@ -172,7 +163,7 @@ pub fn draw_map(request: &MapRequest<'_>, charts: &[(String, String)]) -> Result
         Explained::Under(legend) => legend.draw(&mut canvas, &layout, settings, page, ruler),
         Explained::Over(key) => {
             if let Some(area) = layout.key {
-                key.draw(&mut canvas, area, page, ruler);
+                key.draw(&mut canvas, area, page);
             }
         }
     }

@@ -219,8 +219,7 @@ fn only_a5_has_its_explanations_on_the_back() {
             assert!(text(explains).contains(words), "{paper}: {words}");
             assert!(silent.is_none_or(|page| !text(page).contains(words)), "{paper}: {words}");
         }
-        // The warning is always beside the map.
-        assert!(text(1).contains("Ne remplace pas la carte officielle en vigueur."));
+        assert!(text(explains).contains("Ne remplace pas la carte officielle en vigueur."));
         assert_eq!(text(1).contains("Explications au dos"), paper == "a5");
     }
 }
@@ -282,10 +281,10 @@ fn a_site_under_the_text_box_is_named() {
     }
     let sites = [
         ("Middle", "4324.383N", "00159.350E"),
-        ("North-west", "4329.400N", "00155.500E"),
-        ("North-east", "4329.400N", "00203.200E"),
-        ("South-west", "4319.400N", "00155.500E"),
-        ("South-east", "4319.400N", "00203.200E"),
+        ("North-west", "4330.100N", "00155.500E"),
+        ("North-east", "4330.100N", "00203.200E"),
+        ("South-west", "4318.600N", "00155.500E"),
+        ("South-east", "4318.600N", "00203.200E"),
     ]
     .map(|(name, lat, lon)| format!("\"{name}\",,FR,{lat},{lon},200.0m,2\n"));
     let sites = format!("name,code,country,lat,lon,elev,style\n{}", sites.concat());

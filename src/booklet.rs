@@ -12,8 +12,8 @@ use crate::messages::{Error, Message, Value, fill};
 use crate::pdf::{Binding, Leaf, Pages, bind};
 use crate::preview::{Paper as Preview, Picture};
 use crate::render::{
-    BINDING, Badge, CHART_NUMBER, CUT, Contents, Drawn, Entry, ExplainedOn, Layout, MapRequest, Paper, SAFE, back_of,
-    draw_map, in_thousands, sites_in_frame,
+    BINDING, Badge, CHART_NUMBER, CUT, Contents, Drawn, Entry, Layout, MapRequest, Paper, SAFE, back_of, draw_map,
+    in_thousands, sites_in_frame,
 };
 use crate::vac::{Atlas, Cycle, code_of};
 
@@ -165,9 +165,7 @@ pub fn make_booklet(
     let papers: Vec<Paper> = requests.iter().map(|request| request.page.paper).collect();
     let (explained_first, explained_on) = explained(&papers);
     // The back of the only map needs no number to be found.
-    let explained_on = (papers.len() > 1 || papers[0].is_facing())
-        .then_some(explained_on)
-        .map_or(ExplainedOn::BackInBooklet, ExplainedOn::Page);
+    let explained_on = (papers.len() > 1 || papers[0].is_facing()).then_some(explained_on);
     let requests: Vec<MapRequest<'_>> =
         requests.iter().map(|request| MapRequest { explained_on, ..*request }).collect();
     // First, because they are the most likely to fail.
@@ -207,7 +205,7 @@ pub fn make_booklet(
             colour: pages[0].kind.colour(),
         })
         .collect();
-    let back = back_of(&requests, &Contents { note, has_line_titles: true, entries });
+    let back = back_of(&requests, &Contents { note, entries });
     let pdf = write(&maps, &papers, (&back, explained_first), &added, Ends { first, blank, to_the_edge })
         .ok_or_else(|| Error::plain("a page of the booklet could not be written"))?;
     Ok(Booklet { pdf, pages, maps: placed, warnings })

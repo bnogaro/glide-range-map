@@ -1,11 +1,7 @@
-//! The key of a small page: what the colours and lines mean, in a box over a corner of the map.
+//! The key of a small page: its scale and what the colours mean, in a box over a corner of the map.
 
 use super::layout::{Area, PageSettings};
-use super::legend::{
-    LINE, altitude_title, bar_km, draw_bar, kilometre, line_title, ratio_text, scale_text, title, warning, wrapped,
-};
-use super::map::ExplainedOn;
-use super::ruler::{Ruler, SAMPLE_WIDTH};
+use super::legend::{LINE, altitude_title, bar_km, draw_bar, kilometre, ratio_text, scale_text, title, wrapped};
 use super::{BLACK, ratio_colour};
 use crate::canvas::{Canvas, Colour, MM, Paint};
 use crate::fonts::Font;
@@ -19,8 +15,6 @@ const SIZE: f64 = 6.5;
 /// Between two parts, and between two things on a row.
 const GAP: f64 = 2.0;
 const ASIDE: f64 = 6.0;
-/// The long bars of the sample are higher than letters.
-const SAMPLE_HEIGHT: f64 = 9.5;
 const LONGEST_BAR: f64 = 42.0 * MM;
 
 pub struct Key {
@@ -35,15 +29,13 @@ struct Row {
     font: Font,
     size: f64,
     words: Vec<(String, Colour)>,
-    /// Also has a piece of the ruler.
-    sample: bool,
     /// Also has the scale bar.
     bar: bool,
 }
 
 impl Row {
     fn new(font: Font, size: f64, words: Vec<(String, Colour)>) -> Self {
-        Self { height: LINE * size, font, size, words, sample: false, bar: false }
+        Self { height: LINE * size, font, size, words, bar: false }
     }
 
     fn width(&self) -> f64 {
@@ -61,7 +53,8 @@ fn rows_of(font: Font, text: &str, size: f64) -> Vec<Row> {
 }
 
 impl Key {
-    pub fn new(settings: &GlideSettings, page: &PageSettings, ruler: Ruler, explained_on: ExplainedOn) -> Self {
+    /// The explanations are on this page of a booklet, or else on the back.
+    pub fn new(settings: &GlideSettings, page: &PageSettings, explained_on: Option<usize>) -> Self {
         let mut parts = vec![rows_of(Font::Bold, &title(page), TITLE_SIZE)];
         let scale = Row::new(Font::Bold, SIZE, vec![(scale_text(page.scale, LONGEST_BAR), BLACK)]);
         parts.push(vec![Row { bar: true, ..scale }]);
@@ -77,26 +70,9 @@ impl Key {
         }
         altitudes.push(ratios);
         parts.push(altitudes);
-
-        let is_alone = explained_on == ExplainedOn::Back;
-        if page.draws_lines() && is_alone {
-            let mut lines = rows_of(Font::Bold, &line_title(settings, page, ruler), SIZE);
-            if lines.last().is_none_or(|last| last.width() + SAMPLE_WIDTH > ROOM) {
-                lines.push(Row::new(Font::Bold, SIZE, Vec::new()));
-            }
-            if let Some(last) = lines.last_mut() {
-                (last.sample, last.height) = (true, SAMPLE_HEIGHT);
-            }
-            parts.push(lines);
-        }
-        if is_alone {
-            parts.push(rows_of(Font::Bold, warning(page), SIZE));
-        }
         let texts = page.language.texts();
-        let explained = match explained_on {
-            ExplainedOn::Page(number) => fill(texts.before, &[("page", number.to_string().into())]),
-            ExplainedOn::Back | ExplainedOn::BackInBooklet => texts.back.to_owned(),
-        };
+        let explained = explained_on
+            .map_or(texts.back.to_owned(), |number| fill(texts.before, &[("page", number.to_string().into())]));
         parts.push(rows_of(Font::Regular, &explained, SIZE));
         for part in parts.iter_mut().skip(1) {
             part[0].height += GAP;
@@ -106,7 +82,7 @@ impl Key {
         Self { rows, size: (WIDTH, height) }
     }
 
-    pub fn draw(&self, canvas: &mut Canvas, area: Area, page: &PageSettings, ruler: Ruler) {
+    pub fn draw(&self, canvas: &mut Canvas, area: Area, page: &PageSettings) {
         canvas.fill_colour(Colour::WHITE);
         canvas.line_colour(BLACK);
         canvas.line_width(0.8);
@@ -125,9 +101,6 @@ impl Key {
                 canvas.fill_colour(*colour);
                 canvas.text(x, y, row.font, row.size, text);
                 x += row.font.width(text, row.size) + ASIDE;
-            }
-            if row.sample {
-                ruler.draw_sample(canvas, x, y + 0.35 * SIZE);
             }
         }
     }
@@ -151,12 +124,11 @@ mod tests {
         ] {
             let mut page = PageSettings { scale, language, ..page() };
             name.clone_into(&mut page.centre.name);
-            let key = Key::new(&settings, &page, Ruler::new(scale, &settings), ExplainedOn::Back);
+            let key = Key::new(&settings, &page, None);
             for row in &key.rows {
                 let bar = if row.bar { bar_km(scale, LONGEST_BAR) * kilometre(scale) + ASIDE } else { 0.0 };
-                let sample = if row.sample { SAMPLE_WIDTH + ASIDE } else { 0.0 };
                 // Each thing counts the space after it, also the last.
-                assert!(row.width() + bar + sample - ASIDE <= ROOM + 1e-6, "{scale} {:?}", row.words);
+                assert!(row.width() + bar - ASIDE <= ROOM + 1e-6, "{scale} {:?}", row.words);
             }
             assert!(key.size.1 < 60.0 * MM);
         }
