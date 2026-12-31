@@ -291,8 +291,17 @@ impl<'a> LabelPlacer<'a> {
         self.labels.push(label.corners());
     }
 
-    pub fn take_mark(&mut self, (x, y): (f64, f64)) {
-        self.taken.push(Disc { x, y, radius: MARK_RADIUS });
+    pub fn take_mark(&mut self, place: (f64, f64)) {
+        self.take_disc(place, MARK_RADIUS);
+    }
+
+    /// Whether nothing is there yet.
+    pub fn is_free(&self, (x, y): (f64, f64), radius: f64) -> bool {
+        self.taken.iter().all(|taken| (taken.x - x).hypot(taken.y - y) >= taken.radius + radius)
+    }
+
+    pub fn take_disc(&mut self, (x, y): (f64, f64), radius: f64) {
+        self.taken.push(Disc { x, y, radius });
     }
 }
 

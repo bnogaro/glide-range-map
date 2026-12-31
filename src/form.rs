@@ -200,6 +200,8 @@ pub struct Form {
     pub overlap: bool,
     pub whole_area: bool,
     pub middle_lines: bool,
+    /// Whether sites just outside the map have the part of their circles that is on it.
+    pub off_map: bool,
     pub letter_width: LetterWidth,
     /// In points.
     pub letter_size: Option<f64>,
@@ -243,6 +245,7 @@ impl Default for Form {
             overlap: true,
             whole_area: false,
             middle_lines: true,
+            off_map: false,
             letter_width: lettering.width,
             letter_size: Some(lettering.size),
             label_background: lettering.background,
@@ -294,6 +297,7 @@ impl Form {
             "overlap": self.overlap,
             "whole_area": self.whole_area,
             "middle_lines": self.middle_lines,
+            "off_map": self.off_map,
             "letter_width": self.letter_width.code(),
             "letter_size": optional(self.letter_size),
             "label_background": self.label_background,
@@ -359,6 +363,7 @@ impl Form {
             "overlap" => self.overlap = value.as_bool()?,
             "whole_area" => self.whole_area = value.as_bool()?,
             "middle_lines" => self.middle_lines = value.as_bool()?,
+            "off_map" => self.off_map = value.as_bool()?,
             "letter_width" => self.letter_width = LetterWidth::from_code(value.as_str()?)?,
             "letter_size" => self.letter_size = optional(value)?,
             "label_background" => self.label_background = value.as_bool()?,
@@ -443,6 +448,7 @@ impl Form {
             whole_area: self.whole_area && !self.overlap,
             moved_km: (0.0, 0.0),
             middle_lines: self.middle_lines,
+            off_map: self.off_map,
             lettering: Lettering { width: self.letter_width, size, background: self.label_background },
             ground: self.ground(library)?,
         })

@@ -348,6 +348,9 @@ fn explanations(
     if !page.overlap && !page.writes_whole_area() {
         reading.push(detours.map_or(texts.beyond, |detours| detours.beyond));
     }
+    if page.off_map {
+        reading.push(texts.off_map);
+    }
     let mut rows = vec![(Font::Regular, reading.join(" "))];
     if page.draws_lines() {
         rows.push((Font::Regular, texts.switch.to_owned()));

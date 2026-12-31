@@ -224,6 +224,14 @@ impl Canvas {
         self.write(&[], paint.operator());
     }
 
+    pub fn polygon(&mut self, corners: &[(f64, f64)], paint: Paint) {
+        for (n, (x, y)) in corners.iter().enumerate() {
+            self.write(&[*x, *y], if n == 0 { "m" } else { "l" });
+        }
+        self.write(&[], "h");
+        self.write(&[], paint.operator());
+    }
+
     pub fn disc(&mut self, x: f64, y: f64, radius: f64, paint: Paint) {
         self.rounded_rectangle(x - radius, y - radius, 2.0 * radius, 2.0 * radius, radius, paint);
     }
