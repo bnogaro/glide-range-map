@@ -11,6 +11,8 @@ use crate::territories::{Point, SharedLine, Territories, apart};
 const SAME_PLACE_MM: f64 = 3.0;
 /// Two points closer than this say nearly the same, and crowd the map.
 const POINT_SPACING_MM: usize = 12;
+/// With detours, crumbs of lines are left between mountains.
+const SHORTEST_WITH_DETOURS_MM: usize = 8;
 const POINT_RADIUS: f64 = 2.6;
 const POINT_GAP: f64 = 5.0;
 
@@ -34,6 +36,9 @@ pub struct MarkedPoint {
 }
 
 pub fn shared_stretches(layout: &Layout, territories: &Territories, settings: &GlideSettings) -> Vec<Stretch> {
+    let detours = territories.has_detours();
+    let shortest = if detours { SHORTEST_WITH_DETOURS_MM } else { 2 };
+    let lost_m = Ruler::new(layout.scale(), settings).step_m() / 2.0;
     let mut stretches = Vec::new();
     for line in territories.lines() {
         for points in paths_on_map(layout, &line.points) {
@@ -41,11 +46,50 @@ pub fn shared_stretches(layout: &Layout, territories: &Territories, settings: &G
                 continue;
             }
             let needed = |&point| territories.line_needed_m(&line, point, territories.glide_ratio());
-            let altitudes = points.iter().map(|point| settings.margin_m() + needed(point)).collect();
-            stretches.push(Stretch { line: line.clone(), points, altitudes });
+            let altitudes: Vec<f64> = points.iter().map(|point| settings.margin_m() + needed(point)).collect();
+            // With detours, a point between two others can be out of reach.
+            let mut start = 0;
+            for end in 0..=points.len() {
+                if altitudes.get(end).is_none_or(|altitude| altitude.is_infinite()) {
+                    for (from, to) in valleys(&altitudes[start..end], if detours { lost_m } else { f64::INFINITY }) {
+                        let (from, to) = (start + from, start + to);
+                        if to - from >= shortest {
+                            let (points, altitudes) = (points[from..to].to_vec(), altitudes[from..to].to_vec());
+                            stretches.push(Stretch { line: line.clone(), points, altitudes });
+                        }
+                    }
+                    start = end + 1;
+                }
+            }
         }
     }
     stretches
+}
+
+/// Cut a line at its high points, from where it goes down by more than this to both sides.
+///
+/// Each part then rises from one lowest point, which is how the bars are read.
+fn valleys(altitudes: &[f64], lost_m: f64) -> Vec<(usize, usize)> {
+    let mut found = Vec::new();
+    let (mut start, mut high, mut low) = (0, 0, 0);
+    let mut rising = false;
+    for (at, &altitude) in altitudes.iter().enumerate() {
+        if rising {
+            if altitude > altitudes[high] {
+                high = at;
+            } else if altitude < altitudes[high] - lost_m {
+                // The high point belongs to both parts.
+                found.push((start, high + 1));
+                (start, low, rising) = (high, at, false);
+            }
+        } else if altitude < altitudes[low] {
+            low = at;
+        } else if altitude > altitudes[low] + lost_m {
+            (high, rising) = (at, true);
+        }
+    }
+    found.push((start, altitudes.len()));
+    found
 }
 
 /// The stretches of a line that the map shows, as one point per millimetre of paper.

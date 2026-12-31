@@ -189,6 +189,9 @@ scenarios! {
     split_whole_area: "split-whole-area-a4-portrait",
     split_airspace_a5: "split-airspace-a5-portrait",
     split_terrain_line_ratio: "split-terrain-line-ratio",
+    detours: "detours",
+    split_detours: "split-detours",
+    split_airspace_detours: "split-airspace-detours",
     english_feet_three_ratios: "english-feet-three-ratios",
 }
 
@@ -216,6 +219,18 @@ fn only_a5_has_its_explanations_on_the_back() {
         // The warning is always beside the map.
         assert!(text(1).contains("Ne remplace pas la carte officielle en vigueur."));
         assert_eq!(text(1).contains("Explications au dos"), paper == "a5");
+    }
+}
+
+#[test]
+fn the_legend_says_whether_glides_make_detours() {
+    for (scenario, detours) in [("split-airspace-detours", true), ("split-airspace-detours", false)] {
+        let pdf = map(&form(scenario, &json!({"detours": detours}))).drawing.unwrap().pdf;
+        let text = Document::load_mem(&pdf).unwrap().extract_text(&[1]).unwrap();
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(text.contains("Each line counts with detours"), detours, "{text}");
+        assert_eq!(text.contains("Between two lines, read the higher one."), detours);
+        assert_eq!(text.contains("Between two circles, read the outer one."), !detours);
     }
 }
 

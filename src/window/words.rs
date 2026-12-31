@@ -366,6 +366,10 @@ const FRENCH: &[(&str, &str)] = &[
     ("Safety margins", "Marges de sécurité"),
     ("Above the field", "Au-dessus du terrain"),
     ("Above the terrain", "Au-dessus du relief"),
+    ("When the terrain is in the way", "Quand le relief gêne"),
+    ("Go around it", "Le contourner"),
+    ("Cut the circles", "Couper les cercles"),
+    ("Going around takes longer to draw.", "Le contournement est plus long à dessiner."),
     ("Separate", "Séparés"),
     ("They stop at equal altitude.", "Ils s'arrêtent à égale altitude."),
     (

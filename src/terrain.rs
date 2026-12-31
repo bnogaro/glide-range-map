@@ -4,11 +4,13 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use hayro_jpeg2000::{DecodeSettings, DecoderContext, Image};
 use rayon::prelude::*;
 
 use crate::airspace::{Airspace, Barrier, Glide, Grid, Surface};
+use crate::detours::{Field, Obstacles};
 use crate::geo::{METRES_PER_DEGREE, Ray};
 use crate::glide::{GlideSettings, arrival_altitude_m};
 use crate::messages::Error;
@@ -69,9 +71,16 @@ pub struct Reach {
     pub known: bool,
     /// Blocked zones that a glide meets inside the smallest circle.
     pub zones: Vec<String>,
+    /// For each glide ratio, the altitudes with detours. When there are any, they count instead of the limits.
+    pub detours: Vec<Field>,
 }
 
 impl Reach {
+    /// The altitudes with detours at a glide ratio.
+    pub fn field(&self, glide_ratio: f64) -> Option<&Field> {
+        self.detours.iter().find(|field| field.ratio == glide_ratio)
+    }
+
     /// The limit at each bearing. Nothing is known at another glide ratio, so nothing can be reached.
     pub fn limits_at(&self, glide_ratio: f64) -> &[f64] {
         self.limits_km.iter().find(|(ratio, _)| *ratio == glide_ratio).map_or(&[], |(_, limits)| limits)
@@ -165,7 +174,7 @@ pub fn find_reach(
             names.push(name.to_owned());
         }
     }
-    Some(Reach { limits_km, known: found.iter().all(|ray| ray.known), zones: names })
+    Some(Reach { limits_km, known: found.iter().all(|ray| ray.known), zones: names, detours: Vec::new() })
 }
 
 /// What was found along one bearing.
@@ -478,6 +487,16 @@ fn decode_tile(data: &[u8], cells: usize) -> Option<Vec<i16>> {
     (samples.len() == cells).then(|| samples.iter().map(height).collect())
 }
 
+/// What a glide with detours allows. The straight ones still tell which zones are close, and if ground is missing.
+fn with_detours(site: &LandingSite, obstacles: &Arc<Obstacles>, settings: &GlideSettings) -> Option<Reach> {
+    const BEARINGS: usize = 72;
+    let straight =
+        find_reach(site, obstacles.terrain(), settings, obstacles.clearance_m(), BEARINGS, obstacles.barrier())?;
+    let field = |ratio: &f64| Field::new(site, obstacles, settings, *ratio);
+    let detours = settings.glide_ratios().par_iter().filter_map(field).collect();
+    Some(Reach { limits_km: Vec::new(), detours, ..straight })
+}
+
 /// The terrain file to take into account, and how far a glide must stay above the ground.
 #[derive(Clone, Debug)]
 pub struct Ground {
@@ -485,6 +504,8 @@ pub struct Ground {
     pub clearance_m: f64,
     /// Some of its limits are heights above the ground, so airspace needs the terrain.
     pub airspace: Option<Airspace>,
+    /// Whether a glide may turn around an obstacle, or pass over it from higher. Otherwise it is straight.
+    pub detours: bool,
 }
 
 impl Ground {
@@ -522,6 +543,10 @@ impl Ground {
         };
         let terrain = read_terrain(&self.path, Some(area))?;
         let barrier = self.airspace.as_ref().map(|airspace| airspace.on(terrain.grid)).transpose()?;
+        if self.detours {
+            let obstacles = Arc::new(Obstacles::new(terrain, barrier, self.clearance_m, settings));
+            return Ok(sites.par_iter().map(|site| with_detours(site, &obstacles, settings)).collect());
+        }
         let reach =
             |site: &&LandingSite| find_reach(site, &terrain, settings, self.clearance_m, bearings, barrier.as_ref());
         Ok(sites.par_iter().map(reach).collect())

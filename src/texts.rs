@@ -51,6 +51,19 @@ pub struct Texts {
     pub chart: &'static str,
     pub placed: &'static str,
     pub sites: &'static str,
+    pub detours: DetourTexts,
+}
+
+/// What replaces the texts about circles, when glides make detours.
+pub struct DetourTexts {
+    pub altitude: &'static str,
+    pub between: &'static str,
+    pub beyond: &'static str,
+    pub margin: &'static str,
+    pub warning_with_ground: &'static str,
+    pub ground: &'static str,
+    pub warning_with_airspace: &'static str,
+    pub airspace: &'static str,
 }
 
 static FRENCH: Texts = Texts {
@@ -80,6 +93,20 @@ static FRENCH: Texts = Texts {
     chart: "Fond : {credit}, {title}, en vigueur le {date:%d/%m/%Y}.",
     placed: "Fond : {title}, positionné à la main. Vérifiez les cercles sur les terrains imprimés.",
     sites: "Terrains : {sources}. Carte créée le {date:%d/%m/%Y}.",
+    detours: DetourTexts {
+        altitude: "Altitude minimale sur chaque ligne, en {unit} (QNH) :",
+        between: "Entre deux lignes, lire la plus haute.",
+        beyond: "Au-delà de la dernière ligne visible, il faut plus haut.",
+        margin: "Marge de {margin:g} m au-dessus du terrain. Lignes à {radii} km de vol.",
+        warning_with_ground: "Les lignes ignorent le vent et les espaces aériens. Ne remplace pas la carte officielle \
+            en vigueur.",
+        ground: "Chaque ligne compte avec les détours : le vol passe à côté ou au-dessus du relief, à {clearance:g} m du \
+            sol au moins ({file}), et le chemin n'est pas dessiné. Traits fins : flancs plus hauts que la ligne.",
+        warning_with_airspace: "Les lignes ignorent le vent, et les espaces aériens au-dessus de leur altitude. Ne \
+            remplace pas la carte officielle en vigueur.",
+        airspace: "Ce vol évite aussi les espaces aériens autres que {allowed} ({file}, QNH {qnh:g} hPa), et les lignes \
+            sont coupées là où leur altitude est dans l'un d'eux. Toutes les zones sont comptées actives.",
+    },
 };
 
 static ENGLISH: Texts = Texts {
@@ -108,4 +135,17 @@ static ENGLISH: Texts = Texts {
     chart: "Chart: {credit}, {title}, in force from {date:%Y-%m-%d}.",
     placed: "Chart: {title}, placed by hand. Check the circles against the printed airfields.",
     sites: "Sites: {sources}. Map created on {date:%Y-%m-%d}.",
+    detours: DetourTexts {
+        altitude: "Lowest altitude on each line, in {unit} (QNH):",
+        between: "Between two lines, read the higher one.",
+        beyond: "Beyond the last visible line, more altitude is needed.",
+        margin: "Margin of {margin:g} m above the field. Lines at {radii} km of glide.",
+        warning_with_ground: "Lines ignore wind and airspace. This map does not replace the current official chart.",
+        ground: "Each line counts with detours: the glide passes beside or above the terrain, at least {clearance:g} m \
+            from the ground ({file}), and its way is not drawn. Thin lines: slopes higher than the line.",
+        warning_with_airspace: "Lines ignore wind, and the airspace above their altitude. This map does not replace the \
+            current official chart.",
+        airspace: "That glide also avoids airspace other than {allowed} ({file}, QNH {qnh:g} hPa), and lines are cut \
+            where their altitude is inside it. Every zone counts as active.",
+    },
 };

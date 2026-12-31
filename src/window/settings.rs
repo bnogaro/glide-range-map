@@ -405,6 +405,11 @@ impl App {
         if !self.form.terrain.is_empty() {
             let (shown, name) = (self.say("Above the terrain"), self.say("Clearance above the terrain (m)"));
             number_row(ui, &mut self.typed, &shown, (&name, "m"), &mut self.form.clearance_m);
+            title(ui, &self.say("When the terrain is in the way"));
+            let ways = [(true, self.say("Go around it")), (false, self.say("Cut the circles"))];
+            toggle(ui, &mut self.form.detours, &ways, width);
+            let hint = self.say("Going around takes longer to draw.");
+            ui.label(RichText::new(hint).small().color(look::SOFT));
         }
 
         title(ui, &self.say("Circles of neighbouring sites"));

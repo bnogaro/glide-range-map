@@ -7,10 +7,10 @@ use super::labels::{Corners, Label, LabelPlacer, MARK_RADIUS, Row};
 use super::layout::{Layout, PageSettings};
 use super::legend::{Legend, draw_back, title};
 use super::lines::{Stretch, draw_marked_points, marked_points, shared_stretches};
-use super::rings::{CIRCLE_POINTS, Ring, altitudes, draw_circle_labels, rings_of};
+use super::rings::{CIRCLE_POINTS, Ring, Style, altitudes, draw_circle_labels, rings_of};
 use super::ruler::Ruler;
-use super::{BLACK, CIRCLE_COLOUR, HALO, RATIO_COLOURS};
-use crate::canvas::{Canvas, Colour, Paint};
+use super::{BLACK, CIRCLE_COLOUR, HALO, RATIO_COLOURS, ratio_colour};
+use crate::canvas::{Canvas, Colour, MM, Paint};
 use crate::charts::ChartSheet;
 use crate::glide::{Circle, GlideSettings, circles_for};
 use crate::messages::{Error, Message};
@@ -21,6 +21,9 @@ use crate::territories::{Contender, Territories};
 
 /// Space between a site and its name.
 const NAME_GAP: f64 = 8.0;
+
+/// Of a line that only follows the side of a mountain.
+const FAINT_WIDTH: f64 = 0.35;
 
 /// Everything that decides what a map shows.
 #[derive(Clone, Copy, Debug)]
@@ -166,7 +169,16 @@ impl<'a> Scene<'a> {
                     contenders.push(contender(layout, site, elevation_m, grounds[n].take()));
                 }
             }
-            let shared = Territories::new(contenders, &settings.sharing_ratios(), settings.largest_km());
+            let mut shared = Territories::new(contenders, &settings.sharing_ratios(), settings.largest_km());
+            if page.has_detours() {
+                let places = layout.clone();
+                let locate = move |point| {
+                    let (x, y) = places.from_plane(point);
+                    places.to_geographic(x, y)
+                };
+                let millimetre_km = MM * layout.metres_per_point / 1000.0;
+                shared = shared.with_detours(Box::new(locate), millimetre_km);
+            }
             // Back to one list: the ground is large, so it is kept once.
             for (ground, number) in grounds.iter_mut().zip(&numbers) {
                 *ground = number.and_then(|number| shared.contender(number).ground.clone());
@@ -203,13 +215,23 @@ impl<'a> Scene<'a> {
             canvas.clip_around(frame, &places);
         }
         for (colour, width) in [(HALO, 3.2), (CIRCLE_COLOUR, 1.3)] {
-            canvas.line_width(width);
-            canvas.line_colour(colour);
             for ring in &rings {
-                canvas.dashes(if ring.partial { &[1.5, 2.5] } else { &[] });
-                for arc in &ring.arcs {
+                // Where the lines are not circles, colours tell the glide ratios apart.
+                canvas.dashes(if ring.partial && ring.is_round { &[1.5, 2.5] } else { &[] });
+                // Each glide ratio has its own lines there, which can cross.
+                canvas.line_colour(match &ring.circle.altitudes[..] {
+                    [(ratio, _)] if colour == CIRCLE_COLOUR && ring.partial && !ring.is_round => {
+                        ratio_colour(self.settings, *ratio)
+                    }
+                    _ => colour,
+                });
+                for (arc, Style { closed, faint }) in ring.lines() {
+                    if faint && colour == HALO {
+                        continue;
+                    }
+                    canvas.line_width(if faint { FAINT_WIDTH } else { width });
                     let points: Vec<(f64, f64)> = arc.iter().map(|&index| ring.points[index]).collect();
-                    canvas.line(&points, ring.is_whole(arc));
+                    canvas.line(&points, closed);
                 }
             }
         }

@@ -34,6 +34,8 @@ pub struct Form {
     /// An `XCSoar` map file, or nothing to ignore the terrain.
     pub terrain: String,
     pub clearance_m: Option<f64>,
+    /// Whether the lines count with detours around the terrain and airspace, or only with straight glides.
+    pub detours: bool,
     /// An `OpenAir` file, or nothing to ignore the airspace.
     pub airspace: String,
     pub allowed: Vec<String>,
@@ -79,6 +81,7 @@ impl Default for Form {
             site_files: Vec::new(),
             terrain: String::new(),
             clearance_m: Some(CLEARANCE_M),
+            detours: true,
             airspace: String::new(),
             allowed: ALLOWED.map(str::to_owned).to_vec(),
             allowed_zones: Vec::new(),
@@ -124,6 +127,7 @@ impl Form {
             "site_files": self.site_files,
             "terrain": self.terrain,
             "clearance_m": optional(self.clearance_m),
+            "detours": self.detours,
             "airspace": self.airspace,
             "allowed": self.allowed,
             "allowed_zones": self.allowed_zones,
@@ -170,6 +174,7 @@ impl Form {
             "site_files" => self.site_files = texts(value)?,
             "terrain" => value.as_str()?.clone_into(&mut self.terrain),
             "clearance_m" => self.clearance_m = optional(value)?,
+            "detours" => self.detours = value.as_bool()?,
             "airspace" => value.as_str()?.clone_into(&mut self.airspace),
             "allowed" => {
                 self.allowed = texts(value)?;
@@ -262,7 +267,7 @@ impl Form {
         }
         let clearance_m = self.clearance_m.ok_or_else(|| Error::plain("the clearance above the ground is missing"))?;
         let path = kept(library, &self.terrain)?;
-        Ok(Some(Ground { path, clearance_m, airspace: self.airspace(library)? }))
+        Ok(Some(Ground { path, clearance_m, airspace: self.airspace(library)?, detours: self.detours }))
     }
 
     fn airspace(&self, library: &Library) -> Result<Option<Airspace>, Error> {
