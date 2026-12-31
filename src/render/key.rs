@@ -54,8 +54,17 @@ fn rows_of(font: Font, text: &str, size: f64) -> Vec<Row> {
 
 impl Key {
     /// The explanations are on this page of a booklet, or else on the back.
-    pub fn new(settings: &GlideSettings, page: &PageSettings, explained_on: Option<usize>) -> Self {
-        let mut parts = vec![rows_of(Font::Bold, &title(page), TITLE_SIZE)];
+    pub fn new(
+        settings: &GlideSettings,
+        page: &PageSettings,
+        explained_on: Option<usize>,
+        number: Option<usize>,
+    ) -> Self {
+        let texts = page.language.texts();
+        // The explanations say this number where the maps differ.
+        let number = number.map(|number| format!(" ({})", fill(texts.map_number, &[("number", number.into())])));
+        let name = format!("{}{}", title(page), number.unwrap_or_default());
+        let mut parts = vec![rows_of(Font::Bold, &name, TITLE_SIZE)];
         let scale = Row::new(Font::Bold, SIZE, vec![(scale_text(page.scale, LONGEST_BAR), BLACK)]);
         parts.push(vec![Row { bar: true, ..scale }]);
 
@@ -70,7 +79,6 @@ impl Key {
         }
         altitudes.push(ratios);
         parts.push(altitudes);
-        let texts = page.language.texts();
         let explained = explained_on
             .map_or(texts.back.to_owned(), |number| fill(texts.before, &[("page", number.to_string().into())]));
         parts.push(rows_of(Font::Regular, &explained, SIZE));
@@ -124,7 +132,7 @@ mod tests {
         ] {
             let mut page = PageSettings { scale, language, ..page() };
             name.clone_into(&mut page.centre.name);
-            let key = Key::new(&settings, &page, None);
+            let key = Key::new(&settings, &page, None, Some(12));
             for row in &key.rows {
                 let bar = if row.bar { bar_km(scale, LONGEST_BAR) * kilometre(scale) + ASIDE } else { 0.0 };
                 // Each thing counts the space after it, also the last.

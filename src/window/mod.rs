@@ -1,7 +1,8 @@
-//! The window: settings on the left, the map as it will print on the right.
+//! The window: a choice between a map and a booklet, then settings on the left, and what will print on the right.
 //!
-//! The settings are the values of a `Form`. When they have stood still for a moment, the map is drawn again.
+//! The settings are the values of a `Form`. When they have stood still for a moment, what is shown is drawn again.
 
+mod assistant;
 pub mod downloads;
 pub mod files;
 mod look;
@@ -27,9 +28,9 @@ use eframe::egui::{
 use regex::Regex;
 
 use crate::airspace::read_airspace;
-use crate::booklet::Page;
+use crate::booklet::{Page, Vac};
 use crate::canvas::MM;
-use crate::form::{Form, key};
+use crate::form::{BookletForm, BookletMap, Form, MapForm, key};
 use crate::internet::{Internet, Progress, Web};
 use crate::library::Library;
 use crate::messages::{Error, Message, Value};
@@ -40,7 +41,7 @@ use downloads::Area;
 use files::{Added, Chart, Dialogs, Role, SystemDialogs};
 use look::Icon;
 use placing::Placing;
-use widgets::{Typed, Zoomed, cross, icon_button, icon_only};
+use widgets::{Typed, Zoomed, cross, icon_button, icon_only, link};
 
 /// In the order they are tried. Only OpenGL draws a map smaller than it is without losing its small print, but some
 /// Windows computers do not have it.
@@ -50,6 +51,7 @@ const RENDERERS: &[eframe::Renderer] = &[
     eframe::Renderer::Wgpu,
 ];
 const SETTLE_S: f64 = 0.6;
+const SETTINGS_WIDTH: f32 = 340.0;
 
 /// What a thread has to tell the window.
 enum Event {
@@ -74,9 +76,102 @@ enum Event {
 }
 
 struct Drawn {
-    form: Form,
+    job: Job,
     outcome: Result<Outcome, Error>,
     picture: Option<ColorImage>,
+}
+
+/// Where the user is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Place {
+    /// The choice between a map and a booklet.
+    Start,
+    /// The settings of a map on its own sheet.
+    Map,
+    Booklet(Step),
+}
+
+/// A step of the assistant that makes a booklet.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Step {
+    /// What all of its maps share.
+    Files,
+    /// The settings of one of its maps, from 0.
+    Map(usize),
+    /// The charts of the airfields, and the checklists.
+    Extras,
+    Review,
+}
+
+/// What is shown on the right.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum View {
+    /// The map on its own sheet.
+    Sheet,
+    /// Only this map of the booklet, from 0.
+    One(usize),
+    /// The whole booklet.
+    Whole,
+}
+
+/// Something to draw. Two that are equal give the same picture.
+#[derive(Clone, PartialEq)]
+struct Job {
+    view: View,
+    /// Only the settings that count for this view: the others are as in a new form.
+    form: Form,
+    /// How many files had been added. The same name can hold something else after that.
+    files: usize,
+}
+
+/// What was drawn last for a view.
+struct Shot {
+    /// None before anything was.
+    job: Option<Job>,
+    /// Of the last time that all went well.
+    outcome: Outcome,
+    picture: Option<TextureHandle>,
+    /// Those of the other openings of the booklet that were looked at. None while one is being drawn.
+    openings: HashMap<usize, Option<TextureHandle>>,
+    error: Option<Message>,
+}
+
+impl Shot {
+    fn empty(sites: Vec<LandingSite>) -> Self {
+        Self {
+            job: None,
+            outcome: Outcome { sites, warnings: Vec::new(), drawing: None, stages: Vec::new() },
+            picture: None,
+            openings: HashMap::new(),
+            error: None,
+        }
+    }
+
+    /// Of the booklet, the pages that are shown.
+    fn opening(&self) -> Option<usize> {
+        self.outcome.drawing.as_ref()?.booklet.as_ref().map(|booklet| booklet.opening)
+    }
+
+    fn update(&mut self, ctx: &Context, Drawn { job, outcome, picture }: Drawn) {
+        match outcome {
+            Ok(outcome) => {
+                self.outcome = outcome;
+                self.error = None;
+                self.picture = picture.map(|picture| texture(ctx, "map", picture));
+                self.openings = self.opening().map(|opening| (opening, self.picture.clone())).into_iter().collect();
+            }
+            Err(error) => self.error = Some(error.message()),
+        }
+        self.job = Some(job);
+    }
+}
+
+/// What the user can take back.
+enum Undo {
+    /// The map of the booklet that was at this place.
+    Map(usize, Box<BookletMap>),
+    /// The booklet before a new one was begun.
+    Booklet(Box<BookletForm>),
 }
 
 /// A part of the settings.
@@ -84,8 +179,6 @@ struct Drawn {
 enum Section {
     Files,
     Map,
-    /// Only when the map goes in a booklet.
-    Booklet,
     Circles,
     Airspace,
     Sites,
@@ -93,6 +186,7 @@ enum Section {
 
 pub struct App {
     form: Form,
+    place: Place,
     library: Library,
     dialogs: Arc<dyn Dialogs>,
     internet: Arc<dyn Internet>,
@@ -110,24 +204,31 @@ pub struct App {
     /// Of what is being downloaded, the list of areas included.
     downloading: Option<Arc<Progress>>,
 
-    outcome: Outcome,
-    picture: Option<TextureHandle>,
-    /// Those of the other openings of the booklet that were looked at. None while one is being drawn.
-    openings: HashMap<usize, Option<TextureHandle>>,
-    /// What the next drawing shows of the booklet, when that is not what is shown now.
-    wanted: Option<Shown>,
-    error: Option<Message>,
+    /// The view on the right, with what was drawn for it.
+    looking: Option<View>,
+    shot: Shot,
+    /// Those of the other views, so that coming back to one takes no time.
+    kept: Vec<(View, Shot)>,
+    /// Where the user has opened the whole booklet, also while it is being drawn.
+    wanted: Shown,
+    /// What is being drawn for the view on the right.
+    busy: Option<Job>,
+    files_added: usize,
     /// About the last file, and whether it is a problem.
     notice: Option<(Message, bool)>,
+    /// What the button of the notice brings back.
+    undo: Option<Undo>,
     placing: Option<Placing>,
-    busy: bool,
     zoom: f32,
     title: String,
     has_look: bool,
-    /// The settings last looked at and since when, and those the map was drawn with.
-    seen: Form,
+    /// The step of the assistant has changed, and is not in sight yet.
+    has_moved: bool,
+    /// What was to be drawn when the settings last changed, and when that was.
+    seen: Option<Job>,
     since: f64,
-    drawn: Option<Form>,
+    /// As they are kept for the next start.
+    saved: Form,
 }
 
 /// `--check` opens the window with nothing in it and closes it again: whether a download works on this computer.
@@ -204,13 +305,13 @@ impl App {
         let (sender, events) = channel();
         // Settings of another version are ignored.
         let form = library.read_last().unwrap_or_default();
-        // Someone new starts with the files, and anyone else with what changes most.
-        let has_files = !form.chart.is_empty() && !form.site_files.is_empty();
         let mut app = Self {
-            open: Some(if has_files { Section::Map } else { Section::Files }),
+            place: Place::Start,
+            open: None,
             search: String::new(),
             has_look: false,
-            seen: form.clone(),
+            has_moved: false,
+            saved: form.clone(),
             form,
             library,
             dialogs,
@@ -221,18 +322,19 @@ impl App {
             zones: Vec::new(),
             areas: Vec::new(),
             downloading: None,
-            outcome: Outcome { sites: Vec::new(), warnings: Vec::new(), drawing: None, stages: Vec::new() },
-            picture: None,
-            openings: HashMap::new(),
-            wanted: None,
-            error: None,
+            looking: None,
+            shot: Shot::empty(Vec::new()),
+            kept: Vec::new(),
+            wanted: Shown::Opening(0),
+            busy: None,
+            files_added: 0,
             notice: None,
+            undo: None,
             placing: None,
-            busy: false,
             zoom: 1.0,
             title: String::new(),
+            seen: None,
             since: f64::NEG_INFINITY,
-            drawn: None,
         };
         app.read_zones();
         app
@@ -242,14 +344,182 @@ impl App {
         &self.form
     }
 
+    // Where the user is
+
+    fn go(&mut self, ctx: &Context, place: Place) {
+        // The same step can be about another map now.
+        if self.place == place && self.looking == self.view() {
+            return;
+        }
+        self.place = place;
+        self.has_moved = true;
+        self.zoom = 1.0;
+        if self.undo.take().is_some() {
+            self.notice = None;
+        }
+        match place {
+            Place::Start => {}
+            Place::Map => {
+                self.form.booklet.is_on = false;
+                // Someone new starts with the files, and anyone else with what changes most.
+                let has_files = !self.form.chart.is_empty() && !self.form.site_files.is_empty();
+                self.open = Some(if has_files { Section::Map } else { Section::Files });
+            }
+            Place::Booklet(step) => {
+                self.form.booklet.is_on = true;
+                if self.form.booklet.maps.is_empty() {
+                    self.form.booklet.maps.push(BookletMap::new(self.form.map.clone()));
+                }
+                if matches!(step, Step::Map(_)) && matches!(self.open, None | Some(Section::Files)) {
+                    self.open = Some(Section::Map);
+                }
+            }
+        }
+        self.look();
+        let shown = match place {
+            Place::Booklet(Step::Extras) => Shown::Added,
+            Place::Booklet(Step::Review) => Shown::Opening(0),
+            _ => return,
+        };
+        self.wanted = shown;
+        self.turn_to_wanted(ctx);
+    }
+
+    /// Show the pages of the booklet that the user is at, if they are drawn.
+    fn turn_to_wanted(&mut self, ctx: &Context) {
+        let booklet = self.shot.outcome.drawing.as_ref().and_then(|drawing| drawing.booklet.as_ref());
+        let Some(booklet) = booklet.filter(|_| self.looking == Some(View::Whole)) else { return };
+        let opening = match self.wanted {
+            Shown::Added => booklet.first_added(),
+            Shown::Opening(opening) => opening.min(booklet.openings() - 1),
+            Shown::Map(_) => return,
+        };
+        if opening != booklet.opening || !self.shot.openings.contains_key(&opening) {
+            self.show_opening(ctx, opening);
+        }
+    }
+
+    fn turn_to(&mut self, ctx: &Context, opening: usize) {
+        self.wanted = Shown::Opening(opening);
+        self.turn_to_wanted(ctx);
+    }
+
+    /// The map whose settings are shown.
+    fn map(&self) -> &MapForm {
+        self.booklet_map().map_or(&self.form.map, |of| &of.map)
+    }
+
+    fn map_mut(&mut self) -> &mut MapForm {
+        match self.place {
+            Place::Booklet(Step::Map(number)) if number < self.form.booklet.maps.len() => {
+                &mut self.form.booklet.maps[number].map
+            }
+            _ => &mut self.form.map,
+        }
+    }
+
+    /// The same, when it is one of the booklet.
+    fn booklet_map(&self) -> Option<&BookletMap> {
+        let Place::Booklet(Step::Map(number)) = self.place else { return None };
+        self.form.booklet.maps.get(number)
+    }
+
+    fn booklet_map_mut(&mut self) -> Option<&mut BookletMap> {
+        let Place::Booklet(Step::Map(number)) = self.place else { return None };
+        self.form.booklet.maps.get_mut(number)
+    }
+
+    fn view(&self) -> Option<View> {
+        match self.place {
+            Place::Start => None,
+            Place::Map => Some(View::Sheet),
+            Place::Booklet(Step::Files) => Some(View::One(0)),
+            Place::Booklet(Step::Map(number)) => Some(View::One(number)),
+            Place::Booklet(Step::Extras | Step::Review) => Some(View::Whole),
+        }
+    }
+
+    /// What the view on the right should show.
+    fn job(&self) -> Option<Job> {
+        let view = self.view()?;
+        let mut form = self.form.clone();
+        match view {
+            View::Sheet => form.booklet = BookletForm::default(),
+            View::Whole => (form.paper, form.map) = (Paper::A3, MapForm::default()),
+            View::One(number) => {
+                (form.paper, form.map) = (Paper::A3, MapForm::default());
+                form.booklet.vac = Vac::None;
+                form.booklet.checklists.clear();
+                for (n, of) in form.booklet.maps.iter_mut().enumerate() {
+                    if n != number {
+                        // They only decide on which page this map is, and whether its scale is enough to name it.
+                        let map = MapForm { scale: of.map.scale, ..MapForm::default() };
+                        *of = BookletMap { facing: of.facing, ..BookletMap::new(map) };
+                    }
+                }
+            }
+        }
+        Some(Job { view, form, files: self.files_added })
+    }
+
+    /// Show what was last drawn for the view on the right, if anything.
+    fn look(&mut self) {
+        let view = self.view();
+        // From the start, one mostly comes back to the same.
+        if view.is_none() || view == self.looking {
+            return;
+        }
+        let known = self.kept.iter().position(|(known, _)| Some(*known) == view);
+        let shot = known.map(|at| self.kept.swap_remove(at).1);
+        let shot = shot.unwrap_or_else(|| Shot::empty(self.shot.outcome.sites.clone()));
+        let mut before = std::mem::replace(&mut self.shot, shot);
+        // The pictures that are still being drawn would not find their place.
+        before.openings.retain(|_, picture| picture.is_some());
+        if let Some(looking) = self.looking {
+            self.kept.push((looking, before));
+        }
+        self.looking = view;
+        self.busy = None;
+        self.seen = self.job();
+        self.since = f64::NEG_INFINITY;
+    }
+
+    /// The maps of the booklet have changed places: where each of them is now, or None when it is gone. What was drawn
+    /// for it goes with it, to be seen until it is drawn again.
+    fn renumber(&mut self, to: impl Fn(usize) -> Option<usize>) {
+        let renumbered = |view: View| match view {
+            View::One(number) => to(number).map(View::One),
+            other => Some(other),
+        };
+        self.busy = None;
+        self.looking = self.looking.and_then(renumbered);
+        if self.looking.is_none() {
+            self.shot = Shot::empty(std::mem::take(&mut self.shot.outcome.sites));
+        }
+        self.kept = std::mem::take(&mut self.kept)
+            .into_iter()
+            .filter_map(|(view, shot)| renumbered(view).map(|view| (view, shot)))
+            .collect();
+    }
+
+    /// Another booklet: nothing of the last one is shown any more.
+    fn forget_booklet(&mut self) {
+        self.renumber(|_| None);
+        self.kept.retain(|(view, _)| *view != View::Whole);
+        if self.looking == Some(View::Whole) {
+            self.looking = None;
+            self.shot = Shot::empty(std::mem::take(&mut self.shot.outcome.sites));
+        }
+    }
+
     /// The picture matches the settings, and nothing is wrong with them.
     pub fn is_ready(&self) -> bool {
-        self.is_settled() && self.error.is_none() && self.outcome.drawing.is_some()
+        self.is_settled() && self.shot.error.is_none() && self.shot.outcome.drawing.is_some()
     }
 
     /// Nothing more will happen without the user.
     pub fn is_settled(&self) -> bool {
-        !self.busy && self.drawn.as_ref() == Some(&self.form)
+        self.place == Place::Start || (self.busy.is_none() && self.shot.job == self.job())
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
@@ -266,10 +536,18 @@ impl App {
         let dropped = ui.input(|input| input.raw.dropped_files.clone());
         self.add_dropped(ui.ctx(), dropped.iter().map(|file| file.path().to_owned()).collect());
 
-        let left = Panel::left("settings").resizable(false).exact_size(340.0);
-        left.frame(Frame::new().fill(Color32::WHITE)).show(ui, |ui| self.settings(ui));
-        let desk = Frame::new().fill(look::DESK).inner_margin(Margin::symmetric(12, 10));
-        CentralPanel::default().frame(desk).show(ui, |ui| self.right(ui));
+        match self.place {
+            Place::Start => self.show_start(ui),
+            Place::Map => {
+                let left = Panel::left("settings").resizable(false).exact_size(SETTINGS_WIDTH);
+                left.frame(Frame::new().fill(Color32::WHITE)).show(ui, |ui| self.settings(ui));
+            }
+            Place::Booklet(step) => self.show_assistant(ui, step),
+        }
+        if self.looking.is_some() && self.place != Place::Start {
+            let desk = Frame::new().fill(look::DESK).inner_margin(Margin::symmetric(12, 10));
+            CentralPanel::default().frame(desk).show(ui, |ui| self.right(ui));
+        }
         self.watch(ui);
 
         let title = self.say("Glide range map");
@@ -312,7 +590,7 @@ impl App {
 
     fn receive(&mut self, ctx: &Context, event: Event) {
         match event {
-            Event::Drawn(drawn) => self.receive_map(ctx, *drawn),
+            Event::Drawn(drawn) => self.receive_drawing(ctx, *drawn),
             Event::Added(Ok(added)) => self.receive_file(ctx, added),
             Event::Added(Err(error)) | Event::Saved(Err(error)) => self.notice = Some((error.message(), true)),
             Event::Areas(areas) => {
@@ -338,10 +616,10 @@ impl App {
             Event::Saved(Ok(message)) => self.notice = Some((message, false)),
             Event::Turned { pdf, opening, picture } => {
                 // The booklet can be another one by now.
-                if self.outcome.drawing.as_ref().is_some_and(|drawing| Arc::ptr_eq(&drawing.pdf, &pdf)) {
+                if self.shot.outcome.drawing.as_ref().is_some_and(|drawing| Arc::ptr_eq(&drawing.pdf, &pdf)) {
                     match picture {
                         Ok(picture) => {
-                            self.openings.insert(opening, Some(texture(ctx, "opening", picture)));
+                            self.shot.openings.insert(opening, Some(texture(ctx, "opening", picture)));
                         }
                         Err(error) => self.notice = Some((error.message(), true)),
                     }
@@ -367,12 +645,9 @@ impl App {
                 self.notice = Some((Message::plain("something went wrong with these files: please report it"), true));
                 self.placing = None;
                 self.downloading = None;
-                if self.busy {
+                if let Some(job) = self.busy.take() {
                     // Drawing the same again would only fail again.
-                    self.busy = false;
-                    self.drawn = Some(self.seen.clone());
-                    self.outcome.drawing = None;
-                    self.picture = None;
+                    self.shot = Shot { job: Some(job), ..Shot::empty(std::mem::take(&mut self.shot.outcome.sites)) };
                 }
             }
         }
@@ -422,7 +697,7 @@ impl App {
         for path in paths {
             let library = self.library.clone();
             // A PDF file is a chart, except where the checklists are.
-            let takes_checklists = self.form.booklet.is_on && self.open == Some(Section::Booklet);
+            let takes_checklists = self.place == Place::Booklet(Step::Extras);
             let role = Role::of(&path);
             let role = if takes_checklists && role == Some(Role::Chart) { Some(Role::Checklist) } else { role };
             if let Some(role) = role {
@@ -437,14 +712,18 @@ impl App {
 
     fn receive_file(&mut self, ctx: &Context, added: Added) {
         self.notice = None;
+        self.undo = None;
         // The same name may hold something else now.
-        self.drawn = None;
+        self.files_added += 1;
         match added {
             Added::Chart(chart) => {
                 self.placing = None;
                 self.use_chart(chart);
             }
             Added::Unknown { source, pages } => {
+                if self.place == Place::Start {
+                    self.go(ctx, Place::Map);
+                }
                 let placing = Placing::new(&source, *pages);
                 self.start(ctx, placing.load());
                 self.placing = Some(placing);
@@ -467,20 +746,27 @@ impl App {
             Added::Settings(form) => {
                 self.form = *form;
                 self.read_zones();
+                self.forget_booklet();
+                self.place = Place::Start;
+                let step = self.first_step();
+                self.go(ctx, if self.form.booklet.is_on { Place::Booklet(step) } else { Place::Map });
             }
         }
     }
 
     /// Draw on this chart from now on.
     fn use_chart(&mut self, chart: Chart) {
-        let chosen = self.outcome.sites.iter().find(|site| key(site) == self.form.centre_site);
-        let centre = self.form.centre_point.or(chosen.map(|site| [site.lon, site.lat]));
-        if centre.is_some_and(|[lon, lat]| !chart.sheet.shows(lon, lat)) {
-            self.form.centre_site.clear();
-            self.form.centre_point = None;
+        let sites = &self.shot.outcome.sites;
+        for map in std::iter::once(&mut self.form.map).chain(self.form.booklet.maps.iter_mut().map(|of| &mut of.map)) {
+            let chosen = sites.iter().find(|site| key(site) == map.centre_site);
+            let centre = map.centre_point.or(chosen.map(|site| [site.lon, site.lat]));
+            if centre.is_some_and(|[lon, lat]| !chart.sheet.shows(lon, lat)) {
+                map.centre_site.clear();
+                map.centre_point = None;
+            }
         }
         self.form.chart = chart.name;
-        self.drawn = None;
+        self.files_added += 1;
     }
 
     fn read_zones(&mut self) {
@@ -502,14 +788,22 @@ impl App {
 
     // The map
 
-    /// Draw the map again once changed settings have stood still for a moment.
+    /// Draw again once changed settings have stood still for a moment.
     fn watch(&mut self, ui: &Ui) {
+        let Some(job) = self.job() else { return };
         let now = ui.input(|input| input.time);
-        if self.form != self.seen {
-            self.wanted = self.changed_map().or(self.wanted);
-            (self.seen, self.since) = (self.form.clone(), now);
+        if self.seen.as_ref() != Some(&job) {
+            (self.seen, self.since) = (Some(job.clone()), now);
         }
-        if self.busy || self.drawn.as_ref() == Some(&self.seen) {
+        if self.busy.is_some() {
+            return;
+        }
+        if self.shot.job.as_ref() == Some(&job) {
+            if self.shot.error.is_none() && self.saved != self.form {
+                self.saved = self.form.clone();
+                // Only the next start would miss it.
+                let _ = self.library.write_last(&self.form);
+            }
             return;
         }
         let left = self.since + SETTLE_S - now;
@@ -517,17 +811,18 @@ impl App {
             ui.ctx().request_repaint_after_secs(left as f32);
             return;
         }
-        self.busy = true;
-        // Asked for again while it is drawn, as when a file is replaced, it is drawn once more.
-        self.drawn = Some(self.form.clone());
-        let (form, library, internet) = (self.form.clone(), self.library.clone(), Arc::clone(&self.internet));
-        let shown = self.wanted.take().or(self.opening().map(Shown::Opening)).unwrap_or(Shown::Map(0));
+        self.busy = Some(job.clone());
+        let (library, internet) = (self.library.clone(), Arc::clone(&self.internet));
+        let shown = match job.view {
+            View::One(number) => Shown::Map(number),
+            _ => self.wanted,
+        };
         self.start(ui.ctx(), move || {
             let today = jiff::ZonedDateTime::now().date();
-            let mut outcome = if form.booklet.is_on {
-                draw_booklet(&form, &library, today, &*internet, shown)
+            let mut outcome = if job.view == View::Sheet {
+                draw(&job.form, &library, today)
             } else {
-                draw(&form, &library, today)
+                draw_booklet(&job.form, &library, today, &*internet, shown)
             };
             // The window has its own copy on the graphics card, so the pixels are not kept twice.
             let drawing = outcome.as_mut().ok().and_then(|outcome| outcome.drawing.as_mut());
@@ -535,41 +830,22 @@ impl App {
                 let empty = Picture { width: 0, height: 0, rgba: Vec::new() };
                 image(&std::mem::replace(&mut drawing.picture, empty))
             });
-            if outcome.is_ok() {
-                // Only the next start would miss it.
-                let _ = library.write_last(&form);
-            }
-            Some(Event::Drawn(Box::new(Drawn { form, outcome, picture })))
+            Some(Event::Drawn(Box::new(Drawn { job, outcome, picture })))
         });
         // The spinner turns.
         ui.ctx().request_repaint();
     }
 
-    /// The map of the booklet that was just changed, to show it.
-    fn changed_map(&self) -> Option<Shown> {
-        let (now, before) = (&self.form, &self.seen);
-        if now.booklet.second != before.booklet.second {
-            return Some(Shown::Map(usize::from(now.booklet.second.is_there)));
-        }
-        let of_first = |form: &Form| (form.booklet.is_on, form.booklet.page, form.booklet.pages, form.scale.to_bits());
-        (of_first(now) != of_first(before)).then_some(Shown::Map(0))
-    }
-
-    /// Of the booklet, the pages that are shown.
-    fn opening(&self) -> Option<usize> {
-        self.outcome.drawing.as_ref()?.booklet.as_ref().map(|booklet| booklet.opening)
-    }
-
     /// Show other pages of the booklet.
-    fn turn_to(&mut self, ctx: &Context, opening: usize) {
-        let Some(drawing) = &mut self.outcome.drawing else { return };
+    fn show_opening(&mut self, ctx: &Context, opening: usize) {
+        let Some(drawing) = &mut self.shot.outcome.drawing else { return };
         let Some(booklet) = &mut drawing.booklet else { return };
         booklet.opening = opening;
         self.zoom = 1.0;
-        if self.openings.contains_key(&opening) {
+        if self.shot.openings.contains_key(&opening) {
             return;
         }
-        self.openings.insert(opening, None);
+        self.shot.openings.insert(opening, None);
         let (booklet, pdf) = (booklet.clone(), Arc::clone(&drawing.pdf));
         self.start(ctx, move || {
             let picture = booklet.picture(&pdf, opening).map(|picture| image(&picture));
@@ -577,24 +853,18 @@ impl App {
         });
     }
 
-    fn receive_map(&mut self, ctx: &Context, drawn: Drawn) {
-        self.busy = false;
-        match drawn.outcome {
-            Ok(outcome) => {
-                self.outcome = outcome;
-                self.error = None;
-                self.picture = drawn.picture.map(|picture| texture(ctx, "map", picture));
-                self.openings = self.opening().map(|opening| (opening, self.picture.clone())).into_iter().collect();
-            }
-            Err(error) => self.error = Some(error.message()),
+    fn receive_drawing(&mut self, ctx: &Context, drawn: Drawn) {
+        if self.busy.as_ref() == Some(&drawn.job) {
+            self.busy = None;
         }
-        // None when a file was replaced meanwhile.
-        self.drawn = self.drawn.take().map(|_| drawn.form);
-    }
-
-    fn centre_on(&mut self, site: &LandingSite) {
-        self.form.centre_site = key(site);
-        self.form.centre_point = None;
+        if self.looking == Some(drawn.job.view) {
+            self.shot.update(ctx, drawn);
+            // The user may have turned the pages meanwhile.
+            self.turn_to_wanted(ctx);
+        } else if let Some((_, shot)) = self.kept.iter_mut().find(|(view, _)| *view == drawn.job.view) {
+            // The user went on before it was done. It is there when they come back.
+            shot.update(ctx, drawn);
+        }
     }
 
     fn right(&mut self, ui: &mut Ui) {
@@ -609,47 +879,59 @@ impl App {
     fn notices(&mut self, ui: &mut Ui) {
         let Some((message, is_problem)) = &self.notice else { return };
         let (text, colour) = (self.tell(message), if *is_problem { look::RED } else { look::GREEN });
-        let close = self.say("Close");
+        let (close, undo) = (self.say("Close"), self.say("Undo"));
         card(ui, |ui| {
             ui.horizontal_top(|ui| {
                 let text = RichText::new(text).font(look::bold(14.0)).color(colour);
-                let width = ui.available_width() - 40.0;
+                let width = ui.available_width() - if self.undo.is_some() { 120.0 } else { 40.0 };
                 ui.allocate_ui(vec2(width, 0.0), |ui| {
                     ui.set_width(width);
                     ui.add(egui::Label::new(text).wrap());
                 });
                 if cross(ui, &close) {
-                    self.notice = None;
+                    (self.notice, self.undo) = (None, None);
+                }
+                if self.undo.is_some() && link(ui, &undo, &undo) {
+                    self.take_back(ui.ctx());
                 }
             });
         });
     }
 
     fn save_pdf(&self, ctx: &Context) {
-        if let Some(drawing) = &self.outcome.drawing {
+        if let Some(drawing) = &self.shot.outcome.drawing {
             self.save(ctx, file_name_for(&drawing.centre.name, &self.form), Arc::clone(&drawing.pdf));
         }
     }
 
     fn show_map(&mut self, ui: &mut Ui) {
         ui.allocate_ui_with_layout(vec2(ui.available_width(), 36.0), Layout::left_to_right(Align::Center), |ui| {
-            if self.error.is_none() {
+            if self.shot.error.is_none() {
                 self.warnings(ui);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| self.state(ui));
         });
-        if let Some(error) = &self.error {
+        if let Some(error) = &self.shot.error {
             let text = RichText::new(self.tell(error)).font(look::bold(15.0)).color(look::RED);
             // A map that no longer matches the settings must not look current.
-            card(ui, |ui| ui.label(text));
+            let again = self.say("Try again");
+            // Another setting starts it by itself, but not a site that answers again.
+            if card(ui, |ui| {
+                ui.label(text);
+                ui.button(again).clicked()
+            }) {
+                self.shot.job = None;
+            }
             return;
         }
-        if let Some(booklet) = self.outcome.drawing.as_ref().and_then(|drawing| drawing.booklet.clone()) {
+        if let Some(booklet) = self.shot.outcome.drawing.as_ref().and_then(|drawing| drawing.booklet.clone()) {
             self.show_booklet(ui, &booklet);
             return;
         }
-        let (Some(picture), Some(drawing)) = (&self.picture, &self.outcome.drawing) else {
-            if !self.busy {
+        let (Some(picture), Some(drawing)) = (&self.shot.picture, &self.shot.outcome.drawing) else {
+            if self.busy.is_some() {
+                ui.centered_and_justified(|ui| ui.add(Spinner::new().size(32.0).color(look::ACCENT)));
+            } else if self.is_settled() {
                 let text = self.say("Add a chart and a site file to see the map.");
                 ui.centered_and_justified(|ui| ui.label(RichText::new(text).size(16.0).color(look::SOFT)));
             }
@@ -657,16 +939,41 @@ impl App {
         };
         let name = self.say("Map");
         let names = self.zoom_names();
-        let view = Zoomed { name: &name, picture, zoom: &mut self.zoom };
+        let view = Zoomed { name: &name, picture, zoom: &mut self.zoom, is_clickable: true };
         let clicked = view.show(ui, names.each_ref().map(String::as_str), |_, _| ());
         if let Some((lon, lat)) = clicked.and_then(|(x, y)| drawing.point_at(x, y)) {
-            self.form.centre_site.clear();
-            self.form.centre_point = Some([lon, lat]);
+            self.form.map.centre_site.clear();
+            self.form.map.centre_point = Some([lon, lat]);
         }
     }
 
     /// Two pages at a time, as in the printed booklet.
     fn show_booklet(&mut self, ui: &mut Ui, booklet: &OpenBooklet) {
+        let is_whole = self.looking == Some(View::Whole);
+        if is_whole {
+            self.turning(ui, booklet);
+        } else {
+            let hint = self.say("As in the booklet. The numbers of the VAC charts are added at the end.");
+            ui.label(RichText::new(hint).color(look::SOFT));
+        }
+        let opening = self.shot.opening().unwrap_or(booklet.opening);
+        let Some(Some(picture)) = self.shot.openings.get(&opening) else {
+            ui.centered_and_justified(|ui| ui.add(Spinner::new().size(32.0).color(look::ACCENT)));
+            return;
+        };
+        let name = self.say(if booklet.has_map_at(opening) { "Map" } else { "Pages of the booklet" });
+        let zoom_names = self.zoom_names();
+        // The maps are only changed in their own step, where their settings are in sight.
+        let is_clickable = self.booklet_map().is_some();
+        let view = Zoomed { name: &name, picture, zoom: &mut self.zoom, is_clickable };
+        let clicked = view.show(ui, zoom_names.each_ref().map(String::as_str), |_, _| ());
+        if let Some((number, point)) = clicked.and_then(|pixel| booklet.point_at(opening, pixel)) {
+            self.move_map_to(&booklet.maps[number].layout, point);
+        }
+    }
+
+    /// Which pages are shown, and the way to the others.
+    fn turning(&mut self, ui: &mut Ui, booklet: &OpenBooklet) {
         let (opening, last) = (booklet.opening, booklet.openings() - 1);
         let pages = booklet.pages_at(opening);
         let total = booklet.pages.len();
@@ -698,32 +1005,19 @@ impl App {
         if wanted != opening {
             self.turn_to(ui.ctx(), wanted);
         }
-        let Some(Some(picture)) = self.openings.get(&opening) else {
-            ui.centered_and_justified(|ui| ui.add(Spinner::new().size(32.0).color(look::ACCENT)));
-            return;
-        };
-        let name = self.say(if booklet.has_map_at(opening) { "Map" } else { "Pages of the booklet" });
-        let zoom_names = self.zoom_names();
-        let view = Zoomed { name: &name, picture, zoom: &mut self.zoom };
-        let clicked = view.show(ui, zoom_names.each_ref().map(String::as_str), |_, _| ());
-        if let Some((number, point)) = clicked.and_then(|pixel| booklet.point_at(opening, pixel)) {
-            self.centre_map_at(number, &booklet.maps[number].layout, point);
-        }
     }
 
-    /// Centre a map of the booklet on a point of its page. The second one stays beside the first one's centre.
-    fn centre_map_at(&mut self, number: usize, map: &render::Layout, point: (f64, f64)) {
-        if number == 0 {
-            let (lon, lat) = map.to_geographic(point.0, point.1);
-            self.form.centre_site.clear();
-            self.form.centre_point = Some([lon, lat]);
-        } else if let Some(drawing) = &self.outcome.drawing {
-            let centre = map.to_plane(map.from_geographic(drawing.centre.lon, drawing.centre.lat));
-            let point = map.to_plane(point);
+    /// Move the map in the middle of the settings so that this point of its page is in its middle. It keeps the name of
+    /// its site.
+    fn move_map_to(&mut self, map: &render::Layout, point: (f64, f64)) {
+        let Some(drawing) = &self.shot.outcome.drawing else { return };
+        let centre = map.to_plane(map.from_geographic(drawing.centre.lon, drawing.centre.lat));
+        let point = map.to_plane(point);
+        if let Some(of) = self.booklet_map_mut() {
             // Whole kilometres are easier to read, and as good as a click. Without -0.
             let whole = |km: f64| Some(km.round() + 0.0);
-            self.form.booklet.second.east_km = whole(point.0 - centre.0);
-            self.form.booklet.second.north_km = whole(point.1 - centre.1);
+            of.east_km = whole(point.0 - centre.0);
+            of.north_km = whole(point.1 - centre.1);
         }
     }
 
@@ -731,7 +1025,8 @@ impl App {
         match page {
             Page::Map(number) => {
                 let scale = in_thousands(booklet.maps[*number].layout.scale());
-                self.say_with("Map at 1:{scale}", "scale", scale)
+                let values = vec![("number", (number + 1).into()), ("scale", scale.into())];
+                self.tell(&Message::new("Map {number} at 1:{scale}", values))
             }
             Page::Explanations => self.say("Explanations and contents"),
             Page::Blank => self.say("Blank page"),
@@ -746,11 +1041,12 @@ impl App {
     /// Whether the picture shows the settings as they are now.
     fn state(&self, ui: &mut Ui) {
         if !self.is_settled() {
-            let doing = if self.form.booklet.is_on { "Making the booklet…" } else { "Drawing the map…" };
+            let is_whole = self.looking == Some(View::Whole);
+            let doing = if is_whole { "Making the booklet…" } else { "Drawing the map…" };
             ui.label(RichText::new(self.say(doing)).color(look::INK));
             ui.add(Spinner::new().size(18.0).color(look::ACCENT));
         } else if self.is_ready() {
-            let done = if self.form.booklet.is_on { "Booklet up to date" } else { "Map up to date" };
+            let done = if self.looking == Some(View::Whole) { "Booklet up to date" } else { "Map up to date" };
             ui.label(RichText::new(self.say(done)).color(look::GREEN));
             let (rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), egui::Sense::hover());
             Icon::Done.paint(ui.painter(), rect, look::GREEN);
@@ -760,7 +1056,7 @@ impl App {
     /// Many sites can have a remark, so they are one click away instead of above the map.
     fn warnings(&self, ui: &mut Ui) {
         let (without, others): (Vec<&Message>, Vec<&Message>) =
-            self.outcome.warnings.iter().partition(|warning| says_no_circles(warning));
+            self.shot.outcome.warnings.iter().partition(|warning| says_no_circles(warning));
         let name = match (without.len(), others.len()) {
             (0, 0) => return,
             (0, count) => self.say_with("Remarks: {count}", "count", count),
@@ -828,7 +1124,7 @@ fn file_name_for(centre: &str, form: &Form) -> String {
         }
         return format!("{start}_{page}.pdf");
     }
-    format!("{start}_{}_{}.pdf", form.paper.code().to_uppercase(), form.scale)
+    format!("{start}_{}_{}.pdf", form.paper.code().to_uppercase(), form.map.scale)
 }
 
 fn image(picture: &Picture) -> ColorImage {

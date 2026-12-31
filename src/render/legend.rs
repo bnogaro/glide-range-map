@@ -9,6 +9,7 @@ use crate::fonts::Font;
 use crate::glide::GlideSettings;
 use crate::messages::{Value, fill, short};
 use crate::sites::LandingSite;
+use crate::texts::Texts;
 
 const TITLE_SIZE: f64 = 11.0;
 const SIZE: f64 = 8.0;
@@ -53,10 +54,10 @@ struct Paragraph {
 }
 
 impl Legend {
-    pub fn new(sheet: &ChartSheet, sites: &[LandingSite], settings: &GlideSettings, page: &PageSettings) -> Self {
+    pub fn new(sheet: &ChartSheet, sites: &[&LandingSite], settings: &GlideSettings, page: &PageSettings) -> Self {
         let width = page.legend_width();
         let title_room = width - bar_km(page.scale, LONGEST_BAR) * kilometre(page.scale) - GAP;
-        let paragraphs: Vec<Paragraph> = explanations(sheet, sites, (settings, page), &[])
+        let paragraphs: Vec<Paragraph> = explanations(sheet, sites, &[(settings, page)])
             .into_iter()
             .map(|(font, text)| Paragraph::fitted(font, &text, width))
             .collect();
@@ -218,22 +219,86 @@ impl Entry {
 /// How one of the maps of a booklet is drawn.
 pub type Drawing<'a> = (&'a GlideSettings, &'a PageSettings);
 
-/// The instructions of the page with all the explanations of a map, and of the others in its booklet.
-pub fn draw_back(
-    sheet: &ChartSheet,
-    sites: &[LandingSite],
-    (settings, page): Drawing<'_>,
-    others: &[Drawing<'_>],
-    contents: &Contents,
-) -> Vec<u8> {
+/// What the explanations call each of these maps: its scale, or its number when another one has that scale too.
+struct Names {
+    texts: &'static Texts,
+    /// In the order of the maps.
+    called: Vec<String>,
+    are_scales: bool,
+}
+
+impl Names {
+    fn new(maps: &[Drawing<'_>], texts: &'static Texts) -> Self {
+        let are_scales = has_scales_apart(maps.iter().map(|(_, page)| page.scale));
+        let name = |(n, (_, page)): (usize, &Drawing<'_>)| {
+            if are_scales { format!("1:{}", in_thousands(page.scale)) } else { (n + 1).to_string() }
+        };
+        Self { texts, called: maps.iter().enumerate().map(name).collect(), are_scales }
+    }
+
+    /// Each text once, with the maps that it is about when it is not about all of them.
+    fn grouped<T: PartialEq>(&self, texts: Vec<Option<T>>) -> Vec<(T, Option<Vec<&str>>)> {
+        let mut groups: Vec<(T, Option<Vec<&str>>)> = Vec::new();
+        for (text, name) in texts.into_iter().zip(&self.called) {
+            let Some(text) = text else { continue };
+            match groups.iter_mut().find(|(known, _)| *known == text) {
+                Some((_, Some(names))) => names.push(name),
+                _ => groups.push((text, Some(vec![name]))),
+            }
+        }
+        if let [(_, names)] = &mut groups[..]
+            && names.as_ref().is_some_and(|names| names.len() == self.called.len())
+        {
+            *names = None;
+        }
+        groups
+    }
+
+    /// With the maps in front.
+    fn before(&self, text: String, names: Option<Vec<&str>>) -> String {
+        let Some(names) = names else { return text };
+        let template = match (names.len(), self.are_scales) {
+            (1, true) => self.texts.of_scale,
+            (1, false) => self.texts.of_map,
+            _ => self.texts.of_maps,
+        };
+        fill(template, &[("names", names.join(", ").into()), ("text", text.into())])
+    }
+
+    /// With the maps behind.
+    fn after(&self, text: String, names: Option<Vec<&str>>) -> String {
+        let Some(names) = names else { return text };
+        let name = |name: &&str| {
+            if self.are_scales {
+                (*name).to_owned()
+            } else {
+                fill(self.texts.map_number, &[("number", (*name).into())])
+            }
+        };
+        format!("{text} ({})", names.iter().map(name).collect::<Vec<_>>().join(", "))
+    }
+}
+
+/// Whether a scale is enough to know which of the maps of a booklet is meant.
+pub fn has_scales_apart(scales: impl Iterator<Item = f64>) -> bool {
+    let mut scales: Vec<f64> = scales.collect();
+    scales.sort_by(f64::total_cmp);
+    scales.windows(2).all(|pair| pair[0] < pair[1])
+}
+
+/// The instructions of the page with all the explanations of these maps.
+pub fn draw_back(sheet: &ChartSheet, sites: &[&LandingSite], maps: &[Drawing<'_>], contents: &Contents) -> Vec<u8> {
+    let Some(&(_, page)) = maps.first() else { return Vec::new() };
     let page_size = page.back_size();
     let margin = page.text_margin();
     let (width, height) = (page_size.0 - 2.0 * margin, page_size.1 - 2.0 * margin);
-    let title = title(page);
+    let is_about_one_place = maps.iter().all(|(_, other)| other.centre.name == page.centre.name);
+    let title = if is_about_one_place { title(page) } else { page.language.texts().title.to_owned() };
     let title_size = TITLE_SIZE.min(TITLE_SIZE * width / Font::Bold.width(&title, TITLE_SIZE));
-    let mut texts = explanations(sheet, sites, (settings, page), others);
+    let mut texts = explanations(sheet, sites, maps);
     // Right before what is said about these lines.
-    let lines = line_titles((settings, page), others);
+    let lines = line_titles(maps);
+    let sample = maps.iter().find(|(_, page)| page.draws_lines());
     let sample_after = lines.len();
     texts.splice(1..1, lines.into_iter().map(|title| (Font::Bold, title)));
     texts.extend(contents.note.iter().map(|note| (Font::Bold, note.clone())));
@@ -271,7 +336,7 @@ pub fn draw_back(
             y -= LINE * size;
             canvas.text(margin, y, *font, size, line);
         }
-        if let Some(last) = lines.last().filter(|_| n > 0 && n == sample_after) {
+        if let (Some(last), Some((settings, page))) = (lines.last().filter(|_| n > 0 && n == sample_after), sample) {
             // Alone on its row, it goes a little lower: the long bars are higher than letters.
             let (after, up) = if last.is_empty() { (0.0, 0.0) } else { (font.width(last, size) + GAP, 0.35) };
             Ruler::new(page.scale, settings).draw_sample(&mut canvas, margin + after, y + up * size);
@@ -294,17 +359,14 @@ pub fn draw_back(
 }
 
 /// What the bars of the lines between sites mean, for each map where they mean something else.
-fn line_titles((settings, page): Drawing<'_>, others: &[Drawing<'_>]) -> Vec<String> {
-    if !page.draws_lines() {
-        return Vec::new();
-    }
-    let title = |(settings, page): &Drawing<'_>| line_title(settings, page, Ruler::new(page.scale, settings));
-    let first = title(&(settings, page));
-    if others.iter().all(|other| title(other) == first) {
-        return vec![first];
-    }
-    let of_map = |map: &Drawing<'_>| format!("{} (1:{})", title(map), in_thousands(map.1.scale));
-    std::iter::once(&(settings, page)).chain(others).map(of_map).collect()
+fn line_titles(maps: &[Drawing<'_>]) -> Vec<String> {
+    let Some((_, page)) = maps.first() else { return Vec::new() };
+    let names = Names::new(maps, page.language.texts());
+    let title = |(settings, page): &Drawing<'_>| {
+        page.draws_lines().then(|| line_title(settings, page, Ruler::new(page.scale, settings)))
+    };
+    let titles = names.grouped(maps.iter().map(title).collect());
+    titles.into_iter().map(|(title, of)| names.after(title, of)).collect()
 }
 
 fn warning(page: &PageSettings) -> &'static str {
@@ -318,51 +380,52 @@ fn warning(page: &PageSettings) -> &'static str {
     }
 }
 
-fn explanations(
-    sheet: &ChartSheet,
-    sites: &[LandingSite],
-    (settings, page): Drawing<'_>,
-    others: &[Drawing<'_>],
-) -> Vec<(Font, String)> {
-    let texts = page.language.texts();
-    let (ground, airspace) = (page.ground.as_ref(), page.airspace());
-    let detours = page.has_detours().then_some(&texts.detours);
+/// All that must be known to read these maps, once for those that need the same words.
+fn explanations(sheet: &ChartSheet, sites: &[&LandingSite], maps: &[Drawing<'_>]) -> Vec<(Font, String)> {
+    let Some((_, first)) = maps.first() else { return Vec::new() };
+    let texts = first.language.texts();
+    let names = Names::new(maps, texts);
+    // A list of what is said of each map, or not said of it.
+    let each = |say: &dyn Fn(&Drawing<'_>) -> Option<String>| {
+        let said = names.grouped(maps.iter().map(say).collect());
+        said.into_iter().map(|(text, of)| (of.is_none(), names.before(text, of))).collect::<Vec<_>>()
+    };
+    let detours = |page: &PageSettings| page.has_detours().then_some(&texts.detours);
 
-    let radii_of = |settings: &GlideSettings| {
-        let radii: Vec<String> = settings.radii_km().iter().map(|&radius| short(radius)).collect();
-        format!("{} km", radii.join(", "))
-    };
-    let radii = if others.iter().all(|(other, _)| other.radii_km() == settings.radii_km()) {
-        radii_of(settings)
-    } else {
-        let of_map =
-            |(settings, page): &Drawing<'_>| format!("{} (1:{})", radii_of(settings), in_thousands(page.scale));
-        std::iter::once(&(settings, page)).chain(others).map(of_map).collect::<Vec<_>>().join(" / ")
-    };
-    let margin = fill(
-        detours.map_or(texts.margin, |detours| detours.margin),
-        &[("margin", settings.margin_m().into()), ("radii", radii.into())],
-    );
-    let mut reading = vec![margin.as_str(), detours.map_or(texts.between, |detours| detours.between)];
+    let mut reading = margins(maps, &names);
+    reading.extend(each(&|(_, page)| Some(detours(page).map_or(texts.between, |detours| detours.between).to_owned())));
     // Ground can be left outside the last circle that shows, and its altitude is too low there.
-    if !page.overlap && !page.writes_whole_area() {
-        reading.push(detours.map_or(texts.beyond, |detours| detours.beyond));
+    reading.extend(each(&|(_, page)| {
+        let is_cut = !page.overlap && !page.writes_whole_area();
+        is_cut.then(|| detours(page).map_or(texts.beyond, |detours| detours.beyond).to_owned())
+    }));
+    reading.extend(each(&|(_, page)| page.off_map.then(|| texts.off_map.to_owned())));
+    // What is only about some maps stands apart, or the sentences after it would seem to be about them too.
+    let (of_all, of_some): (Vec<_>, Vec<_>) = reading.into_iter().partition(|(is_of_all, _)| *is_of_all);
+    let of_all: Vec<String> = of_all.into_iter().map(|(_, text)| text).collect();
+    let mut rows = Vec::new();
+    if !of_all.is_empty() {
+        rows.push((Font::Regular, of_all.join(" ")));
     }
-    if page.off_map {
-        reading.push(texts.off_map);
-    }
-    let mut rows = vec![(Font::Regular, reading.join(" "))];
-    if page.draws_lines() {
-        rows.push((Font::Regular, texts.switch.to_owned()));
-    }
-    if let Some(ground) = ground {
-        let values = [("clearance", ground.clearance_m.into()), ("file", ground.name().into())];
-        rows.push((Font::Regular, fill(detours.map_or(texts.ground, |detours| detours.ground), &values)));
-    }
-    if let Some(airspace) = airspace {
-        rows.push((Font::Regular, airspace_text(airspace, detours.map_or(texts.airspace, |detours| detours.airspace))));
-    }
-    rows.push((Font::Bold, warning(page).to_owned()));
+    let mut add = |font, said: Vec<(bool, String)>| rows.extend(said.into_iter().map(|(_, text)| (font, text)));
+    add(Font::Regular, of_some);
+    add(Font::Regular, each(&|(_, page)| page.draws_lines().then(|| texts.switch.to_owned())));
+    add(
+        Font::Regular,
+        each(&|(_, page)| {
+            let ground = page.ground.as_ref()?;
+            let values = [("clearance", ground.clearance_m.into()), ("file", ground.name().into())];
+            Some(fill(detours(page).map_or(texts.ground, |detours| detours.ground), &values))
+        }),
+    );
+    add(
+        Font::Regular,
+        each(&|(_, page)| {
+            let text = detours(page).map_or(texts.airspace, |detours| detours.airspace);
+            page.airspace().map(|airspace| airspace_text(airspace, text))
+        }),
+    );
+    add(Font::Bold, each(&|(_, page)| Some(warning(page).to_owned())));
     let mut values = vec![("title", Value::from(sheet.title.as_str())), ("credit", sheet.credit.as_str().into())];
     let chart = sheet.valid_from.map_or(texts.placed, |date| {
         values.push(("date", date.into()));
@@ -373,9 +436,34 @@ fn explanations(
         sites.iter().map(|site| site.source.as_str()).filter(|name| !name.is_empty()).collect();
     sources.sort_unstable();
     sources.dedup();
-    let values = [("sources", sources.join(", ").into()), ("date", page.created.into())];
+    let values = [("sources", sources.join(", ").into()), ("date", first.created.into())];
     rows.push((Font::Regular, fill(texts.sites, &values)));
     rows
+}
+
+/// The margin above the field and the circles, and whether it is about all maps. Maps that differ only by their circles
+/// share one sentence.
+fn margins(maps: &[Drawing<'_>], names: &Names) -> Vec<(bool, String)> {
+    let radii_of = |settings: &GlideSettings| {
+        let radii: Vec<String> = settings.radii_km().iter().map(|&radius| short(radius)).collect();
+        format!("{} km", radii.join(", "))
+    };
+    let margin = |(settings, page): &Drawing<'_>, radii: String| {
+        let texts = page.language.texts();
+        let text = if page.has_detours() { texts.detours.margin } else { texts.margin };
+        fill(text, &[("margin", settings.margin_m().into()), ("radii", radii.into())])
+    };
+    let Some(first) = maps.first() else { return Vec::new() };
+    let is_like_first = |(settings, page): &Drawing<'_>| {
+        settings.margin_m() == first.0.margin_m() && page.has_detours() == first.1.has_detours()
+    };
+    if maps.iter().all(is_like_first) {
+        let radii = names.grouped(maps.iter().map(|(settings, _)| Some(radii_of(settings))).collect());
+        let radii: Vec<String> = radii.into_iter().map(|(radii, of)| names.after(radii, of)).collect();
+        return vec![(true, margin(first, radii.join(" / ")))];
+    }
+    let said = names.grouped(maps.iter().map(|map| Some(margin(map, radii_of(map.0)))).collect());
+    said.into_iter().map(|(text, of)| (of.is_none(), names.before(text, of))).collect()
 }
 
 fn airspace_text(airspace: &Airspace, text: &str) -> String {
@@ -428,6 +516,7 @@ mod tests {
     use super::*;
     use crate::glide::Unit;
     use crate::sites::SiteKind;
+    use crate::texts::Language;
 
     fn settings() -> GlideSettings {
         GlideSettings::new(&[5.0, 10.0, 20.0], &[10.0, 20.0, 30.0], 300.0, Unit::Feet).unwrap()
@@ -474,13 +563,59 @@ mod tests {
                 source: format!("sites number {number}.cup"),
             };
             let sites: Vec<LandingSite> = (0..count).map(site).collect();
-            let back = String::from_utf8(draw_back(&sheet(), &sites, (&settings(), &page), &[], &Contents::default()))
-                .unwrap();
+            let back = String::from_utf8(draw_back(
+                &sheet(),
+                &sites.iter().collect::<Vec<_>>(),
+                &[(&settings(), &page)],
+                &Contents::default(),
+            ))
+            .unwrap();
             assert!((0..count).all(|number| back.contains(&format!("{number}.cup"))));
             let heights = back.lines().filter_map(|line| line.split_once(" Td")?.0.rsplit(' ').next()?.parse().ok());
             heights.fold(f64::INFINITY, f64::min)
         };
         assert!(lowest(1) >= page.paper.margin() && lowest(300) >= page.paper.margin());
+    }
+
+    #[test]
+    fn what_differs_between_maps_says_which_ones_it_is_about() {
+        let with_margin = |margin| GlideSettings::new(&[5.0, 10.0], &[10.0], margin, Unit::Metres).unwrap();
+        let (low, high) = (with_margin(300.0), with_margin(500.0));
+        let page = PageSettings {
+            language: Language::French,
+            paper: Paper::A5,
+            overlap: false,
+            middle_lines: false,
+            ..page()
+        };
+        let texts_of = |maps: &[Drawing<'_>]| -> Vec<String> {
+            explanations(&sheet(), &[], maps).into_iter().map(|(_, text)| text).collect()
+        };
+        let alone = texts_of(&[(&low, &page)]);
+        // Several maps that need the same words have them once.
+        assert_eq!(texts_of(&[(&low, &page), (&low, &page), (&low, &page)]), alone);
+
+        let off_map = PageSettings { off_map: true, ..page.clone() };
+        let larger = PageSettings { scale: 2.0 * page.scale, ..page.clone() };
+        for (last, [one, two]) in [
+            // The scale is not enough to know which map is meant.
+            (&off_map, ["Cartes 1, 3 : Marge de 300 m", "Carte 2 : Marge de 500 m"]),
+            (&larger, ["Marge de 300 m", "Marge de 500 m"]),
+        ] {
+            let maps = [(&low, &page), (&high, last), (&low, &page)];
+            let maps = if last.off_map { &maps[..] } else { &maps[..2] };
+            let texts = texts_of(maps);
+            // Each apart from what is about all maps.
+            assert!(texts[0].starts_with("Entre deux cercles") && !texts[0].contains("Marge"), "{texts:?}");
+            for text in [one, two] {
+                assert_eq!(texts.iter().filter(|line| line.contains(text)).count(), 1, "{text}: {texts:?}");
+            }
+            assert_eq!(texts.iter().any(|line| line.starts_with("Carte 2 : Flèche")), last.off_map);
+            assert_eq!(
+                texts.iter().filter(|line| line.starts_with("Carte au 1:")).count(),
+                if last.off_map { 0 } else { 2 }
+            );
+        }
     }
 
     #[test]

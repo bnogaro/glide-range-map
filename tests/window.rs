@@ -14,7 +14,7 @@ use eframe::egui::{self, DroppedFile, Event, Key, Modifiers, PointerButton, Pos2
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use glide_range_map::booklet::Vac;
-use glide_range_map::form::{BookletForm, Form};
+use glide_range_map::form::{BookletForm, BookletMap, Form, MapForm};
 use glide_range_map::geo::Projection;
 use glide_range_map::internet::Internet;
 use glide_range_map::library::Library;
@@ -93,14 +93,26 @@ fn centred() -> Form {
         language: Language::English,
         chart: "blank.pdf".to_owned(),
         site_files: vec!["made-up.cup".to_owned()],
-        centre_site: "Montagne Noire (43.4064, 1.9892)".to_owned(),
+        map: MapForm { centre_site: "Montagne Noire (43.4064, 1.9892)".to_owned(), ..MapForm::default() },
         ..Form::default()
     }
 }
 
 impl Window {
-    /// Opened with the made-up files kept, and these settings from last time.
+    /// The settings of a simple map, or the first step of a booklet, with these settings from last time.
     fn new(form: &Form) -> Self {
+        let mut window = Self::started(form);
+        window.click(match (form.booklet.is_on, form.language) {
+            (true, Language::French) => "Livret de vol",
+            (true, Language::English) => "Flight booklet",
+            (false, Language::French) => "Carte simple",
+            (false, Language::English) => "Simple map",
+        });
+        window
+    }
+
+    /// Opened with the made-up files kept, and these settings from last time.
+    fn started(form: &Form) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let library = Library::new(folder.path().join("data"));
         std::fs::create_dir_all(folder.path().join("data/files")).unwrap();
@@ -118,7 +130,9 @@ impl Window {
             .with_size([1400.0, 1700.0])
             .with_context_setup(|ctx| ctx.run_ui(card, |_| ()).textures_delta.clear())
             .build_ui_state(|ui, app: &mut App| app.show(ui), app);
-        Self { harness, answers, folder }
+        let mut window = Self { harness, answers, folder };
+        window.harness.run_steps(3);
+        window
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -244,7 +258,7 @@ fn the_last_settings_are_drawn_again_at_the_next_start() {
     window.fill("Margin above the field (m)", "350");
     window.wait_for_map();
     let kept = Library::new(window.path("data")).read_last().unwrap();
-    assert_eq!((kept.margin_m, &kept), (Some(350.0), window.form()));
+    assert_eq!((kept.map.margin_m, &kept), (Some(350.0), window.form()));
 }
 
 #[test]
@@ -253,8 +267,8 @@ fn a_click_on_the_map_centres_it_there() {
     window.wait_for_map();
     let view = window.view();
     window.click_at(view.min + view.size() * egui::vec2(0.75, 0.25));
-    let [lon, lat] = window.form().centre_point.unwrap();
-    assert_eq!(window.form().centre_site, "");
+    let [lon, lat] = window.form().map.centre_point.unwrap();
+    assert_eq!(window.form().map.centre_site, "");
     // An A3 sheet is 105 km wide at 1:250 000: the click is a quarter of it to the east, and north of the middle.
     assert!((lon - 1.989 - 26.25 / 80.9).abs() < 0.02 && (lat - 43.56).abs() < 0.06, "{lon} {lat}");
     window.wait_for_map();
@@ -262,7 +276,7 @@ fn a_click_on_the_map_centres_it_there() {
 
     window.choose("Centre on a site", "vallee");
     assert_eq!(
-        (window.form().centre_site.as_str(), window.form().centre_point),
+        (window.form().map.centre_site.as_str(), window.form().map.centre_point),
         ("Vallée Est (43.3050, 2.2967)", None)
     );
 }
@@ -279,7 +293,7 @@ fn a_wrong_setting_hides_the_map_until_it_is_corrected() {
     assert!(window.harness.query_by_role_and_label(Widget::Image, "Map").is_none());
     window.fill("Glide ratio 1", "12,5");
     window.wait_for_map();
-    assert_eq!(window.form().glide_ratios, [Some(12.5), None, None]);
+    assert_eq!(window.form().map.glide_ratios, [Some(12.5), None, None]);
     assert!(window.harness.state().is_ready());
 }
 
@@ -292,24 +306,24 @@ fn the_middle_lines_can_be_for_another_glide_ratio() {
     assert!(!window.has(title));
     window.click("Separate");
     assert!(window.has(title));
-    assert_eq!(window.form().line_ratio(), Some(10.0));
+    assert_eq!(window.form().map.line_ratio(), Some(10.0));
     window.click("20");
     window.wait_for_map();
     assert!(window.harness.state().is_ready());
-    assert_eq!(window.form().line_ratio(), Some(20.0));
+    assert_eq!(window.form().map.line_ratio(), Some(20.0));
     // Without the lines, it still decides where the circles stop.
     window.click("Middle lines");
-    assert!(!window.form().middle_lines && !window.has(title) && window.has("Glide ratio where the circles stop"));
+    assert!(!window.form().map.middle_lines && !window.has(title) && window.has("Glide ratio where the circles stop"));
     window.wait_for_map();
     assert!(window.harness.state().is_ready());
     window.click("Middle lines");
     // The choice follows its field.
     window.fill("Glide ratio 2", "25");
-    assert_eq!(window.form().line_ratio(), Some(25.0));
+    assert_eq!(window.form().map.line_ratio(), Some(25.0));
     // One glide ratio leaves no choice.
     window.fill("Glide ratio 2", "");
     assert!(!window.has(title));
-    assert_eq!(window.form().line_ratio(), Some(10.0));
+    assert_eq!(window.form().map.line_ratio(), Some(10.0));
 }
 
 #[test]
@@ -362,9 +376,11 @@ fn the_pdf_is_saved_where_the_user_says() {
 
 // The booklet
 
-/// The settings of a booklet, without what is downloaded.
+/// The settings of a booklet with one map, without what is downloaded.
 fn in_a_booklet() -> Form {
-    Form { booklet: BookletForm { is_on: true, vac: Vac::None, ..BookletForm::default() }, ..centred() }
+    let form = centred();
+    let maps = vec![BookletMap::new(form.map.clone())];
+    Form { booklet: BookletForm { is_on: true, maps, vac: Vac::None, ..BookletForm::default() }, ..form }
 }
 
 /// Where the SIA has a file today.
@@ -373,123 +389,246 @@ fn at_the_sia(path: &str) -> String {
     format!("https://www.sia.aviation-civile.gouv.fr/media/dvd/eAIP_{from}/Atlas-VAC/{path}")
 }
 
+/// The step of the assistant after the maps.
+const EXTRAS: &str = "VAC charts and checklists";
+
+impl Window {
+    fn save_as(&mut self, name: &str) -> PathBuf {
+        let target = self.path(name);
+        *self.answers.save.lock().unwrap() = Some(target.clone());
+        self.click("Save the PDF…");
+        self.wait_for_text(name);
+        target
+    }
+
+    fn scales(&self) -> Vec<f64> {
+        self.form().booklet.maps.iter().map(|of| of.map.scale).collect()
+    }
+}
+
 #[test]
-fn the_booklet_has_its_settings_only_when_it_is_chosen() {
-    let mut window = Window::new(&centred());
+fn the_start_leads_to_a_map_or_a_booklet() {
+    let mut window = Window::started(&centred());
+    assert!(window.has("Simple map") && window.has("Flight booklet") && !window.has("Your last booklet"));
+    window.click("Simple map");
     window.wait_for_map();
-    let more = "Second map, VAC charts, checklists…";
-    assert!(!window.has(more) && !window.has("Two facing pages") && !window.has("Page 1 of"));
-
-    window.click("Booklet");
-    window.click(more);
-    window.click("None");
+    // A simple map has nothing of a booklet.
+    assert!(!window.has("Two facing pages") && !window.has("VAC") && !window.has("Next"));
+    window.click("A4");
     window.wait_for_map();
-    assert!(window.harness.state().is_ready(), "{:?}", window.harness.root());
-    assert!(window.has("Page 1 of 2") && window.has("Map at 1:250 000") && window.has("Booklet up to date"));
-    assert_eq!(window.summary("Map"), "1:250\u{a0}000, booklet A5, Montagne Noire");
-    assert_eq!(window.summary("Booklet"), "One map");
+    window.click("Back to the start");
+    window.click("Flight booklet");
+    window.wait_for_map();
+    // The first map begins as the simple one is.
+    assert!(window.has("As in the booklet.") && window.has("Map 1") && !window.has("Map 2"));
+    assert_eq!(window.form().booklet.maps, [BookletMap::new(window.form().map.clone())]);
+    window.click("1:125\u{a0}000");
+    window.wait_for_map();
+    assert_eq!((window.scales(), window.form().map.scale), (vec![125_000.0], 250_000.0));
 
-    let target = window.path("booklet.pdf");
-    *window.answers.save.lock().unwrap() = Some(target.clone());
-    window.click("Save the PDF…");
-    window.wait_for_text("Saved: ");
+    // What was drawn is still there.
+    window.click("Back to the start");
+    window.click("Simple map");
+    assert!(window.harness.state().is_ready() && window.view().width() > window.view().height());
+    assert_eq!(window.summary("Map"), "1:250\u{a0}000, A4 landscape, Montagne Noire");
+    window.click("Back to the start");
+    assert!(window.has("Your last booklet: Montagne Noire, maps: 1"));
+    let kept = Library::new(window.path("data")).read_last().unwrap();
+    assert_eq!(kept.booklet.maps, window.form().booklet.maps);
+}
+
+#[test]
+fn someone_new_starts_a_booklet_with_the_files() {
+    let mut window = Window::started(&Form { language: Language::English, ..Form::default() });
+    window.click("Flight booklet");
+    window.wait_for_map();
+    assert!(window.has("For the whole booklet.") && window.has("Add site files (CUP or CUPX)…"));
+    assert_eq!(window.summary("Files and pages"), "Files needed");
+    window.click("Next");
+    assert!(window.has("Centre on a site") && window.has("Add a chart and a site file to see the map."));
+    window.click("Back");
+    assert!(window.has("For the whole booklet.") && !window.has("Back to the last"));
+}
+
+#[test]
+fn each_map_begins_as_the_one_before_and_then_has_its_own_settings() {
+    let mut window = Window::new(&in_a_booklet());
+    window.wait_for_map();
+    window.open("Circles");
+    window.fill("Margin above the field (m)", "350");
+    window.click("Add another map");
+    window.click("1:500\u{a0}000");
+    window.click("Two facing pages");
+    window.open("Sites");
+    window.wait_for_map();
+    window.click("Select none");
+    window.click("Nord");
+    window.click("Add a map");
+    let maps = &window.form().booklet.maps;
+    assert_eq!((maps.len(), &maps[1]), (3, &maps[2]));
+    assert_eq!(maps.iter().map(|of| of.map.margin_m).collect::<Vec<_>>(), [Some(350.0); 3]);
+    assert!(maps[0].map.all_sites && !maps[1].map.all_sites && maps[1].facing && !maps[0].facing);
+    window.click("1:125\u{a0}000");
+    assert_eq!(window.scales(), [250_000.0, 500_000.0, 125_000.0]);
+
+    // Back to the first one, which has not changed.
+    window.open("Map 1");
+    window.wait_for_map();
+    assert_eq!(window.summary("Sites"), "7 of 7 drawn");
+    assert!(window.harness.state().is_ready());
+    window.open("Map 2");
+    window.wait_for_map();
+    assert_eq!(window.summary("Sites").split(' ').next(), Some("1"));
+    // Everything that was drawn is still there.
+    window.open("Map 1");
+    assert!(window.harness.state().is_ready());
+
+    window.open("Review");
+    window.wait_for_map();
+    // 1 | 2 3 | 4 5 | 6: the maps, of which two are over two pages, then the explanations.
+    assert!(window.has("Page 1 of 6"), "{:?}", window.harness.root());
+    window.click("Map 3 · 1:125\u{a0}000, Montagne Noire");
+    window.wait("the page", |harness| harness.query_by_role_and_label(Widget::Image, "Map").is_some());
+    assert!(window.has("Pages 4 and 5 of 6"), "{:?}", window.harness.root());
+
+    // A change of one map from here, and back.
+    window.click("Change Map 2");
+    window.click("One page");
+    window.open("Review");
+    window.wait_for_map();
+    // 1 | 2 3 | 4 5: the explanations are before the map that needs a left page.
+    assert_eq!(Document::load(window.save_as("booklet.pdf")).unwrap().get_pages().len(), 5);
     assert_eq!(*window.answers.name.lock().unwrap(), "livret_Montagne-Noire_A5.pdf");
-    assert_eq!(Document::load(target).unwrap().get_pages().len(), 2);
+}
 
-    window.open("Map");
+#[test]
+fn maps_are_moved_and_removed_and_brought_back() {
+    let mut window = Window::new(&in_a_booklet());
+    window.wait_for_map();
+    assert!(!window.has("Remove this map"));
+    window.click("Add another map");
+    window.click("1:500\u{a0}000");
+    window.click("Move this map before the previous one");
+    assert_eq!(window.scales(), [500_000.0, 250_000.0]);
+    window.wait_for_map();
+    window.click("Remove this map");
+    assert!(window.has("Map 1 was removed.") && window.scales() == [250_000.0]);
+    window.click("Undo");
+    assert!(!window.has("was removed") && window.scales() == [500_000.0, 250_000.0]);
+    window.wait_for_map();
+
+    window.click("Back to the start");
+    window.click("Start a new booklet");
+    assert_eq!(window.scales(), [250_000.0]);
+    window.click("Undo");
+    assert_eq!(window.scales(), [500_000.0, 250_000.0]);
+    // It cannot be taken back after going on.
+    window.open("Map 2");
+    window.click("Remove this map");
+    window.open("Review");
+    assert!(!window.has("Undo") && !window.has("was removed"));
+}
+
+#[test]
+fn a_mistake_in_a_map_is_shown_on_its_step_and_stops_only_the_booklet() {
+    let mut window = Window::new(&in_a_booklet());
+    window.wait_for_map();
+    window.click("Add another map");
+    window.fill("Kilometres to the north", "");
+    assert_eq!(window.summary("Map 2"), "To be corrected");
+    window.wait_for_map();
+    assert!(window.has("how far the map moves is missing") && !window.harness.state().is_ready());
+    window.open("Map 1");
+    window.wait_for_map();
+    assert!(window.harness.state().is_ready());
+    window.open("Review");
+    window.wait_for_map();
+    assert!(window.has("map 2: how far the map moves is missing") && !window.harness.state().is_ready());
+    window.click("Change Map 2");
+    window.fill("Kilometres to the north", "5");
+    window.wait_for_map();
+    window.open("Review");
+    window.wait_for_map();
+    assert!(window.harness.state().is_ready() && window.has("Page 1 of 3"), "{:?}", window.harness.root());
+}
+
+#[test]
+fn the_pages_of_the_booklet_have_a_size_and_an_edge() {
+    let mut window = Window::new(&in_a_booklet());
+    window.wait_for_map();
     let before = window.view();
+    window.open("Files and pages");
     window.click("A6 pages");
     window.wait_for_map();
     // Smaller, with nearly the same shape.
     assert!((window.view().aspect_ratio() - before.aspect_ratio()).abs() < 0.01);
+    assert_eq!(window.summary("Files and pages"), "A6 pages");
+    window.open("Review");
+    window.wait_for_map();
     assert!(window.has("booklet on A5 paper"));
-    *window.answers.save.lock().unwrap() = Some(window.path("small.pdf"));
-    window.click("Save the PDF…");
-    window.wait_for_text("small.pdf");
+    window.save_as("small.pdf");
     assert_eq!(*window.answers.name.lock().unwrap(), "livret_Montagne-Noire_A6.pdf");
 
-    window.open("Booklet");
-    let before = window.view();
+    window.open("Files and pages");
     window.click("For a print shop");
+    window.open("Review");
     window.wait_for_map();
     assert!(window.has("pages of 115 × 158 mm") && window.has("Page 1 of 4"), "{:?}", window.harness.root());
     // Shown as it is after the cut.
     assert!((window.view().aspect_ratio() - before.aspect_ratio()).abs() < 0.01);
     window.click("Next pages");
     assert!(window.has("Explanations and contents, Blank page"));
-    *window.answers.save.lock().unwrap() = Some(window.path("shop.pdf"));
-    window.click("Save the PDF…");
-    window.wait_for_text("shop.pdf");
+    window.save_as("shop.pdf");
     assert_eq!(*window.answers.name.lock().unwrap(), "livret_Montagne-Noire_A6_115x158mm.pdf");
-    window.open("Map");
-
-    // The sheet it was on before comes back.
-    window.click("A3");
-    window.wait_for_map();
-    assert!(!window.has(more) && !window.has("Page 1 of"));
-    assert_eq!(window.summary("Map"), "1:250\u{a0}000, A3 landscape, Montagne Noire");
 }
 
 #[test]
 fn the_pages_of_the_booklet_are_turned() {
     let mut window = Window::new(&in_a_booklet());
     window.wait_for_map();
-    let one = window.view();
-    assert!(one.width() < one.height());
+    assert!(window.view().width() < window.view().height());
     window.click("Two facing pages");
     window.wait_for_map();
-    // The map is shown at once, on two pages side by side.
-    assert!(window.has("Pages 2 and 3 of 3"), "{:?}", window.harness.root());
-    assert!(window.view().width() > window.view().height());
-    window.click("Previous pages");
-    window.wait("the page", |harness| harness.query_by_label("Pages of the booklet").is_some());
+    // Only the map, on two pages side by side.
+    assert!(!window.has("Next pages") && window.view().width() > window.view().height());
+    window.open("Review");
+    window.wait_for_map();
     assert!(window.has("Page 1 of 3") && window.has("Explanations and contents"));
+    window.click("Next pages");
+    window.wait("the map", |harness| harness.query_by_role_and_label(Widget::Image, "Map").is_some());
+    assert!(window.has("Pages 2 and 3 of 3") && window.view().width() > window.view().height());
+    // Already drawn.
+    window.harness.key_press(Key::PageUp);
+    window.harness.run_steps(3);
+    assert!(window.has("Page 1 of 3") && window.harness.query_by_label("Pages of the booklet").is_some());
+    // Here, a click on the map changes nothing.
     window.harness.key_press(Key::PageDown);
     window.harness.run_steps(3);
-    // Already drawn.
-    assert!(window.has("Pages 2 and 3 of 3") && window.view().width() > window.view().height());
+    let (before, view) = (window.form().clone(), window.view());
+    window.click_at(view.min + view.size() * egui::vec2(0.75, 0.25));
+    assert_eq!(window.form(), &before);
 
+    window.open("Map 1");
     window.click("Portrait");
-    window.click("A6 pages");
     window.wait_for_map();
     assert!(window.view().width() < window.view().height());
-    // The top of the portrait map is the left page: a click there goes north.
+    // The top of the portrait map is the left page: a click there goes north, and the map keeps its site.
     let view = window.view();
     window.click_at(view.min + view.size() * egui::vec2(0.5, 0.25));
-    let [lon, lat] = window.form().centre_point.unwrap();
-    assert!(lat > 43.45 && (lon - 1.989).abs() < 0.1, "{lon} {lat}");
-}
-
-#[test]
-fn a_click_on_the_second_map_moves_it_away_from_the_first_one() {
-    let mut window = Window::new(&in_a_booklet());
-    window.wait_for_map();
-    window.open("Booklet");
-    window.click("Add a map at another scale");
-    window.wait_for_map();
-    // It is shown as soon as it is added.
-    assert!(window.has("Pages 2 and 3 of 4") && window.has("Map at 1:500 000"), "{:?}", window.harness.root());
-    let before = window.form().clone();
-    let view = window.view();
-    window.click_at(view.min + view.size() * egui::vec2(0.75, 0.25));
-    let second = window.form().booklet.second;
-    let (north, east) = (second.north_km.unwrap(), second.east_km.unwrap());
-    // Two pages are 148 km wide and 105 km high at 1:500 000. The bottom of the chart had pushed the map 6 km north.
-    assert!((north - 32.0).abs() < 2.0 && (east - 27.0).abs() < 3.0, "{north} {east}");
-    assert_eq!((window.form().centre_point, &window.form().centre_site), (None, &before.centre_site));
-    window.wait_for_map();
-    assert!(window.harness.state().is_ready());
-
-    window.fill("Second map: kilometres to the north", "");
-    window.wait_for_map();
-    assert!(window.has("how far the second map moves is missing"), "{:?}", window.harness.root());
+    let of = &window.form().booklet.maps[0];
+    assert!(of.north_km.unwrap() > 10.0 && of.east_km.unwrap().abs() < 8.0, "{of:?}");
+    assert_eq!(of.site(), "Montagne Noire");
+    window.choose("Centre on a site", "vallee");
+    let of = &window.form().booklet.maps[0];
+    assert_eq!((of.site(), of.north_km, of.east_km), ("Vallée Est", Some(0.0), Some(0.0)));
 }
 
 #[test]
 fn checklists_are_added_moved_and_removed() {
     let mut window = Window::new(&in_a_booklet());
     window.wait_for_map();
-    window.open("Booklet");
+    window.open(EXTRAS);
+    assert_eq!(window.summary(EXTRAS), "Nothing added");
     let paths = ["CRIS.pdf", "TVBCR.pdf", "notes.pdf"].map(|name| window.path(name));
     std::fs::write(&paths[0], pdf((420, 595), &["one"])).unwrap();
     std::fs::write(&paths[1], pdf((420, 595), &["two", "three"])).unwrap();
@@ -500,22 +639,25 @@ fn checklists_are_added_moved_and_removed() {
     window.drop_files(&paths[1..2]);
     window.wait_for_text("Remove TVBCR.pdf");
     window.wait_for_map();
-    assert!(window.has("Page 1 of 5"), "{:?}", window.harness.root());
+    assert!(window.has(" of 5"), "{:?}", window.harness.root());
     window.drop_files(&paths[2..]);
     window.wait_for_text("notes.pdf");
     assert_eq!(window.form().booklet.checklists, ["CRIS.pdf", "TVBCR.pdf"]);
 
     window.click("Move TVBCR.pdf up");
+    window.open("Review");
     window.wait_for_map();
-    window.click("Next pages");
+    window.click("A · TVBCR");
     assert!(window.has("A TVBCR"), "{:?}", window.harness.root());
+    window.click("Change the VAC charts and checklists");
     window.click("Remove TVBCR.pdf");
     window.wait_for_map();
     assert_eq!(window.form().booklet.checklists, ["CRIS.pdf"]);
 
     std::fs::remove_dir_all(window.path("data/checklists")).unwrap();
-    window.open("Map");
+    window.open("Map 1");
     window.click("1:500\u{a0}000");
+    window.open("Review");
     window.wait_for_map();
     assert!(window.has("CRIS.pdf") && !window.harness.state().is_ready());
 }
@@ -525,6 +667,10 @@ fn the_charts_of_the_airfields_are_downloaded_once() {
     let mut form = in_a_booklet();
     form.booklet.vac = Vac::Landing;
     let mut window = Window::new(&form);
+    window.wait_for_map();
+    // The maps do not wait for the internet.
+    assert!(window.harness.state().is_ready());
+    window.open(EXTRAS);
     window.wait_for_map();
     // No booklet is made without its charts.
     assert!(window.has("could not be downloaded") && !window.harness.state().is_ready());
@@ -536,25 +682,26 @@ fn the_charts_of_the_airfields_are_downloaded_once() {
         files.into_iter().map(|(path, content)| (at_the_sia(path), content)).collect();
     let old = window.path("data/vac/eAIP_01_JAN_2020");
     std::fs::create_dir_all(&old).unwrap();
-    window.click("1:500\u{a0}000");
+    window.click("Try again");
     window.wait_for_map();
-    assert!(window.has("Page 1 of 3") && window.harness.state().is_ready(), "{:?}", window.harness.root());
+    // Open where the charts begin.
+    assert!(window.harness.state().is_ready() && window.has("1 LFMG"), "{:?}", window.harness.root());
     assert!(!old.exists());
-    window.click("Next pages");
-    assert!(window.has("1 LFMG"), "{:?}", window.harness.root());
 
     // The internet is not needed any more.
     window.answers.sites.lock().unwrap().clear();
+    window.open("Map 1");
     window.click("1:125\u{a0}000");
+    window.open("Review");
     window.wait_for_map();
-    assert!(window.harness.state().is_ready());
+    assert!(window.harness.state().is_ready() && window.has("Page 1 of 3"));
 }
 
 // The files
 
 #[test]
 fn files_are_added_with_their_buttons() {
-    let mut window = Window::new(&Form { site_files: Vec::new(), centre_site: String::new(), ..centred() });
+    let mut window = Window::new(&Form { site_files: Vec::new(), map: MapForm::default(), ..centred() });
     for (button, file) in [
         ("Add site files (CUP or CUPX)…", "made-up.cup"),
         ("Add the terrain (XCSoar map, XCM)…", "made-up.xcm"),
@@ -630,7 +777,7 @@ fn published(window: &Window) {
 
 #[test]
 fn the_files_of_an_area_are_downloaded() {
-    let mut window = Window::new(&Form { site_files: Vec::new(), centre_site: String::new(), ..centred() });
+    let mut window = Window::new(&Form { site_files: Vec::new(), map: MapForm::default(), ..centred() });
     published(&window);
     window.click("Download the files of an area…");
     window.wait_for_text("Files of an area");
@@ -751,17 +898,23 @@ fn each_setting_changes_the_map() {
     window.fill("Size of the letters (points)", "6,5");
     window.click("White background");
     let form = window.form();
-    assert_eq!((form.letter_width, form.letter_size, form.label_background), (LetterWidth::Wide, Some(6.5), true));
+    assert_eq!(
+        (form.map.letter_width, form.map.letter_size, form.map.label_background),
+        (LetterWidth::Wide, Some(6.5), true)
+    );
     window.open("Circles");
     window.fill("Largest circle (km)", "12");
     window.click("Separate");
     window.click("Altitude for the whole area");
     let form = window.form();
-    assert_eq!((form.largest_km, form.overlap, form.whole_area, form.scale), (Some(12.0), false, true, 500_000.0));
+    assert_eq!(
+        (form.map.largest_km, form.map.overlap, form.map.whole_area, form.map.scale),
+        (Some(12.0), false, true, 500_000.0)
+    );
 
     window.click("Other");
     window.fill("Radii in km, separated by spaces", "2,5 7");
-    assert_eq!((window.form().spacing_km, window.form().radii.join("|")), (0.0, "2,5|7".to_owned()));
+    assert_eq!((window.form().map.spacing_km, window.form().map.radii.join("|")), (0.0, "2,5|7".to_owned()));
     window.wait_for_map();
     assert!(window.harness.state().is_ready(), "{:?}", window.harness.root());
 
@@ -790,9 +943,9 @@ fn sites_are_switched_one_by_one_or_all_at_once() {
 
     assert!(!window.has("Loin"));
     window.click("Also sites just outside the map");
-    assert!(window.form().off_map);
+    assert!(window.form().map.off_map);
     window.click("Also sites just outside the map");
-    assert!(!window.form().off_map);
+    assert!(!window.form().map.off_map);
 
     window.fill("Find a site on the map", "vallee");
     assert!(window.has("Vallée Est") && !window.has("Plateau"));
@@ -827,38 +980,38 @@ fn glides_go_around_the_terrain_or_the_circles_are_cut() {
     let mut window = Window::new(&Form { terrain: "made-up.xcm".to_owned(), ..centred() });
     window.wait_for_map();
     window.open("Circles");
-    assert!(window.form().detours);
+    assert!(window.form().map.detours);
     window.click("Cut the circles");
-    assert!(!window.form().detours);
+    assert!(!window.form().map.detours);
     window.wait_for_map();
     window.click("Go around it");
-    assert!(window.form().detours);
+    assert!(window.form().map.detours);
     window.wait_for_map();
 }
 
 #[test]
 fn airspace_is_allowed_by_class_and_zone_by_zone() {
-    let form =
-        Form { terrain: "made-up.xcm".to_owned(), airspace: "made-up.txt".to_owned(), overlap: false, ..centred() };
+    let form = Form { terrain: "made-up.xcm".to_owned(), airspace: "made-up.txt".to_owned(), ..centred() };
+    let form = Form { map: MapForm { overlap: false, ..form.map }, ..form };
     let mut window = Window::new(&form);
     window.wait_for_map();
     window.open("Airspace");
     window.click("Class D");
-    assert!(window.form().allowed.iter().any(|class| class == "D"));
+    assert!(window.form().map.allowed.iter().any(|class| class == "D"));
     window.click("Class D");
-    assert_eq!(window.form().allowed, form.allowed);
+    assert_eq!(window.form().map.allowed, form.map.allowed);
     let zone = glide_range_map::airspace::read_airspace(&made_up("made-up.txt")).unwrap().remove(0).name;
     window.choose("Zones allowed one by one", &zone);
-    assert_eq!(window.form().allowed_zones, [zone.as_str()]);
+    assert_eq!(window.form().map.allowed_zones, [zone.as_str()]);
     window.click(&format!("Remove {zone}"));
-    assert_eq!(window.form().allowed_zones, Vec::<String>::new());
+    assert_eq!(window.form().map.allowed_zones, Vec::<String>::new());
     window.fill("Pressure (QNH, hPa), for flight levels", "1000");
     window.wait_for_map();
     assert!(window.harness.state().is_ready(), "{:?}", window.harness.root());
     window.open("Circles");
     // One altitude for a whole area would be wrong next to a zone.
     window.click("Altitude for the whole area");
-    assert!(!window.form().whole_area);
+    assert!(!window.form().map.whole_area);
 }
 
 // Placing a chart
@@ -1041,7 +1194,7 @@ fn one_section_is_open_and_the_others_say_what_is_set() {
 /// The first string after each of these calls, in all the sources.
 fn texts_for_the_user() -> Vec<String> {
     let calls = regex::Regex::new(
-        r#"(?:\bsay|\bsay_with|Message::plain|Message::new|Error::plain|Error::new)\(\s*"((?:[^"\\]|\\.)*)""#,
+        r#"(?:\bhint\(ui,|(?:\bsay|\bsay_with|Message::plain|Message::new|Error::plain|Error::new)\()\s*"((?:[^"\\]|\\.)*)""#,
     );
     let calls = calls.unwrap();
     let mut texts = Vec::new();

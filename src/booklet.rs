@@ -1,4 +1,4 @@
-//! A booklet of A5 or A6 pages for the flight: one or two maps, the charts of its airfields, then the user's own checklists.
+//! A booklet of A5 or A6 pages for the flight: any number of maps, the charts of its airfields, then the user's own checklists.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -8,12 +8,12 @@ use rayon::prelude::*;
 use crate::canvas::{Canvas, Colour, MM, number};
 use crate::fonts::Font;
 use crate::internet::Internet;
-use crate::messages::{Error, Message, Value, fill};
+use crate::messages::{Error, Message, fill};
 use crate::pdf::{Binding, Leaf, Pages, bind};
 use crate::preview::{Paper as Preview, Picture};
 use crate::render::{
     BINDING, Badge, CHART_NUMBER, CUT, Contents, Drawn, Entry, Layout, MapRequest, Paper, Plan, SAFE, back_of,
-    in_thousands,
+    has_scales_apart,
 };
 use crate::vac::{Atlas, Cycle, code_of};
 
@@ -77,7 +77,7 @@ pub enum Page {
     Explanations,
     /// With its number or letter, and its name.
     Added(String, String),
-    /// A print shop folds sheets of four pages.
+    /// At the end for a print shop, which folds sheets of four pages, or before a map over two pages.
     Blank,
 }
 
@@ -142,32 +142,99 @@ impl Kind {
     }
 }
 
-/// Where the explanations go among these maps: whether before them, and on which page.
+/// What is on each page, up to the explanations and the last map.
 ///
-/// A map over two pages needs an even one on the left, so one page is before it: the explanations, or a smaller map.
-fn explained(papers: &[Paper]) -> (bool, usize) {
-    let pages: usize = papers.iter().map(|paper| pages_of(*paper)).sum();
-    if papers.first().is_some_and(|paper| paper.is_facing()) { (true, 1) } else { (false, pages + 1) }
+/// A map over two pages needs an even one on the left. Where a page is missing for that, the explanations take its
+/// place, or it stays blank when they already have one.
+fn arranged(papers: &[Paper]) -> Vec<Page> {
+    let mut pages: Vec<Page> = Vec::new();
+    for (n, paper) in papers.iter().enumerate() {
+        if paper.is_facing() && pages.len().is_multiple_of(2) {
+            let is_explained = pages.contains(&Page::Explanations);
+            pages.push(if is_explained { Page::Blank } else { Page::Explanations });
+        }
+        pages.extend(vec![Page::Map(n); if paper.is_facing() { 2 } else { 1 }]);
+    }
+    if !pages.contains(&Page::Explanations) {
+        pages.push(Page::Explanations);
+    }
+    pages
 }
 
-fn pages_of(paper: Paper) -> usize {
-    if paper.is_facing() { 2 } else { 1 }
+/// The maps with where they are explained, and how the explanations call them.
+fn placed_in<'a>(requests: &[MapRequest<'a>], pages: &[Page]) -> Vec<MapRequest<'a>> {
+    // The back of the only map needs no number to be found.
+    let is_on_back = pages == [Page::Map(0), Page::Explanations];
+    let explained_on = pages.iter().position(|page| *page == Page::Explanations).filter(|_| !is_on_back);
+    let has_numbers = !has_scales_apart(requests.iter().map(|request| request.page.scale));
+    let place = |(n, request): (usize, &MapRequest<'a>)| MapRequest {
+        explained_on: explained_on.map(|page| page + 1),
+        number: has_numbers.then_some(n + 1),
+        ..*request
+    };
+    requests.iter().enumerate().map(place).collect()
+}
+
+fn papers_of(requests: &[MapRequest<'_>]) -> Vec<Paper> {
+    requests.iter().map(|request| request.page.paper).collect()
+}
+
+/// Which map a problem is about, when there are several.
+fn about_map(n: usize, count: usize, message: Message) -> Message {
+    if count < 2 {
+        return message;
+    }
+    Message::new("map {number}: {warning}", vec![("number", (n + 1).into()), ("warning", message.into())])
+}
+
+/// The same for what stops the booklet.
+pub fn error_of_map(n: usize, count: usize, error: Error) -> Error {
+    match error {
+        Error::Refused(message) => Error::Refused(about_map(n, count, message)),
+        other => other,
+    }
+}
+
+fn place_maps(pages: &[Page], maps: &[Drawn]) -> Vec<PlacedMap> {
+    let first_page = |n: usize| pages.iter().position(|page| *page == Page::Map(n)).unwrap_or(0);
+    maps.iter()
+        .enumerate()
+        .map(|(n, drawn)| PlacedMap { first_page: first_page(n), layout: drawn.layout.clone() })
+        .collect()
+}
+
+fn not_written() -> Error {
+    Error::plain("a page of the booklet could not be written")
+}
+
+/// One of the maps as it will be in the booklet, without the numbers of the charts. Quick, to choose its settings.
+pub fn make_map(requests: &[MapRequest<'_>], n: usize) -> Result<Booklet, Error> {
+    let requests = placed_in(requests, &arranged(&papers_of(requests)));
+    let request = requests.get(n).ok_or_else(not_written)?;
+    let maps = [Plan::new(request)?.draw(&[])?];
+    // On the left page and the right one, as it will be.
+    let mut pages = if request.page.paper.is_facing() { vec![Page::Blank, Page::Map(0)] } else { Vec::new() };
+    pages.push(Page::Map(0));
+    let placed = place_maps(&pages, &maps);
+    let size = request.page.paper.one_page().sides();
+    let pdf = write(&maps, &pages, &[], &[], (size, request.page.to_the_edge)).ok_or_else(not_written)?;
+    let [Drawn { warnings, .. }] = maps;
+    Ok(Booklet { pdf, pages, maps: placed, warnings })
 }
 
 /// The whole booklet, or an error: never one that lacks a chart without a word.
 ///
-/// Its maps differ only by their size, their scale and their circles.
+/// All of its maps are of the same chart, with the same language and unit, on the same size of page.
 pub fn make_booklet(
     requests: &[MapRequest<'_>],
     extras: Extras<'_>,
     internet: &dyn Internet,
 ) -> Result<Booklet, Error> {
-    let papers: Vec<Paper> = requests.iter().map(|request| request.page.paper).collect();
-    let (explained_first, explained_on) = explained(&papers);
-    // The back of the only map needs no number to be found.
-    let explained_on = (papers.len() > 1 || papers[0].is_facing()).then_some(explained_on);
-    let requests: Vec<MapRequest<'_>> =
-        requests.iter().map(|request| MapRequest { explained_on, ..*request }).collect();
+    let count = requests.len();
+    let papers = papers_of(requests);
+    let mut pages = arranged(&papers);
+    let requests = placed_in(requests, &pages);
+    let first = requests.first().ok_or_else(not_written)?.page;
     // First, because they are the most likely to fail.
     let mut added = Vec::new();
     for (n, path) in extras.checklists.iter().enumerate() {
@@ -177,26 +244,29 @@ pub fn make_booklet(
             added.push(add(pages, page, (letter(n), title.clone()), Kind::Checklist)?);
         }
     }
-    let plans: Vec<Plan<'_>> = requests.iter().map(Plan::new).collect::<Result<_, _>>()?;
+    let of_map = |n| move |error| error_of_map(n, count, error);
+    let plans: Vec<Plan<'_>> = requests
+        .iter()
+        .enumerate()
+        .map(|(n, request)| Plan::new(request).map_err(of_map(n)))
+        .collect::<Result<_, _>>()?;
     let Charts { pages: mut charts, numbers, note, warnings: chart_warnings } = charts(&plans, extras, internet)?;
     charts.append(&mut added);
     let added = charts;
 
-    let maps: Vec<Drawn> = plans.into_iter().map(|plan| plan.draw(&numbers)).collect::<Result<_, _>>()?;
-    let mut warnings = warnings_of(&requests, &maps);
+    let maps: Vec<Drawn> = plans
+        .into_iter()
+        .enumerate()
+        .map(|(n, plan)| plan.draw(&numbers).map_err(of_map(n)))
+        .collect::<Result<_, _>>()?;
+    let mut warnings = warnings_of(&maps);
+    warnings.extend(blanks(&pages));
     warnings.extend(chart_warnings);
-    let mut pages = Vec::new();
-    let mut placed = Vec::new();
-    for (n, (paper, drawn)) in papers.iter().zip(&maps).enumerate() {
-        placed.push(PlacedMap { first_page: pages.len() + usize::from(explained_first), layout: drawn.layout.clone() });
-        pages.extend(vec![Page::Map(n); pages_of(*paper)]);
-    }
-    pages.insert(if explained_first { 0 } else { pages.len() }, Page::Explanations);
+    let placed = place_maps(&pages, &maps);
     pages.extend(added.iter().map(|page| Page::Added(page.mark.clone(), page.title.clone())));
-    let to_the_edge = requests.iter().any(|request| request.page.to_the_edge);
-    let blank = if to_the_edge { pages.len().next_multiple_of(4) - pages.len() } else { 0 };
-    pages.extend(vec![Page::Blank; blank]);
-    let first = 2 + papers.iter().map(|paper| pages_of(*paper)).sum::<usize>();
+    if first.to_the_edge {
+        pages.resize(pages.len().next_multiple_of(4), Page::Blank);
+    }
     // Pages of the same thing follow each other.
     let entries = added
         .chunk_by(|one, other| one.mark == other.mark)
@@ -207,28 +277,34 @@ pub fn make_booklet(
         })
         .collect();
     let back = back_of(&requests, &Contents { note, entries });
-    let pdf = write(&maps, &papers, (&back, explained_first), &added, Ends { first, blank, to_the_edge })
-        .ok_or_else(|| Error::plain("a page of the booklet could not be written"))?;
+    let size = first.paper.one_page().sides();
+    let pdf = write(&maps, &pages, &back, &added, (size, first.to_the_edge)).ok_or_else(not_written)?;
     Ok(Booklet { pdf, pages, maps: placed, warnings })
 }
 
-/// What each map has to say, once when both say it, and otherwise with the scale of the map.
-fn warnings_of(requests: &[MapRequest<'_>], maps: &[Drawn]) -> Vec<Message> {
+/// The pages left blank among the maps, which would look like a mistake.
+fn blanks(pages: &[Page]) -> impl Iterator<Item = Message> {
+    pages.windows(2).filter_map(|pair| match pair {
+        [Page::Blank, Page::Map(n)] => Some(Message::new(
+            "a page stays blank before map {number}, because a map over two pages starts on a left page",
+            vec![("number", (n + 1).into())],
+        )),
+        _ => None,
+    })
+}
+
+/// What each map has to say, once when all of them say it, and otherwise with the number of the map.
+fn warnings_of(maps: &[Drawn]) -> Vec<Message> {
     let mut warnings: Vec<Message> = Vec::new();
-    for (n, (request, drawn)) in requests.iter().zip(maps).enumerate() {
+    for (n, drawn) in maps.iter().enumerate() {
         for warning in &drawn.warnings {
-            if maps[..n].iter().any(|earlier| earlier.warnings.contains(warning)) {
-                continue;
-            }
             if maps.iter().all(|other| other.warnings.contains(warning)) {
-                warnings.push(warning.clone());
-                continue;
+                if n == 0 {
+                    warnings.push(warning.clone());
+                }
+            } else {
+                warnings.push(about_map(n, maps.len(), warning.clone()));
             }
-            let values = vec![
-                ("scale", in_thousands(request.page.scale).into()),
-                ("warning", Value::Message(Box::new(warning.clone()))),
-            ];
-            warnings.push(Message::new("map at 1:{scale}: {warning}", values));
         }
     }
     warnings
@@ -305,44 +381,47 @@ fn charts(maps: &[Plan<'_>], extras: Extras<'_>, internet: &dyn Internet) -> Res
     Ok(charts)
 }
 
-/// How the pages are around what is on them.
-struct Ends {
-    /// The number of the first added page.
-    first: usize,
-    /// Blank pages after the last one.
-    blank: usize,
-    to_the_edge: bool,
-}
-
+/// The file of these pages, which are of this size after any cut.
 fn write(
     maps: &[Drawn],
-    papers: &[Paper],
-    (back, explained_first): (&[u8], bool),
+    pages: &[Page],
+    back: &[u8],
     added: &[Added],
-    Ends { first, blank, to_the_edge }: Ends,
+    (size, to_the_edge): ((f64, f64), bool),
 ) -> Option<Vec<u8>> {
-    let size = papers.first()?.one_page().sides();
     let mut streams = vec![back.to_vec()];
-    let mut leaves = Vec::new();
-    for (drawn, paper) in maps.iter().zip(papers) {
+    // The instructions of each page of a map.
+    let mut of_maps = Vec::new();
+    for drawn in maps {
         let map = streams.len();
         streams.extend([drawn.under.clone().into_bytes(), drawn.drawing.clone()]);
-        if paper.is_facing() {
+        if drawn.layout.is_facing() {
             // The map is written once, and each page shows its half.
             streams.extend(halves(&drawn.layout).map(String::into_bytes));
-            leaves.extend([vec![map + 2, map, map + 1], vec![map + 3, map, map + 1]]);
+            of_maps.push(vec![vec![map + 2, map, map + 1], vec![map + 3, map, map + 1]]);
         } else {
-            leaves.push(vec![map, map + 1]);
+            of_maps.push(vec![vec![map, map + 1]]);
         }
     }
-    leaves.insert(if explained_first { 0 } else { leaves.len() }, vec![0]);
-    for (n, page) in added.iter().enumerate() {
-        leaves.push(vec![streams.len()]);
-        streams.push(place(page, n, first + n, size, to_the_edge));
+    let mut leaves: Vec<Vec<usize>> = Vec::new();
+    let mut next_added = added.iter().enumerate();
+    for (at, page) in pages.iter().enumerate() {
+        leaves.push(match page {
+            Page::Map(n) => {
+                let of_map = of_maps.get(*n)?;
+                let is_second = at > 0 && pages[at - 1] == *page;
+                of_map.get(usize::from(is_second))?.clone()
+            }
+            Page::Explanations => vec![0],
+            Page::Added(..) => {
+                let (n, page) = next_added.next()?;
+                streams.push(place(page, n, at + 1, size, to_the_edge));
+                vec![streams.len() - 1]
+            }
+            Page::Blank => Vec::new(),
+        });
     }
-    // They are all of the same chart, with the same letters.
     let drawn = maps.first()?;
-    leaves.extend(vec![Vec::new(); blank]);
     let cut = if to_the_edge { CUT } else { 0.0 };
     if to_the_edge {
         // Everything is placed from the corner of the page as it is after the cut.
@@ -354,11 +433,13 @@ fn write(
     }
     let size = (size.0 + 2.0 * cut, size.1 + 2.0 * cut);
     let leaves: Vec<Leaf> = leaves.into_iter().map(|streams| Leaf { size, cut, streams }).collect();
+    let fonts: Vec<Font> = maps.iter().map(|drawn| drawn.font).collect();
+    // They are all of the same chart.
     let files: Vec<&[u8]> = added.iter().map(|page| page.file.as_slice()).collect();
     let streams: Vec<&[u8]> = streams.iter().map(Vec::as_slice).collect();
     bind(
         &drawn.chart,
-        &Binding { title: &drawn.title, font: drawn.font, added: &files, streams: &streams, leaves: &leaves },
+        &Binding { title: &drawn.title, fonts: &fonts, added: &files, streams: &streams, leaves: &leaves },
     )
 }
 
@@ -507,6 +588,24 @@ mod tests {
             }
         }
         Picture { width, height, rgba }
+    }
+
+    #[test]
+    fn maps_over_two_pages_start_on_the_left() {
+        let (one, two) = (Paper::A5, Paper::FacingA5);
+        let [explained, blank] = [Page::Explanations, Page::Blank];
+        let map = Page::Map;
+        for (papers, pages) in [
+            (&[one][..], vec![map(0), explained.clone()]),
+            (&[two], vec![explained.clone(), map(0), map(0)]),
+            (&[one, two], vec![map(0), map(1), map(1), explained.clone()]),
+            (&[one, one, two], vec![map(0), map(1), explained.clone(), map(2), map(2)]),
+            (&[two, one, two], vec![explained.clone(), map(0), map(0), map(1), blank.clone(), map(2), map(2)]),
+        ] {
+            let arranged = arranged(papers);
+            assert_eq!(arranged, pages);
+            assert_eq!(blanks(&arranged).count(), usize::from(pages.contains(&blank)));
+        }
     }
 
     #[test]

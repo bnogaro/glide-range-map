@@ -384,15 +384,15 @@ pub fn write_page(chart: &ChartForm, sheet: &Sheet<'_>) -> Vec<u8> {
         streams.push(back);
     }
     // These have no page to add, so nothing can fail.
-    let binding = Binding { title: sheet.title, font: sheet.font, added: &[], streams: &streams, leaves: &leaves };
+    let binding = Binding { title: sheet.title, fonts: &[sheet.font], added: &[], streams: &streams, leaves: &leaves };
     bind(chart, &binding).unwrap_or_default()
 }
 
 /// Everything in a file with several pages.
 pub struct Binding<'a> {
     pub title: &'a str,
-    /// The font of the labels, besides those of the legend.
-    pub font: Font,
+    /// The fonts of the labels, besides those of the legend.
+    pub fonts: &'a [Font],
     /// Files of one page each, as [`Pages::extract`] makes them, that the instructions draw as `/Page0`, `/Page1`...
     pub added: &'a [&'a [u8]],
     /// Instructions, which can also draw `/Chart`. Several pages can use the same ones.
@@ -421,8 +421,10 @@ pub fn bind(chart: &ChartForm, binding: &Binding<'_>) -> Option<Vec<u8>> {
     let first = offsets.len() + 1;
     let (catalogue, pages, resources, info) = (first, first + 1, first + 2, first + 3);
     let mut used = Font::LEGEND.to_vec();
-    if !used.contains(&binding.font) {
-        used.push(binding.font);
+    for font in binding.fonts {
+        if !used.contains(font) {
+            used.push(*font);
+        }
     }
     // The numbers of their first objects are where the page finds them.
     let embedded: Vec<[Vec<u8>; 3]> =

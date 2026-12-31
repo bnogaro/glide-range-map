@@ -53,7 +53,8 @@ line, in `target/release`.
 ## Make a map
 
 Open the program, or run `cargo run --release --bin glide-range-map-gui` if you
-build it yourself. A window opens, in French or English. Add the chart PDF and one
+build it yourself. A window opens, in French or English. Choose "Simple map"; the other
+choice, "Flight booklet", is explained [below](#print-a-booklet-for-the-flight). Add the chart PDF and one
 or more site files, or drop them on the window. Then choose the area, circles, glide ratios,
 margin, airspace and sites, in five sections of which one is open at a time. A
 closed section still says what is set in it.
@@ -210,11 +211,22 @@ Print the PDF at 100%, without fitting it to the page, or the scale is wrong.
 
 ### Print a booklet for the flight
 
-In the "Map" section, choose "Booklet" as the paper. The map goes on one page, or over
-two facing pages. A "Booklet" section then has the rest: a second map, the VAC charts, and
-your checklists. The preview shows the pages as in the booklet, two at a time: turn them with
-the arrows above it, or the Page Up and Page Down keys. A click on the first map centres it
-there. A click on the second map moves only that one, for example towards where you fly cross-country.
+Choose "Flight booklet" at the start. An assistant then goes step by step, and the bar above opens any step again
+at any time, without losing the others:
+
+1. **Files and pages**: the chart, the sites, the terrain and the airspace, which all the maps share, and the size of
+   the pages. When the files are there, the assistant starts at the first map instead.
+2. **Map 1**: all the settings of a map, which begin as those of your simple map. It goes on one page, or over two
+   facing pages. A click on the map moves it, for example towards where you fly cross-country.
+3. **As many other maps as you want**: "Add another map" copies the one you are looking at, and then every setting is
+   its own: scale, centre, circles, glide ratios, margins, airspace and sites. Maps can change places and be removed.
+4. **VAC charts and checklists**.
+5. **Review**: the whole booklet, two pages at a time, as it will be. Click on a line of the list to see its pages, or
+   on "Change" to go back to where it is set. Turn the pages with the arrows, or the Page Up and Page Down keys. Then
+   save the PDF.
+
+The page with the explanations says which maps a sentence is about when they have different margins, airspace or
+detours. A map over two pages starts on a left page, so a page can stay blank before it: you are told when it does.
 
 The VAC charts are downloaded once and kept until the SIA publishes the next ones, every
 28 days. Without them there is no booklet: choose "None" to make one offline. Check the date
@@ -252,8 +264,8 @@ or the scale of the maps is wrong:
    from 1, and the map has the same number before the name of the airfield.
 3. Your checklists, without their white margins and as large as the page allows, with letters from A.
 
-A booklet can have two maps at different scales, for example one page for local flights
-and two facing pages for cross-country ones. `--spacing` and `--largest` can also have one value for
+A booklet can have several maps at different scales, for example one page for local flights
+and two facing pages for cross-country ones. On the command line, they share their other settings. `--spacing` and `--largest` can also have one value for
 each map:
 
 ```console
