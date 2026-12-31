@@ -43,6 +43,10 @@ pub struct Texts {
     pub beyond: &'static str,
     pub margin: &'static str,
     pub back: &'static str,
+    pub before: &'static str,
+    pub contents: &'static str,
+    pub vac: &'static str,
+    pub vac_first: &'static str,
     pub warning: &'static str,
     pub warning_with_ground: &'static str,
     pub ground: &'static str,
@@ -77,8 +81,13 @@ static FRENCH: Texts = Texts {
         bas : compter les barres. Entre deux barres, lire la plus haute.",
     whole: "toute la zone",
     beyond: "Au-delà du dernier cercle visible, il faut plus haut.",
-    margin: "Marge de {margin:g} m au-dessus du terrain. Cercles à {radii} km.",
+    margin: "Marge de {margin:g} m au-dessus du terrain. Cercles à {radii}.",
     back: "Explications au dos : à lire avant d'utiliser la carte.",
+    before: "Explications en page {page} : à lire avant d'utiliser la carte.",
+    contents: "Sommaire",
+    vac: "Cartes VAC : SIA, en vigueur du {from:%d/%m/%Y} au {until:%d/%m/%Y}. Sur la carte, le numéro devant \
+        un terrain est celui de sa carte VAC. Consulter les NOTAM et les SUP AIP avant le vol.",
+    vac_first: "Seule la première carte d'atterrissage de chaque terrain est ici, sans les consignes.",
     warning: "Les cercles ignorent le relief, le vent et les espaces aériens. Ne remplace pas la carte \
         officielle en vigueur.",
     warning_with_ground: "Les cercles ignorent le vent et les espaces aériens. Ne remplace pas la carte officielle en \
@@ -97,7 +106,7 @@ static FRENCH: Texts = Texts {
         altitude: "Altitude minimale sur chaque ligne, en {unit} (QNH) :",
         between: "Entre deux lignes, lire la plus haute.",
         beyond: "Au-delà de la dernière ligne visible, il faut plus haut.",
-        margin: "Marge de {margin:g} m au-dessus du terrain. Lignes à {radii} km de vol.",
+        margin: "Marge de {margin:g} m au-dessus du terrain. Lignes à {radii} de vol.",
         warning_with_ground: "Les lignes ignorent le vent et les espaces aériens. Ne remplace pas la carte officielle \
             en vigueur.",
         ground: "Chaque ligne compte avec les détours : le vol passe à côté ou au-dessus du relief, à {clearance:g} m du \
@@ -120,8 +129,13 @@ static ENGLISH: Texts = Texts {
         Between two bars, read the higher one.",
     whole: "whole area",
     beyond: "Beyond the last visible circle, more altitude is needed.",
-    margin: "Margin of {margin:g} m above the field. Circles at {radii} km.",
+    margin: "Margin of {margin:g} m above the field. Circles at {radii}.",
     back: "Explanations on the back: read them before you use the map.",
+    before: "Explanations on page {page}: read them before you use the map.",
+    contents: "Contents",
+    vac: "VAC charts: SIA, in force from {from:%Y-%m-%d} to {until:%Y-%m-%d}. On the map, the number before \
+        an airfield is that of its VAC chart. Read the NOTAM and the SUP AIP before the flight.",
+    vac_first: "Only the first landing chart of each airfield is here, without its instructions.",
     warning: "Circles ignore terrain, wind and airspace. This map does not replace the current official \
         chart.",
     warning_with_ground: "Circles ignore wind and airspace. This map does not replace the current official chart.",
@@ -139,7 +153,7 @@ static ENGLISH: Texts = Texts {
         altitude: "Lowest altitude on each line, in {unit} (QNH):",
         between: "Between two lines, read the higher one.",
         beyond: "Beyond the last visible line, more altitude is needed.",
-        margin: "Margin of {margin:g} m above the field. Lines at {radii} km of glide.",
+        margin: "Margin of {margin:g} m above the field. Lines at {radii} of glide.",
         warning_with_ground: "Lines ignore wind and airspace. This map does not replace the current official chart.",
         ground: "Each line counts with detours: the glide passes beside or above the terrain, at least {clearance:g} m \
             from the ground ({file}), and its way is not drawn. Thin lines: slopes higher than the line.",

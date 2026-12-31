@@ -65,6 +65,15 @@ impl Message {
         Self { template, values }
     }
 
+    /// What is said, without where.
+    pub fn core(&self) -> &Self {
+        let inner = self.values.iter().find_map(|(name, value)| match value {
+            Value::Message(message) if *name == "warning" => Some(message),
+            _ => None,
+        });
+        inner.map_or(self, |inner| inner.core())
+    }
+
     /// The text of a value, or nothing when the message has no such value.
     pub fn text_of(&self, name: &str) -> Option<&str> {
         self.values.iter().find(|(known, _)| *known == name).and_then(|(_, value)| match value {

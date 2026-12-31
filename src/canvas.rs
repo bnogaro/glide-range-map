@@ -273,6 +273,6 @@ mod tests {
         let mut canvas = Canvas::default();
         canvas.text(1.0, 2.0, Font::Bold, 8.0, "é (a) \\ Ω\n");
         let content = String::from_utf8(canvas.into_content()).unwrap();
-        assert_eq!(content, "BT /Helvetica-Bold 8 Tf 1 2 Td (\\351 \\(a\\) \\\\ ??) Tj ET\n");
+        assert_eq!(content, "BT /LiberationSans-Bold 8 Tf 1 2 Td (\\351 \\(a\\) \\\\ ??) Tj ET\n");
     }
 }

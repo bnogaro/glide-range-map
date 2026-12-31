@@ -8,9 +8,11 @@ use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser};
 
 use crate::airspace::{ALLOWED, Airspace, GROUPS, read_airspace};
+use crate::booklet::{Booklet, Extras, Vac, make_booklet};
 use crate::charts::{ChartSheet, file_digest, identify_chart};
 use crate::glide::{GlideSettings, Unit, circles_for, spaced_radii};
-use crate::messages::{Error, short};
+use crate::internet::{Internet, Web};
+use crate::messages::{Error, Message, short};
 use crate::render::{Centre, LetterWidth, Lettering, Map, MapRequest, PageSettings, Paper, render_map};
 use crate::sites::{LandingSite, add_sites, read_sites};
 use crate::terrain::{CLEARANCE_M, Ground};
@@ -32,12 +34,12 @@ struct Arguments {
     /// Metres above the field
     #[arg(long, default_value_t = 300.0)]
     margin: f64,
-    /// Kilometres between circles
-    #[arg(long, default_value_t = 5.0)]
-    spacing: f64,
-    /// Kilometres
-    #[arg(long, default_value_t = 20.0)]
-    largest: f64,
+    /// Kilometres between circles. In a booklet with two maps, one for both or one for each
+    #[arg(long, value_delimiter = ',', default_value = "5")]
+    spacing: Vec<f64>,
+    /// Kilometres. In a booklet with two maps, one for both or one for each
+    #[arg(long, value_delimiter = ',', default_value = "20")]
+    largest: Vec<f64>,
     /// Altitudes in feet
     #[arg(long)]
     feet: bool,
@@ -57,13 +59,40 @@ struct MapArguments {
     /// Name or code of the site at the centre [default: the first site]
     #[arg(long)]
     centre: Option<String>,
+    /// Kilometres to move the map to the north, or to the south below zero. In a booklet with two maps, one for both
+    /// or one for each: 0,15 moves only the second
+    #[arg(long, value_name = "KM", value_delimiter = ',', default_value = "0", allow_hyphen_values = true)]
+    north: Vec<f64>,
+    /// The same to the east, or to the west below zero
+    #[arg(long, value_name = "KM", value_delimiter = ',', default_value = "0", allow_hyphen_values = true)]
+    east: Vec<f64>,
     #[arg(long, default_value = "a3", value_parser = ["a5", "a4", "a3"])]
     paper: String,
+    /// In a booklet, only for a map over two pages: turn the booklet to read it
     #[arg(long)]
     portrait: bool,
-    /// For example 250000 [default: the scale of the chart]
-    #[arg(long)]
-    scale: Option<u32>,
+    /// Make a booklet of A5 or A6 pages, with the map on one page or over two facing ones, then the VAC chart of each
+    /// airfield on the map, downloaded from the SIA, then the checklists. Two numbers make two maps: 1,2 is one on one
+    /// page, then one over two
+    #[arg(long, value_name = "MAP PAGES", value_parser = clap::value_parser!(u8).range(1..=2),
+        value_delimiter = ',', conflicts_with = "paper")]
+    booklet: Vec<u8>,
+    /// With --booklet, the size of its pages when it is closed
+    #[arg(long, default_value = "a5", value_parser = ["a5", "a6"], requires = "booklet")]
+    booklet_page: String,
+    /// With --booklet, a file for a print shop: 5 mm more on each side of the pages, to cut off. Maps go to the edge
+    /// of the paper, text stays away from it, and blank pages at the end make a multiple of four
+    #[arg(long, requires = "booklet")]
+    print_shop: bool,
+    /// With --booklet, every page of the VAC charts, not only the first landing chart of each airfield
+    #[arg(long, requires = "booklet")]
+    all_vac_pages: bool,
+    /// With --booklet, PDF files to put at its end, without their white margins
+    #[arg(long, num_args = 1.., value_name = "PDF", requires = "booklet")]
+    checklist: Vec<PathBuf>,
+    /// For example 250000, or 125000,250000 in a booklet with two maps [default: the scale of the chart]
+    #[arg(long, value_delimiter = ',')]
+    scale: Vec<u32>,
     /// Cut the circles of neighbouring sites where both need the same altitude
     #[arg(long)]
     no_overlap: bool,
@@ -116,12 +145,27 @@ impl Arguments {
     /// Why some of the options do not go together, or None when they do.
     fn conflict(&self) -> Option<&'static str> {
         let map = &self.map;
-        if map.whole_area && !map.no_overlap {
+        let maps = map.booklet.len().max(1);
+        let fits = |values: usize| values <= 1 || values == maps;
+        if maps > 2 {
+            Some("--booklet makes at most two maps")
+        } else if ![map.scale.len(), self.spacing.len(), self.largest.len(), map.north.len(), map.east.len()]
+            .into_iter()
+            .all(fits)
+        {
+            Some("--scale, --spacing, --largest, --north and --east take one value, or one for each map of --booklet")
+        } else if map.portrait && !map.booklet.is_empty() && !map.booklet.contains(&2) {
+            Some("in a booklet, --portrait is for a map over two pages")
+        } else if maps == 2 && map.scale.len() < 2 {
+            Some("two maps in a booklet need two scales, for example --scale 125000,250000")
+        } else if map.whole_area && !map.no_overlap {
             Some("--whole-area only works with --no-overlap")
         } else if map.no_lines && !map.no_overlap {
             Some("--no-lines only works with --no-overlap")
         } else if map.line_glide.is_some() && !map.no_overlap {
             Some("--line-glide only works with --no-overlap")
+        } else if !map.booklet.is_empty() && map.chart.is_none() {
+            Some("--booklet only works with --chart")
         } else if map.terrain.is_some() && map.chart.is_none() {
             Some("--terrain only works with --chart")
         } else if map.straight && map.terrain.is_none() {
@@ -154,7 +198,7 @@ impl Said {
 }
 
 pub fn main() -> ExitCode {
-    let (said, code) = run(std::env::args_os(), identify_chart);
+    let (said, code) = run(std::env::args_os(), identify_chart, &Web);
     print!("{}", said.results);
     eprint!("{}", said.notes);
     ExitCode::from(code)
@@ -164,7 +208,7 @@ pub fn main() -> ExitCode {
 pub type Identify = fn(&Path, &str) -> Result<ChartSheet, Error>;
 
 /// Run the command, and return what it says with its exit code.
-pub fn run(arguments: impl IntoIterator<Item = OsString>, identify: Identify) -> (Said, u8) {
+pub fn run(arguments: impl IntoIterator<Item = OsString>, identify: Identify, internet: &dyn Internet) -> (Said, u8) {
     let mut said = Said::default();
     let arguments = Arguments::try_parse_from(arguments).and_then(|arguments| match arguments.conflict() {
         Some(problem) => Err(Arguments::command().error(ErrorKind::ArgumentConflict, problem)),
@@ -182,7 +226,7 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>, identify: Identify) ->
             return (said, u8::try_from(error.exit_code()).unwrap_or(2));
         }
     };
-    match answer(&arguments, identify, &mut said) {
+    match answer(&arguments, identify, internet, &mut said) {
         Ok(()) => (said, 0),
         Err(error) => {
             said.note(&format!("Error: {error}"));
@@ -191,32 +235,40 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>, identify: Identify) ->
     }
 }
 
-fn answer(arguments: &Arguments, identify: Identify, said: &mut Said) -> Result<(), Error> {
-    let radii = spaced_radii(arguments.spacing, arguments.largest)?;
+fn answer(arguments: &Arguments, identify: Identify, internet: &dyn Internet, said: &mut Said) -> Result<(), Error> {
     let unit = if arguments.feet { Unit::Feet } else { Unit::Metres };
-    let mut settings = GlideSettings::new(&radii, &arguments.glide, arguments.margin, unit)?;
-    if let Some(ratio) = arguments.map.line_glide {
-        settings = settings.with_line_ratio(ratio)?;
-    }
+    let settings: Vec<GlideSettings> = (0..arguments.map.booklet.len().max(1))
+        .map(|n| {
+            let radii = spaced_radii(of_map(&arguments.spacing, n), of_map(&arguments.largest, n))?;
+            let settings = GlideSettings::new(&radii, &arguments.glide, arguments.margin, unit)?;
+            arguments.map.line_glide.map_or(Ok(settings.clone()), |ratio| settings.with_line_ratio(ratio))
+        })
+        .collect::<Result<_, Error>>()?;
     let mut sites = load(&arguments.files, said)?;
     if !arguments.site.is_empty() {
         sites.retain(|site| arguments.site.iter().any(|text| matches(site, text)));
     }
     if let Some(chart) = &arguments.map.chart {
         let sheet = identify(chart, &file_digest(chart)?)?;
-        return write_map(&arguments.map, (chart, &sheet), &sites, &settings, said);
+        return write_map(&arguments.map, (chart, &sheet), &sites, &settings, internet, said);
     }
     for site in &sites {
-        say_site(site, &settings, said);
+        say_site(site, &settings[0], said);
     }
     Ok(())
+}
+
+/// The value for this map: there is one for all of them, or one for each.
+fn of_map<T: Copy>(values: &[T], map: usize) -> T {
+    values[map.min(values.len() - 1)]
 }
 
 fn write_map(
     map: &MapArguments,
     (chart, sheet): (&Path, &ChartSheet),
     sites: &[LandingSite],
-    settings: &GlideSettings,
+    settings: &[GlideSettings],
+    internet: &dyn Internet,
     said: &mut Said,
 ) -> Result<(), Error> {
     let centre = sites
@@ -232,13 +284,20 @@ fn write_map(
             detours: !map.straight,
         }),
     };
-    let page = PageSettings {
+    let leaf = if map.booklet_page == "a6" { Paper::A6 } else { Paper::A5 };
+    let page_of = |n: usize| PageSettings {
         centre: Centre::from(centre),
+        moved_km: (of_map(&map.east, n), of_map(&map.north, n)),
         created: jiff::ZonedDateTime::now().date(),
         // The command line has refused anything else.
-        paper: Paper::from_code(&map.paper).unwrap_or(Paper::A3),
-        landscape: !map.portrait,
-        scale: map.scale.map_or(sheet.scale.round(), f64::from),
+        paper: match map.booklet.get(n) {
+            None => Paper::from_code(&map.paper).unwrap_or(Paper::A3),
+            Some(1) => leaf,
+            Some(_) => leaf.facing(),
+        },
+        landscape: !map.portrait && map.booklet.get(n) != Some(&1),
+        to_the_edge: map.print_shop,
+        scale: if map.scale.is_empty() { sheet.scale.round() } else { f64::from(of_map(&map.scale, n)) },
         language: Language::from_code(&map.language).unwrap_or(Language::French),
         overlap: !map.no_overlap,
         whole_area: map.whole_area,
@@ -248,16 +307,50 @@ fn write_map(
             size: map.letter_size,
             background: map.label_background,
         },
-        ground,
+        ground: ground.clone(),
     };
-    let Map { pdf, warnings, .. } = render_map(&MapRequest { chart, sheet, sites, settings, page: &page })?;
-    std::fs::write(&map.output, pdf).map_err(Error::on(&map.output))?;
+    let pages: Vec<PageSettings> = (0..settings.len()).map(page_of).collect();
+    let requests: Vec<MapRequest<'_>> = settings
+        .iter()
+        .zip(&pages)
+        .map(|(settings, page)| MapRequest { chart, sheet, sites, settings, page, explained_on: None })
+        .collect();
+    if !map.booklet.is_empty() {
+        let extras = Extras {
+            vac: if map.all_vac_pages { Vac::AllPages } else { Vac::Landing },
+            checklists: &map.checklist,
+            kept: None,
+        };
+        let Booklet { pdf, pages, warnings, .. } = make_booklet(&requests, extras, internet)?;
+        write(&map.output, &pdf, &warnings, said)?;
+        said.result(&format!(
+            "{} written, with {} pages of {}",
+            map.output.display(),
+            pages.len(),
+            leaf.code().to_uppercase()
+        ));
+        said.result(if map.print_shop {
+            "Send it to a print shop as it is: each page has 5 mm on every side to cut off"
+        } else if leaf == Paper::A6 {
+            "Print it at 100% on both sides of A6 paper, or as a booklet on A5 paper"
+        } else {
+            "Print it at 100% on both sides of A5 paper, or as a booklet on A4 paper"
+        });
+        return Ok(());
+    }
+    let Map { pdf, warnings, .. } = render_map(&requests[0])?;
+    write(&map.output, &pdf, &warnings, said)?;
+    said.result(&format!("{} written: print it at 100%, without fitting it to the page", map.output.display()));
+    if pages[0].paper.explains_on_back() {
+        said.result("Print on both sides: the explanations are on the back, page 2");
+    }
+    Ok(())
+}
+
+fn write(output: &Path, pdf: &[u8], warnings: &[Message], said: &mut Said) -> Result<(), Error> {
+    std::fs::write(output, pdf).map_err(Error::on(output))?;
     for warning in warnings {
         said.note(&format!("Warning: {warning}"));
-    }
-    said.result(&format!("{} written: print it at 100%, without fitting it to the page", map.output.display()));
-    if page.paper.explains_on_back() {
-        said.result("Print on both sides: the explanations are on the back, page 2");
     }
     Ok(())
 }

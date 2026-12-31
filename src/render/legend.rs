@@ -1,4 +1,5 @@
-use super::layout::{Layout, PAGE_MARGIN, PageSettings};
+use super::labels::Badge;
+use super::layout::{Layout, PageSettings};
 use super::ruler::{Ruler, SAMPLE_WIDTH};
 use super::{BLACK, ratio_colour};
 use crate::airspace::{Airspace, GROUPS};
@@ -24,6 +25,11 @@ const BACK_SIZE: f64 = 9.0;
 /// Between two paragraphs of the back, and from line to line, in sizes of the letters.
 const BACK_GAP: f64 = 0.6;
 pub const LINE: f64 = 1.15;
+/// From row to row of the contents, in sizes of the letters.
+const ENTRY: f64 = 1.5;
+/// For the number of an entry, in sizes of the letters.
+const MARK_ROOM: f64 = 2.2;
+const COLUMN_GAP: f64 = 6.0 * MM;
 const GAP: f64 = 6.0;
 const LONGEST_BAR: f64 = 60.0 * MM;
 
@@ -50,7 +56,7 @@ impl Legend {
     pub fn new(sheet: &ChartSheet, sites: &[LandingSite], settings: &GlideSettings, page: &PageSettings) -> Self {
         let width = page.legend_width();
         let title_room = width - bar_km(page.scale, LONGEST_BAR) * kilometre(page.scale) - GAP;
-        let paragraphs: Vec<Paragraph> = explanations(sheet, sites, settings, page)
+        let paragraphs: Vec<Paragraph> = explanations(sheet, sites, (settings, page), &[])
             .into_iter()
             .map(|(font, text)| Paragraph::fitted(font, &text, width))
             .collect();
@@ -176,7 +182,7 @@ pub fn altitude_title(settings: &GlideSettings, page: &PageSettings) -> String {
     fill(text, &[("unit", settings.unit().symbol().into())])
 }
 
-pub fn line_title(settings: &GlideSettings, page: &PageSettings, ruler: Ruler) -> String {
+fn line_title(settings: &GlideSettings, page: &PageSettings, ruler: Ruler) -> String {
     let (step, long) = (ruler.step.to_string().into(), ruler.long_step().to_string().into());
     let unit = settings.unit().symbol().into();
     let values = [("unit", unit), ("ratio", settings.line_ratio().into()), ("step", step), ("long", long)];
@@ -187,40 +193,121 @@ pub fn ratio_text(page: &PageSettings, ratio: f64) -> String {
     format!("{} = {} {}", short(ratio), page.language.texts().ratio, short(ratio))
 }
 
-/// The instructions of the page on the back, with all the explanations.
-pub fn draw_back(sheet: &ChartSheet, sites: &[LandingSite], settings: &GlideSettings, page: &PageSettings) -> Vec<u8> {
-    let (width, height) = (page.legend_width(), page.page_size().1 - 2.0 * PAGE_MARGIN);
+/// The other pages of a booklet, for its explanations.
+#[derive(Default)]
+pub struct Contents {
+    /// About the charts of the airfields.
+    pub note: Option<String>,
+    /// What there is, in its order.
+    pub entries: Vec<Entry>,
+}
+
+/// One thing in a booklet, with the number or letter that is on its pages.
+pub struct Entry {
+    pub mark: String,
+    pub name: String,
+    pub colour: Colour,
+}
+
+impl Entry {
+    fn badge(&self, size: f64) -> Badge<'_> {
+        Badge { text: &self.mark, font: Font::Bold, size, colour: self.colour }
+    }
+}
+
+/// How one of the maps of a booklet is drawn.
+pub type Drawing<'a> = (&'a GlideSettings, &'a PageSettings);
+
+/// The instructions of the page with all the explanations of a map, and of the others in its booklet.
+pub fn draw_back(
+    sheet: &ChartSheet,
+    sites: &[LandingSite],
+    (settings, page): Drawing<'_>,
+    others: &[Drawing<'_>],
+    contents: &Contents,
+) -> Vec<u8> {
+    let page_size = page.back_size();
+    let margin = page.text_margin();
+    let (width, height) = (page_size.0 - 2.0 * margin, page_size.1 - 2.0 * margin);
     let title = title(page);
     let title_size = TITLE_SIZE.min(TITLE_SIZE * width / Font::Bold.width(&title, TITLE_SIZE));
-    let texts = explanations(sheet, sites, settings, page);
+    let mut texts = explanations(sheet, sites, (settings, page), others);
+    // Right before what is said about these lines.
+    let lines = line_titles((settings, page), others);
+    let sample_after = lines.len();
+    texts.splice(1..1, lines.into_iter().map(|title| (Font::Bold, title)));
+    texts.extend(contents.note.iter().map(|note| (Font::Bold, note.clone())));
+    let entries = &contents.entries;
+    // In two columns, under their title and an empty row.
+    let rows = if entries.is_empty() { 0 } else { 2 + entries.len().div_ceil(2) };
+    let column = (width - COLUMN_GAP) / 2.0;
     let mut size = BACK_SIZE;
     // A list of many files or zones needs smaller letters to stay on the page.
     let paragraphs = loop {
-        let paragraphs: Vec<(Font, Vec<String>)> =
+        let mut paragraphs: Vec<(Font, Vec<String>)> =
             texts.iter().map(|(font, text)| (*font, wrapped(*font, text, size, width))).collect();
+        if sample_after > 0 {
+            let (font, lines) = &mut paragraphs[sample_after];
+            if lines.last().is_none_or(|last| font.width(last, size) + GAP + SAMPLE_WIDTH > width) {
+                lines.push(String::new());
+            }
+        }
         let lines: usize = paragraphs.iter().map(|(_, lines)| lines.len()).sum();
-        let used = TITLE_SIZE + (LINE * lines as f64 + BACK_GAP * paragraphs.len() as f64) * size;
+        let used = TITLE_SIZE + (LINE * lines as f64 + BACK_GAP * paragraphs.len() as f64 + ENTRY * rows as f64) * size;
         let fits = |(font, lines): &(Font, Vec<String>)| lines.iter().all(|line| font.width(line, size) <= width);
-        if used <= height && paragraphs.iter().all(fits) {
+        let is_short = |entry: &Entry| MARK_ROOM * size + Font::Regular.width(&entry.name, size) <= column;
+        if used <= height && paragraphs.iter().all(fits) && entries.iter().all(is_short) {
             break paragraphs;
         }
         size *= 0.95;
     };
     let mut canvas = Canvas::default();
     canvas.fill_colour(BLACK);
-    let mut y = page.page_size().1 - PAGE_MARGIN - TITLE_SIZE;
-    canvas.text(PAGE_MARGIN, y, Font::Bold, title_size, &title);
-    for (font, lines) in paragraphs {
+    let mut y = page_size.1 - margin - TITLE_SIZE;
+    canvas.text(margin, y, Font::Bold, title_size, &title);
+    for (n, (font, lines)) in paragraphs.iter().enumerate() {
         y -= BACK_GAP * size;
         for line in lines {
             y -= LINE * size;
-            canvas.text(PAGE_MARGIN, y, font, size, &line);
+            canvas.text(margin, y, *font, size, line);
         }
+        if let Some(last) = lines.last().filter(|_| n > 0 && n == sample_after) {
+            // Alone on its row, it goes a little lower: the long bars are higher than letters.
+            let (after, up) = if last.is_empty() { (0.0, 0.0) } else { (font.width(last, size) + GAP, 0.35) };
+            Ruler::new(page.scale, settings).draw_sample(&mut canvas, margin + after, y + up * size);
+            canvas.fill_colour(BLACK);
+        }
+    }
+    if rows > 0 {
+        y -= 2.0 * ENTRY * size;
+        canvas.text(margin, y, Font::Bold, size, page.language.texts().contents);
+    }
+    for (n, entry) in entries.iter().enumerate() {
+        let (side, row) = (n / (rows - 2), n % (rows - 2));
+        let left = margin + side as f64 * (column + COLUMN_GAP);
+        let y = y - ENTRY * size * (row + 1) as f64;
+        entry.badge(size).draw(&mut canvas, left, y - 0.2 * size);
+        canvas.fill_colour(BLACK);
+        canvas.text(left + MARK_ROOM * size, y, Font::Regular, size, &entry.name);
     }
     canvas.into_content()
 }
 
-pub fn warning(page: &PageSettings) -> &'static str {
+/// What the bars of the lines between sites mean, for each map where they mean something else.
+fn line_titles((settings, page): Drawing<'_>, others: &[Drawing<'_>]) -> Vec<String> {
+    if !page.draws_lines() {
+        return Vec::new();
+    }
+    let title = |(settings, page): &Drawing<'_>| line_title(settings, page, Ruler::new(page.scale, settings));
+    let first = title(&(settings, page));
+    if others.iter().all(|other| title(other) == first) {
+        return vec![first];
+    }
+    let of_map = |map: &Drawing<'_>| format!("{} (1:{})", title(map), in_thousands(map.1.scale));
+    std::iter::once(&(settings, page)).chain(others).map(of_map).collect()
+}
+
+fn warning(page: &PageSettings) -> &'static str {
     let texts = page.language.texts();
     match (&page.ground, page.airspace()) {
         (_, Some(_)) if page.has_detours() => texts.detours.warning_with_airspace,
@@ -234,17 +321,27 @@ pub fn warning(page: &PageSettings) -> &'static str {
 fn explanations(
     sheet: &ChartSheet,
     sites: &[LandingSite],
-    settings: &GlideSettings,
-    page: &PageSettings,
+    (settings, page): Drawing<'_>,
+    others: &[Drawing<'_>],
 ) -> Vec<(Font, String)> {
     let texts = page.language.texts();
     let (ground, airspace) = (page.ground.as_ref(), page.airspace());
     let detours = page.has_detours().then_some(&texts.detours);
 
-    let radii: Vec<String> = settings.radii_km().iter().map(|&radius| short(radius)).collect();
+    let radii_of = |settings: &GlideSettings| {
+        let radii: Vec<String> = settings.radii_km().iter().map(|&radius| short(radius)).collect();
+        format!("{} km", radii.join(", "))
+    };
+    let radii = if others.iter().all(|(other, _)| other.radii_km() == settings.radii_km()) {
+        radii_of(settings)
+    } else {
+        let of_map =
+            |(settings, page): &Drawing<'_>| format!("{} (1:{})", radii_of(settings), in_thousands(page.scale));
+        std::iter::once(&(settings, page)).chain(others).map(of_map).collect::<Vec<_>>().join(" / ")
+    };
     let margin = fill(
         detours.map_or(texts.margin, |detours| detours.margin),
-        &[("margin", settings.margin_m().into()), ("radii", radii.join(", ").into())],
+        &[("margin", settings.margin_m().into()), ("radii", radii.into())],
     );
     let mut reading = vec![margin.as_str(), detours.map_or(texts.between, |detours| detours.between)];
     // Ground can be left outside the last circle that shows, and its altitude is too low there.
@@ -314,7 +411,7 @@ pub fn draw_bar(canvas: &mut Canvas, left: f64, y: f64, scale: f64, longest: f64
 }
 
 /// A whole number with a space between thousands.
-fn in_thousands(value: f64) -> String {
+pub fn in_thousands(value: f64) -> String {
     let digits = format!("{value:.0}");
     let groups: Vec<&str> =
         digits.as_bytes().rchunks(3).rev().map(|group| std::str::from_utf8(group).unwrap_or("")).collect();
@@ -374,12 +471,13 @@ mod tests {
                 source: format!("sites number {number}.cup"),
             };
             let sites: Vec<LandingSite> = (0..count).map(site).collect();
-            let back = String::from_utf8(draw_back(&sheet(), &sites, &settings(), &page)).unwrap();
+            let back = String::from_utf8(draw_back(&sheet(), &sites, (&settings(), &page), &[], &Contents::default()))
+                .unwrap();
             assert!((0..count).all(|number| back.contains(&format!("{number}.cup"))));
             let heights = back.lines().filter_map(|line| line.split_once(" Td")?.0.rsplit(' ').next()?.parse().ok());
             heights.fold(f64::INFINITY, f64::min)
         };
-        assert!(lowest(1) >= PAGE_MARGIN && lowest(300) >= PAGE_MARGIN);
+        assert!(lowest(1) >= page.paper.margin() && lowest(300) >= page.paper.margin());
     }
 
     #[test]

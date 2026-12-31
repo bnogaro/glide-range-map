@@ -63,7 +63,8 @@ the world from [XCSoar](https://download.xcsoar.org/), [planeur.net](https://git
 and [openAIP](https://www.openaip.net/) (CC BY-NC 4.0). The airspace includes that of
 the countries around, where openAIP has it. The chart is not included, because the SIA
 wants an account. "Where to find it?", beside each kind of file, links to the pages to
-download it by hand. Nothing else in the program uses the internet.
+download it by hand. Nothing else in the program uses the internet, except a
+booklet, for its VAC charts.
 
 Names and altitudes are written in narrow letters, straight on the chart, with only a thin
 white edge. In the "Map" section, you can choose wider letters, their size, and a white
@@ -195,11 +196,76 @@ own is only made larger or smaller: at 1:125 000, the SIA chart shows nothing mo
 twice as large. The smaller the page and the larger the scale, the fewer sites fit on it,
 and a site outside the map has no circles on it.
 
-On A5, the map fills the page. The glide ratios, the scale and the warning are in a box in
-the corner of the map that hides the fewest sites, and the explanations are on a second page,
-to print on the back. A site under the box is left out, with a warning.
+On A5, the map fills the page. The glide ratios and the scale are in a box in the
+corner of the map that hides the fewest sites. How to read the lines, and what they ignore,
+is on a second page, to print on the back. A site under the box is left out, with a warning.
 
 Print the PDF at 100%, without fitting it to the page, or the scale is wrong.
+
+### Print a booklet for the flight
+
+In the "Map" section, choose "Booklet" as the paper. The map goes on one page, or over
+two facing pages. A "Booklet" section then has the rest: a second map, the VAC charts, and
+your checklists. The preview shows the pages as in the booklet, two at a time: turn them with
+the arrows above it, or the Page Up and Page Down keys. A click on the first map centres it
+there. A click on the second map moves only that one, for example towards where you fly cross-country.
+
+The VAC charts are downloaded once and kept until the SIA publishes the next ones, every
+28 days. Without them there is no booklet: choose "None" to make one offline. Check the date
+in the contents of the booklet, and print it again when it has passed.
+
+To have it printed by a print shop, tick "For a print shop" (`--print-shop`) and send the file as
+it is. Each page has 5 mm more on every side, to be cut off: 115 × 158 mm for A6, and 158 × 220 mm for A5. The
+maps go to the edge of the paper and over the fold, without a frame. Everything else stays 5 mm away
+from the cut and 10 mm from the binding, except on a map over two pages, where names and altitudes only
+avoid the fold itself. Blank pages at the end make a multiple of four. Fonts and pictures are in the
+file, but letters are not turned into shapes.
+
+On the command line:
+
+```console
+$ cargo run --release -- sites.cup --chart carte_toulouse_edition_02_2026.pdf --centre LFMG --no-overlap \
+    --booklet 2 --checklist cris.pdf tvbcr.pdf --output booklet.pdf
+```
+
+It makes A5 pages, to print on both sides of A5 paper, or on A4 paper with the booklet
+printing of your PDF reader. For a small cockpit, "A6 pages" (`--booklet-page a6`) makes a booklet
+that is A6 when closed and A5 when open, to print on A5 paper. The maps keep their scale and
+show less ground, and the VAC charts, made for A5, are 30% smaller. In both sizes, print at 100%,
+or the scale of the maps is wrong:
+
+1. The map, on one page with its explanations on the back (`--booklet 1`), or over two
+   facing pages with its explanations before them (`--booklet 2`). Between two facing pages, each keeps
+   5 mm of white, because printers and bindings hide what is there. No altitude is written
+   across the fold, and the map moves aside to keep its centre 15 mm away from it. With
+   `--portrait`, the map over two pages is higher than wide: turn the booklet to the right to read it.
+2. The first landing chart ("carte VAC") of each airfield on the map, downloaded from the
+   [SIA](https://www.sia.aviation-civile.gouv.fr/) in the version of the day, at its own
+   scale. `--all-vac-pages` adds its other pages, with the instructions of the airfield. Other sites,
+   such as ultralight fields and outlanding fields, have no such chart. The charts are numbered
+   from 1, and the map has the same number before the name of the airfield.
+3. Your checklists, without their white margins and as large as the page allows, with letters from A.
+
+A booklet can have two maps at different scales, for example one page for local flights
+and two facing pages for cross-country ones. `--spacing` and `--largest` can also have one value for
+each map:
+
+```console
+$ cargo run --release -- sites.cup --chart carte_toulouse_edition_02_2026.pdf --centre LFMG --no-overlap \
+    --booklet 1,2 --scale 125000,500000 --spacing 5,10 --largest 10,40 --output booklet.pdf
+```
+
+`--north 0,15` moves the second map 15 km to the north, for an airfield where every flight leaves that way,
+and `--east` does the same to the east. Below zero, they move it to the south and to the west.
+
+A small map is then the first page, and the explanations come after the large one. An airfield has
+the same VAC number on both maps.
+
+The page with the explanations has the contents, and until when the VAC charts are in force:
+make the booklet again after that. If a chart cannot be downloaded, there is no booklet.
+
+### About the chart
+
 The chart itself is not included here. A chart or edition that has not been
 positioned yet is refused here, because misplaced circles would look right and
 be wrong: place it in the window instead. Leaving out `--site` draws every site of the file on the map.
@@ -272,4 +338,5 @@ Commit messages follow [Conventional Commits](https://www.conventionalcommits.or
 GPL-3.0 or later. The fonts have their own licence, the OFL, in `assets/`:
 [Inter](https://rsms.me/inter/) in the window, and
 [Barlow Condensed](https://github.com/jpt/barlow) and
-[Archivo Narrow](https://github.com/Omnibus-Type/ArchivoNarrow) on the map.
+[Archivo Narrow](https://github.com/Omnibus-Type/ArchivoNarrow) for the labels of the map, and
+[Liberation Sans](https://github.com/liberationfonts/liberation-fonts) for its other texts.

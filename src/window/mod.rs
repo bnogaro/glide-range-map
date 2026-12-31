@@ -11,6 +11,7 @@ pub mod sources;
 mod widgets;
 pub mod words;
 
+use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -26,16 +27,20 @@ use eframe::egui::{
 use regex::Regex;
 
 use crate::airspace::read_airspace;
+use crate::booklet::Page;
+use crate::canvas::MM;
 use crate::form::{Form, key};
+use crate::internet::{Internet, Progress, Web};
 use crate::library::Library;
 use crate::messages::{Error, Message, Value};
-use crate::preview::{Outcome, Picture, draw};
+use crate::preview::{OpenBooklet, Outcome, Picture, Shown, draw, draw_booklet};
+use crate::render::{self, CUT, Paper, in_thousands};
 use crate::sites::LandingSite;
-use downloads::{Area, Internet, Progress, Web};
+use downloads::Area;
 use files::{Added, Chart, Dialogs, Role, SystemDialogs};
 use look::Icon;
 use placing::Placing;
-use widgets::{Typed, Zoomed, cross, icon_button};
+use widgets::{Typed, Zoomed, cross, icon_button, icon_only};
 
 /// In the order they are tried. Only OpenGL draws a map smaller than it is without losing its small print, but some
 /// Windows computers do not have it.
@@ -57,6 +62,12 @@ enum Event {
     Downloaded(Result<(Vec<Added>, String), Error>),
     /// The chart being placed is kept.
     Placed(Result<Chart, Error>),
+    /// Another opening of the booklet in this file.
+    Turned {
+        pdf: Arc<Vec<u8>>,
+        opening: usize,
+        picture: Result<ColorImage, Error>,
+    },
     Placing(placing::Loaded),
     /// A mistake in this program.
     Crashed,
@@ -73,6 +84,8 @@ struct Drawn {
 enum Section {
     Files,
     Map,
+    /// Only when the map goes in a booklet.
+    Booklet,
     Circles,
     Airspace,
     Sites,
@@ -99,6 +112,10 @@ pub struct App {
 
     outcome: Outcome,
     picture: Option<TextureHandle>,
+    /// Those of the other openings of the booklet that were looked at. None while one is being drawn.
+    openings: HashMap<usize, Option<TextureHandle>>,
+    /// What the next drawing shows of the booklet, when that is not what is shown now.
+    wanted: Option<Shown>,
     error: Option<Message>,
     /// About the last file, and whether it is a problem.
     notice: Option<(Message, bool)>,
@@ -206,6 +223,8 @@ impl App {
             downloading: None,
             outcome: Outcome { sites: Vec::new(), warnings: Vec::new(), drawing: None, stages: Vec::new() },
             picture: None,
+            openings: HashMap::new(),
+            wanted: None,
             error: None,
             notice: None,
             placing: None,
@@ -317,6 +336,17 @@ impl App {
                 self.notice = Some((error.message(), true));
             }
             Event::Saved(Ok(message)) => self.notice = Some((message, false)),
+            Event::Turned { pdf, opening, picture } => {
+                // The booklet can be another one by now.
+                if self.outcome.drawing.as_ref().is_some_and(|drawing| Arc::ptr_eq(&drawing.pdf, &pdf)) {
+                    match picture {
+                        Ok(picture) => {
+                            self.openings.insert(opening, Some(texture(ctx, "opening", picture)));
+                        }
+                        Err(error) => self.notice = Some((error.message(), true)),
+                    }
+                }
+            }
             Event::Placed(Ok(chart)) => {
                 self.placing = None;
                 self.use_chart(chart);
@@ -391,7 +421,11 @@ impl App {
     fn add_dropped(&mut self, ctx: &Context, paths: Vec<PathBuf>) {
         for path in paths {
             let library = self.library.clone();
-            if let Some(role) = Role::of(&path) {
+            // A PDF file is a chart, except where the checklists are.
+            let takes_checklists = self.form.booklet.is_on && self.open == Some(Section::Booklet);
+            let role = Role::of(&path);
+            let role = if takes_checklists && role == Some(Role::Chart) { Some(Role::Checklist) } else { role };
+            if let Some(role) = role {
                 self.start(ctx, move || Some(Event::Added(files::add(role, &path, &library))));
             } else {
                 let file = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -424,6 +458,11 @@ impl App {
             Added::Airspace(name) => {
                 self.form.airspace = name;
                 self.read_zones();
+            }
+            Added::Checklist(name) => {
+                if !self.form.booklet.checklists.contains(&name) {
+                    self.form.booklet.checklists.push(name);
+                }
             }
             Added::Settings(form) => {
                 self.form = *form;
@@ -467,6 +506,7 @@ impl App {
     fn watch(&mut self, ui: &Ui) {
         let now = ui.input(|input| input.time);
         if self.form != self.seen {
+            self.wanted = self.changed_map().or(self.wanted);
             (self.seen, self.since) = (self.form.clone(), now);
         }
         if self.busy || self.drawn.as_ref() == Some(&self.seen) {
@@ -480,9 +520,15 @@ impl App {
         self.busy = true;
         // Asked for again while it is drawn, as when a file is replaced, it is drawn once more.
         self.drawn = Some(self.form.clone());
-        let (form, library) = (self.form.clone(), self.library.clone());
+        let (form, library, internet) = (self.form.clone(), self.library.clone(), Arc::clone(&self.internet));
+        let shown = self.wanted.take().or(self.opening().map(Shown::Opening)).unwrap_or(Shown::Map(0));
         self.start(ui.ctx(), move || {
-            let mut outcome = draw(&form, &library, jiff::ZonedDateTime::now().date());
+            let today = jiff::ZonedDateTime::now().date();
+            let mut outcome = if form.booklet.is_on {
+                draw_booklet(&form, &library, today, &*internet, shown)
+            } else {
+                draw(&form, &library, today)
+            };
             // The window has its own copy on the graphics card, so the pixels are not kept twice.
             let drawing = outcome.as_mut().ok().and_then(|outcome| outcome.drawing.as_mut());
             let picture = drawing.map(|drawing| {
@@ -499,6 +545,38 @@ impl App {
         ui.ctx().request_repaint();
     }
 
+    /// The map of the booklet that was just changed, to show it.
+    fn changed_map(&self) -> Option<Shown> {
+        let (now, before) = (&self.form, &self.seen);
+        if now.booklet.second != before.booklet.second {
+            return Some(Shown::Map(usize::from(now.booklet.second.is_there)));
+        }
+        let of_first = |form: &Form| (form.booklet.is_on, form.booklet.page, form.booklet.pages, form.scale.to_bits());
+        (of_first(now) != of_first(before)).then_some(Shown::Map(0))
+    }
+
+    /// Of the booklet, the pages that are shown.
+    fn opening(&self) -> Option<usize> {
+        self.outcome.drawing.as_ref()?.booklet.as_ref().map(|booklet| booklet.opening)
+    }
+
+    /// Show other pages of the booklet.
+    fn turn_to(&mut self, ctx: &Context, opening: usize) {
+        let Some(drawing) = &mut self.outcome.drawing else { return };
+        let Some(booklet) = &mut drawing.booklet else { return };
+        booklet.opening = opening;
+        self.zoom = 1.0;
+        if self.openings.contains_key(&opening) {
+            return;
+        }
+        self.openings.insert(opening, None);
+        let (booklet, pdf) = (booklet.clone(), Arc::clone(&drawing.pdf));
+        self.start(ctx, move || {
+            let picture = booklet.picture(&pdf, opening).map(|picture| image(&picture));
+            Some(Event::Turned { pdf, opening, picture })
+        });
+    }
+
     fn receive_map(&mut self, ctx: &Context, drawn: Drawn) {
         self.busy = false;
         match drawn.outcome {
@@ -506,6 +584,7 @@ impl App {
                 self.outcome = outcome;
                 self.error = None;
                 self.picture = drawn.picture.map(|picture| texture(ctx, "map", picture));
+                self.openings = self.opening().map(|opening| (opening, self.picture.clone())).into_iter().collect();
             }
             Err(error) => self.error = Some(error.message()),
         }
@@ -565,6 +644,10 @@ impl App {
             card(ui, |ui| ui.label(text));
             return;
         }
+        if let Some(booklet) = self.outcome.drawing.as_ref().and_then(|drawing| drawing.booklet.clone()) {
+            self.show_booklet(ui, &booklet);
+            return;
+        }
         let (Some(picture), Some(drawing)) = (&self.picture, &self.outcome.drawing) else {
             if !self.busy {
                 let text = self.say("Add a chart and a site file to see the map.");
@@ -582,6 +665,80 @@ impl App {
         }
     }
 
+    /// Two pages at a time, as in the printed booklet.
+    fn show_booklet(&mut self, ui: &mut Ui, booklet: &OpenBooklet) {
+        let (opening, last) = (booklet.opening, booklet.openings() - 1);
+        let pages = booklet.pages_at(opening);
+        let total = booklet.pages.len();
+        let numbers = if pages.len() == 1 {
+            let values = vec![("page", (pages.start + 1).into()), ("total", total.into())];
+            self.tell(&Message::new("Page {page} of {total}", values))
+        } else {
+            let values = vec![("first", (pages.start + 1).into()), ("last", pages.end.into()), ("total", total.into())];
+            self.tell(&Message::new("Pages {first} and {last} of {total}", values))
+        };
+        let mut names: Vec<String> = booklet.pages[pages].iter().map(|page| self.name_of(page, booklet)).collect();
+        names.dedup();
+        let mut wanted = opening;
+        ui.horizontal(|ui| {
+            for (icon, name, is_there, to) in [
+                (Icon::Left, "Previous pages", opening > 0, opening.saturating_sub(1)),
+                (Icon::Right, "Next pages", opening < last, opening + 1),
+            ] {
+                let name = self.say(name);
+                let is_clicked = ui.add_enabled_ui(is_there, |ui| icon_only(ui, icon, &name, 32.0)).inner;
+                let key = if icon == Icon::Left { egui::Key::PageUp } else { egui::Key::PageDown };
+                if is_there && (is_clicked || ui.input(|input| input.key_pressed(key))) {
+                    wanted = to;
+                }
+            }
+            ui.label(RichText::new(numbers).font(look::bold(14.0)));
+            ui.add(egui::Label::new(RichText::new(names.join(", ")).color(look::SOFT)).truncate());
+        });
+        if wanted != opening {
+            self.turn_to(ui.ctx(), wanted);
+        }
+        let Some(Some(picture)) = self.openings.get(&opening) else {
+            ui.centered_and_justified(|ui| ui.add(Spinner::new().size(32.0).color(look::ACCENT)));
+            return;
+        };
+        let name = self.say(if booklet.has_map_at(opening) { "Map" } else { "Pages of the booklet" });
+        let zoom_names = self.zoom_names();
+        let view = Zoomed { name: &name, picture, zoom: &mut self.zoom };
+        let clicked = view.show(ui, zoom_names.each_ref().map(String::as_str), |_, _| ());
+        if let Some((number, point)) = clicked.and_then(|pixel| booklet.point_at(opening, pixel)) {
+            self.centre_map_at(number, &booklet.maps[number].layout, point);
+        }
+    }
+
+    /// Centre a map of the booklet on a point of its page. The second one stays beside the first one's centre.
+    fn centre_map_at(&mut self, number: usize, map: &render::Layout, point: (f64, f64)) {
+        if number == 0 {
+            let (lon, lat) = map.to_geographic(point.0, point.1);
+            self.form.centre_site.clear();
+            self.form.centre_point = Some([lon, lat]);
+        } else if let Some(drawing) = &self.outcome.drawing {
+            let centre = map.to_plane(map.from_geographic(drawing.centre.lon, drawing.centre.lat));
+            let point = map.to_plane(point);
+            // Whole kilometres are easier to read, and as good as a click. Without -0.
+            let whole = |km: f64| Some(km.round() + 0.0);
+            self.form.booklet.second.east_km = whole(point.0 - centre.0);
+            self.form.booklet.second.north_km = whole(point.1 - centre.1);
+        }
+    }
+
+    fn name_of(&self, page: &Page, booklet: &OpenBooklet) -> String {
+        match page {
+            Page::Map(number) => {
+                let scale = in_thousands(booklet.maps[*number].layout.scale());
+                self.say_with("Map at 1:{scale}", "scale", scale)
+            }
+            Page::Explanations => self.say("Explanations and contents"),
+            Page::Blank => self.say("Blank page"),
+            Page::Added(mark, name) => format!("{mark} {name}"),
+        }
+    }
+
     fn zoom_names(&self) -> [String; 3] {
         [self.say("Zoom out"), self.say("Fit"), self.say("Zoom in")]
     }
@@ -589,10 +746,12 @@ impl App {
     /// Whether the picture shows the settings as they are now.
     fn state(&self, ui: &mut Ui) {
         if !self.is_settled() {
-            ui.label(RichText::new(self.say("Drawing the map…")).color(look::INK));
+            let doing = if self.form.booklet.is_on { "Making the booklet…" } else { "Drawing the map…" };
+            ui.label(RichText::new(self.say(doing)).color(look::INK));
             ui.add(Spinner::new().size(18.0).color(look::ACCENT));
         } else if self.is_ready() {
-            ui.label(RichText::new(self.say("Map up to date")).color(look::GREEN));
+            let done = if self.form.booklet.is_on { "Booklet up to date" } else { "Map up to date" };
+            ui.label(RichText::new(self.say(done)).color(look::GREEN));
             let (rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), egui::Sense::hover());
             Icon::Done.paint(ui.painter(), rect, look::GREEN);
         }
@@ -635,7 +794,14 @@ impl App {
 }
 
 fn says_no_circles(warning: &Message) -> bool {
-    warning.template.contains("no circles")
+    warning.core().template.contains("no circles")
+}
+
+/// The width and height of a page for a print shop, before it is cut.
+fn uncut_mm(page: Paper) -> (f64, f64) {
+    let (width, height) = page.sides();
+    let uncut = |side: f64| ((side + 2.0 * CUT) / MM).round();
+    (uncut(width), uncut(height))
 }
 
 /// Something to read on the desk.
@@ -652,7 +818,16 @@ fn file_name_for(centre: &str, form: &Form) -> String {
     static OTHERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\w-]+").unwrap());
     let centre = OTHERS.replace_all(centre, "-");
     let centre = centre.trim_matches('-');
-    let start = if centre.is_empty() { "carte".to_owned() } else { format!("carte_{centre}") };
+    let kind = if form.booklet.is_on { "livret" } else { "carte" };
+    let start = if centre.is_empty() { kind.to_owned() } else { format!("{kind}_{centre}") };
+    if form.booklet.is_on {
+        let page = form.booklet.page.code().to_uppercase();
+        if form.booklet.to_the_edge {
+            let (width, height) = uncut_mm(form.booklet.page);
+            return format!("{start}_{page}_{width}x{height}mm.pdf");
+        }
+        return format!("{start}_{page}.pdf");
+    }
     format!("{start}_{}_{}.pdf", form.paper.code().to_uppercase(), form.scale)
 }
 

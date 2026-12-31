@@ -1,5 +1,7 @@
 //! Clicks through the window as a user does, on the made-up files.
 
+mod common;
+
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
@@ -7,16 +9,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use common::pdf;
 use eframe::egui::{self, DroppedFile, Event, Key, Modifiers, PointerButton, Pos2, accesskit::Role as Widget};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use glide_range_map::form::Form;
+use glide_range_map::booklet::Vac;
+use glide_range_map::form::{BookletForm, Form};
 use glide_range_map::geo::Projection;
+use glide_range_map::internet::Internet;
 use glide_range_map::library::Library;
 use glide_range_map::render::LetterWidth;
 use glide_range_map::texts::Language;
+use glide_range_map::vac::Cycle;
 use glide_range_map::window::App;
-use glide_range_map::window::downloads::Internet;
 use glide_range_map::window::files::{Dialogs, Role};
 use glide_range_map::window::sources::source;
 use glide_range_map::window::words::french;
@@ -353,6 +358,196 @@ fn the_pdf_is_saved_where_the_user_says() {
     *window.answers.save.lock().unwrap() = Some(window.path("no such folder/map.pdf"));
     window.click("Save the PDF…");
     window.wait_for_text("no such folder");
+}
+
+// The booklet
+
+/// The settings of a booklet, without what is downloaded.
+fn in_a_booklet() -> Form {
+    Form { booklet: BookletForm { is_on: true, vac: Vac::None, ..BookletForm::default() }, ..centred() }
+}
+
+/// Where the SIA has a file today.
+fn at_the_sia(path: &str) -> String {
+    let from = Cycle::on(jiff::ZonedDateTime::now().date()).from.strftime("%d_%b_%Y").to_string().to_uppercase();
+    format!("https://www.sia.aviation-civile.gouv.fr/media/dvd/eAIP_{from}/Atlas-VAC/{path}")
+}
+
+#[test]
+fn the_booklet_has_its_settings_only_when_it_is_chosen() {
+    let mut window = Window::new(&centred());
+    window.wait_for_map();
+    let more = "Second map, VAC charts, checklists…";
+    assert!(!window.has(more) && !window.has("Two facing pages") && !window.has("Page 1 of"));
+
+    window.click("Booklet");
+    window.click(more);
+    window.click("None");
+    window.wait_for_map();
+    assert!(window.harness.state().is_ready(), "{:?}", window.harness.root());
+    assert!(window.has("Page 1 of 2") && window.has("Map at 1:250 000") && window.has("Booklet up to date"));
+    assert_eq!(window.summary("Map"), "1:250\u{a0}000, booklet A5, Montagne Noire");
+    assert_eq!(window.summary("Booklet"), "One map");
+
+    let target = window.path("booklet.pdf");
+    *window.answers.save.lock().unwrap() = Some(target.clone());
+    window.click("Save the PDF…");
+    window.wait_for_text("Saved: ");
+    assert_eq!(*window.answers.name.lock().unwrap(), "livret_Montagne-Noire_A5.pdf");
+    assert_eq!(Document::load(target).unwrap().get_pages().len(), 2);
+
+    window.open("Map");
+    let before = window.view();
+    window.click("A6 pages");
+    window.wait_for_map();
+    // Smaller, with nearly the same shape.
+    assert!((window.view().aspect_ratio() - before.aspect_ratio()).abs() < 0.01);
+    assert!(window.has("booklet on A5 paper"));
+    *window.answers.save.lock().unwrap() = Some(window.path("small.pdf"));
+    window.click("Save the PDF…");
+    window.wait_for_text("small.pdf");
+    assert_eq!(*window.answers.name.lock().unwrap(), "livret_Montagne-Noire_A6.pdf");
+
+    window.open("Booklet");
+    let before = window.view();
+    window.click("For a print shop");
+    window.wait_for_map();
+    assert!(window.has("pages of 115 × 158 mm") && window.has("Page 1 of 4"), "{:?}", window.harness.root());
+    // Shown as it is after the cut.
+    assert!((window.view().aspect_ratio() - before.aspect_ratio()).abs() < 0.01);
+    window.click("Next pages");
+    assert!(window.has("Explanations and contents, Blank page"));
+    *window.answers.save.lock().unwrap() = Some(window.path("shop.pdf"));
+    window.click("Save the PDF…");
+    window.wait_for_text("shop.pdf");
+    assert_eq!(*window.answers.name.lock().unwrap(), "livret_Montagne-Noire_A6_115x158mm.pdf");
+    window.open("Map");
+
+    // The sheet it was on before comes back.
+    window.click("A3");
+    window.wait_for_map();
+    assert!(!window.has(more) && !window.has("Page 1 of"));
+    assert_eq!(window.summary("Map"), "1:250\u{a0}000, A3 landscape, Montagne Noire");
+}
+
+#[test]
+fn the_pages_of_the_booklet_are_turned() {
+    let mut window = Window::new(&in_a_booklet());
+    window.wait_for_map();
+    let one = window.view();
+    assert!(one.width() < one.height());
+    window.click("Two facing pages");
+    window.wait_for_map();
+    // The map is shown at once, on two pages side by side.
+    assert!(window.has("Pages 2 and 3 of 3"), "{:?}", window.harness.root());
+    assert!(window.view().width() > window.view().height());
+    window.click("Previous pages");
+    window.wait("the page", |harness| harness.query_by_label("Pages of the booklet").is_some());
+    assert!(window.has("Page 1 of 3") && window.has("Explanations and contents"));
+    window.harness.key_press(Key::PageDown);
+    window.harness.run_steps(3);
+    // Already drawn.
+    assert!(window.has("Pages 2 and 3 of 3") && window.view().width() > window.view().height());
+
+    window.click("Portrait");
+    window.click("A6 pages");
+    window.wait_for_map();
+    assert!(window.view().width() < window.view().height());
+    // The top of the portrait map is the left page: a click there goes north.
+    let view = window.view();
+    window.click_at(view.min + view.size() * egui::vec2(0.5, 0.25));
+    let [lon, lat] = window.form().centre_point.unwrap();
+    assert!(lat > 43.45 && (lon - 1.989).abs() < 0.1, "{lon} {lat}");
+}
+
+#[test]
+fn a_click_on_the_second_map_moves_it_away_from_the_first_one() {
+    let mut window = Window::new(&in_a_booklet());
+    window.wait_for_map();
+    window.open("Booklet");
+    window.click("Add a map at another scale");
+    window.wait_for_map();
+    // It is shown as soon as it is added.
+    assert!(window.has("Pages 2 and 3 of 4") && window.has("Map at 1:500 000"), "{:?}", window.harness.root());
+    let before = window.form().clone();
+    let view = window.view();
+    window.click_at(view.min + view.size() * egui::vec2(0.75, 0.25));
+    let second = window.form().booklet.second;
+    let (north, east) = (second.north_km.unwrap(), second.east_km.unwrap());
+    // Two pages are 148 km wide and 105 km high at 1:500 000. The bottom of the chart had pushed the map 6 km north.
+    assert!((north - 32.0).abs() < 2.0 && (east - 27.0).abs() < 3.0, "{north} {east}");
+    assert_eq!((window.form().centre_point, &window.form().centre_site), (None, &before.centre_site));
+    window.wait_for_map();
+    assert!(window.harness.state().is_ready());
+
+    window.fill("Second map: kilometres to the north", "");
+    window.wait_for_map();
+    assert!(window.has("how far the second map moves is missing"), "{:?}", window.harness.root());
+}
+
+#[test]
+fn checklists_are_added_moved_and_removed() {
+    let mut window = Window::new(&in_a_booklet());
+    window.wait_for_map();
+    window.open("Booklet");
+    let paths = ["CRIS.pdf", "TVBCR.pdf", "notes.pdf"].map(|name| window.path(name));
+    std::fs::write(&paths[0], pdf((420, 595), &["one"])).unwrap();
+    std::fs::write(&paths[1], pdf((420, 595), &["two", "three"])).unwrap();
+    std::fs::write(&paths[2], "not a PDF file").unwrap();
+    window.answers.open.lock().unwrap().push(paths[0].clone());
+    window.click("Add checklists (PDF)…");
+    window.wait_for_text("Remove CRIS.pdf");
+    window.drop_files(&paths[1..2]);
+    window.wait_for_text("Remove TVBCR.pdf");
+    window.wait_for_map();
+    assert!(window.has("Page 1 of 5"), "{:?}", window.harness.root());
+    window.drop_files(&paths[2..]);
+    window.wait_for_text("notes.pdf");
+    assert_eq!(window.form().booklet.checklists, ["CRIS.pdf", "TVBCR.pdf"]);
+
+    window.click("Move TVBCR.pdf up");
+    window.wait_for_map();
+    window.click("Next pages");
+    assert!(window.has("A TVBCR"), "{:?}", window.harness.root());
+    window.click("Remove TVBCR.pdf");
+    window.wait_for_map();
+    assert_eq!(window.form().booklet.checklists, ["CRIS.pdf"]);
+
+    std::fs::remove_dir_all(window.path("data/checklists")).unwrap();
+    window.open("Map");
+    window.click("1:500\u{a0}000");
+    window.wait_for_map();
+    assert!(window.has("CRIS.pdf") && !window.harness.state().is_ready());
+}
+
+#[test]
+fn the_charts_of_the_airfields_are_downloaded_once() {
+    let mut form = in_a_booklet();
+    form.booklet.vac = Vac::Landing;
+    let mut window = Window::new(&form);
+    window.wait_for_map();
+    // No booklet is made without its charts.
+    assert!(window.has("could not be downloaded") && !window.harness.state().is_ready());
+
+    let list = br#"("LFMG")"#.to_vec();
+    let chart = pdf((420, 595), &["ATTERRISSAGE A VUE"]);
+    let files = [("Javascript/AeroArraysVac.js", list), ("PDF_AIPparSSection/VAC/AD/AD-2.LFMG.pdf", chart)];
+    *window.answers.sites.lock().unwrap() =
+        files.into_iter().map(|(path, content)| (at_the_sia(path), content)).collect();
+    let old = window.path("data/vac/eAIP_01_JAN_2020");
+    std::fs::create_dir_all(&old).unwrap();
+    window.click("1:500\u{a0}000");
+    window.wait_for_map();
+    assert!(window.has("Page 1 of 3") && window.harness.state().is_ready(), "{:?}", window.harness.root());
+    assert!(!old.exists());
+    window.click("Next pages");
+    assert!(window.has("1 LFMG"), "{:?}", window.harness.root());
+
+    // The internet is not needed any more.
+    window.answers.sites.lock().unwrap().clear();
+    window.click("1:125\u{a0}000");
+    window.wait_for_map();
+    assert!(window.harness.state().is_ready());
 }
 
 // The files

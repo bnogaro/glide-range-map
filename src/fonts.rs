@@ -1,6 +1,6 @@
 //! The fonts of the page, and how wide their letters are.
 
-/// Some come with every PDF reader, and the narrow ones go inside the file.
+/// They all go inside the file: a print shop refuses one that is not there, or puts another in its place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Font {
     Regular,
@@ -18,6 +18,20 @@ pub struct Embedded {
     pub capitals: i32,
 }
 
+static REGULAR: Embedded = Embedded {
+    data: include_bytes!("../assets/LiberationSans-Regular.ttf"),
+    bounds: [-544, -303, 1302, 980],
+    ascent: 905,
+    descent: -212,
+    capitals: 688,
+};
+static BOLD: Embedded = Embedded {
+    data: include_bytes!("../assets/LiberationSans-Bold.ttf"),
+    bounds: [-482, -376, 1304, 1033],
+    ascent: 905,
+    descent: -212,
+    capitals: 688,
+};
 static CONDENSED: Embedded = Embedded {
     data: include_bytes!("../assets/BarlowCondensed-SemiBold.ttf"),
     bounds: [-603, -223, 995, 1072],
@@ -39,19 +53,19 @@ impl Font {
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Regular => "Helvetica",
-            Self::Bold => "Helvetica-Bold",
+            Self::Regular => "LiberationSans",
+            Self::Bold => "LiberationSans-Bold",
             Self::Condensed => "BarlowCondensed-SemiBold",
             Self::Narrow => "ArchivoNarrow-SemiBold",
         }
     }
 
-    /// None for a font that every PDF reader has.
-    pub fn embedded(self) -> Option<&'static Embedded> {
+    pub fn embedded(self) -> &'static Embedded {
         match self {
-            Self::Regular | Self::Bold => None,
-            Self::Condensed => Some(&CONDENSED),
-            Self::Narrow => Some(&NARROW),
+            Self::Regular => &REGULAR,
+            Self::Bold => &BOLD,
+            Self::Condensed => &CONDENSED,
+            Self::Narrow => &NARROW,
         }
     }
 
@@ -86,7 +100,7 @@ pub fn encode(text: &str) -> Vec<u8> {
         .collect()
 }
 
-/// Adobe's widths of each letter of the encoding, from the space on, in thousandths of the size.
+/// The widths of each letter of the encoding, from the space on, in thousandths of the size.
 #[rustfmt::skip]
 const REGULAR_WIDTHS: [u16; 224] = [
     278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278,
@@ -97,12 +111,12 @@ const REGULAR_WIDTHS: [u16; 224] = [
     556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584, 350,
     556, 350, 222, 556, 333, 1000, 556, 556, 333, 1000, 667, 333, 1000, 350, 611, 350,
     350, 222, 222, 333, 333, 350, 556, 1000, 333, 1000, 500, 333, 944, 350, 500, 667,
-    278, 333, 556, 556, 556, 556, 260, 556, 333, 737, 370, 556, 584, 333, 737, 333,
-    400, 584, 333, 333, 333, 556, 537, 278, 333, 333, 365, 556, 834, 834, 834, 611,
+    278, 333, 556, 556, 556, 556, 260, 556, 333, 737, 370, 556, 584, 333, 737, 552,
+    400, 549, 333, 333, 333, 576, 537, 333, 333, 333, 365, 556, 834, 834, 834, 611,
     667, 667, 667, 667, 667, 667, 1000, 722, 667, 667, 667, 667, 278, 278, 278, 278,
     722, 722, 778, 778, 778, 778, 778, 584, 778, 722, 722, 722, 722, 667, 667, 611,
     556, 556, 556, 556, 556, 556, 889, 500, 556, 556, 556, 556, 278, 278, 278, 278,
-    556, 556, 556, 556, 556, 556, 556, 584, 611, 556, 556, 556, 556, 500, 556, 500,
+    556, 556, 556, 556, 556, 556, 556, 549, 611, 556, 556, 556, 556, 500, 556, 500,
 ];
 #[rustfmt::skip]
 const BOLD_WIDTHS: [u16; 224] = [
@@ -114,12 +128,12 @@ const BOLD_WIDTHS: [u16; 224] = [
     611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584, 350,
     556, 350, 278, 556, 500, 1000, 556, 556, 333, 1000, 667, 333, 1000, 350, 611, 350,
     350, 278, 278, 500, 500, 350, 556, 1000, 333, 1000, 556, 333, 944, 350, 500, 667,
-    278, 333, 556, 556, 556, 556, 280, 556, 333, 737, 370, 556, 584, 333, 737, 333,
-    400, 584, 333, 333, 333, 611, 556, 278, 333, 333, 365, 556, 834, 834, 834, 611,
+    278, 333, 556, 556, 556, 556, 280, 556, 333, 737, 370, 556, 584, 333, 737, 552,
+    400, 549, 333, 333, 333, 576, 556, 333, 333, 333, 365, 556, 834, 834, 834, 611,
     722, 722, 722, 722, 722, 722, 1000, 722, 667, 667, 667, 667, 278, 278, 278, 278,
     722, 722, 778, 778, 778, 778, 778, 584, 778, 722, 722, 722, 722, 667, 667, 611,
     556, 556, 556, 556, 556, 556, 889, 556, 556, 556, 556, 556, 278, 278, 278, 278,
-    611, 611, 611, 611, 611, 611, 611, 584, 611, 611, 611, 611, 611, 556, 611, 556,
+    611, 611, 611, 611, 611, 611, 611, 549, 611, 611, 611, 611, 611, 556, 611, 556,
 ];
 
 #[rustfmt::skip]
@@ -174,8 +188,8 @@ mod tests {
     /// Labels would hide each other if the letters were wider than the tables say.
     #[test]
     fn the_embedded_fonts_measure_what_the_tables_say() {
-        for font in [Font::Condensed, Font::Narrow] {
-            let embedded = font.embedded().unwrap();
+        for font in [Font::Regular, Font::Bold, Font::Condensed, Font::Narrow] {
+            let embedded = font.embedded();
             let file = FontRef::new(embedded.data).unwrap();
             let measures = file.metrics(Size::new(1000.0), LocationRef::default());
             let bounds = measures.bounds.unwrap();

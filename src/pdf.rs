@@ -9,7 +9,7 @@ use std::time::SystemTime;
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 
 use crate::canvas::{Opacity, number};
-use crate::fonts::{Embedded, Font};
+use crate::fonts::Font;
 use crate::messages::Error;
 use crate::sites::file_name;
 
@@ -61,16 +61,23 @@ impl ChartForm {
 
     /// Keep only what the form needs, under new numbers.
     fn write(document: &Document, form: ObjectId) -> Self {
-        let mut numbers: HashMap<ObjectId, usize> = HashMap::from([(form, 1)]);
+        let mut forms = Self { start: b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n".to_vec(), offsets: Vec::new(), form: 1 };
+        forms.append(document, form);
+        forms
+    }
+
+    /// Add a form of another document. The number of its object.
+    fn append(&mut self, document: &Document, form: ObjectId) -> usize {
+        let Self { start, offsets, .. } = self;
+        let first = offsets.len() + 1;
+        let mut numbers: HashMap<ObjectId, usize> = HashMap::from([(form, first)]);
         let mut queue = VecDeque::from([form]);
-        let mut start = b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n".to_vec();
-        let mut offsets = Vec::new();
         while let Some(id) = queue.pop_front() {
             offsets.push(start.len());
             let _ = writeln!(start, "{} 0 obj", offsets.len());
             let object = document.objects.get(&id).unwrap_or(&Object::Null);
-            write_object(&mut start, object, &mut |wanted| {
-                let next = numbers.len() + 1;
+            write_object(start, object, &mut |wanted| {
+                let next = first + numbers.len();
                 *numbers.entry(wanted).or_insert_with(|| {
                     queue.push_back(wanted);
                     next
@@ -78,7 +85,16 @@ impl ChartForm {
             });
             start.extend(b"\nendobj\n");
         }
-        Self { start, offsets, form: 1 }
+        first
+    }
+
+    /// Add the page of a file that has only one, as [`Pages::extract`] makes them. The number of its object.
+    fn append_page(&mut self, page: &[u8]) -> Option<usize> {
+        let mut document = Document::load_mem(page).ok()?;
+        let id = *document.get_pages().get(&1)?;
+        let form = as_form(&document, id, Way::Upright)?;
+        let form = document.add_object(form);
+        Some(self.append(&document, form))
     }
 }
 
@@ -87,8 +103,12 @@ fn not_a_pdf(path: &Path) -> Error {
 }
 
 fn open(path: &Path) -> Result<Document, Error> {
-    let data = std::fs::read(path).map_err(Error::on(path))?;
-    let document = Document::load_mem(&data).map_err(|_| not_a_pdf(path))?;
+    read(&std::fs::read(path).map_err(Error::on(path))?, path)
+}
+
+/// The document of these bytes. The path is only for the name of the file.
+fn read(data: &[u8], path: &Path) -> Result<Document, Error> {
+    let document = Document::load_mem(data).map_err(|_| not_a_pdf(path))?;
     if document.is_encrypted() || document.trailer.has(b"Encrypt") {
         let file = vec![("file", file_name(path).into())];
         return Err(Error::new("{file}: this PDF is protected by a password", file));
@@ -96,7 +116,7 @@ fn open(path: &Path) -> Result<Document, Error> {
     Ok(document)
 }
 
-/// The pages of a chart that nobody has placed yet.
+/// The pages of a file, such as a chart that nobody has placed yet.
 pub struct Pages {
     document: Document,
     ids: Vec<ObjectId>,
@@ -106,7 +126,12 @@ pub struct Pages {
 
 impl Pages {
     pub fn open(path: &Path) -> Result<Self, Error> {
-        let document = open(path)?;
+        Self::read(&std::fs::read(path).map_err(Error::on(path))?, path)
+    }
+
+    /// The pages of these bytes. The path is only for the name of the file.
+    pub fn read(data: &[u8], path: &Path) -> Result<Self, Error> {
+        let document = read(data, path)?;
         let ids: Vec<ObjectId> = document.get_pages().into_values().collect();
         let sizes: Option<Vec<_>> = ids.iter().map(|page| Some(upright(&document, *page)?.0)).collect();
         match sizes {
@@ -295,12 +320,13 @@ pub struct Sheet<'a> {
     pub drawing: &'a [u8],
     /// The font of the labels, besides those of the legend.
     pub font: Font,
-    /// Instructions of a second page, for the back of the paper. They use the fonts of the legend only.
+    /// Instructions of a second page, for the back of the paper.
     pub back: Option<&'a [u8]>,
 }
 
 /// The objects of a font that goes inside the file: the font as the page names it, its measures, and its letters.
-fn embedded_font(font: Font, embedded: &Embedded, first: usize) -> [Vec<u8>; 3] {
+fn embedded_font(font: Font, first: usize) -> [Vec<u8>; 3] {
+    let embedded = font.embedded();
     let name = font.name();
     let widths = font.widths().map(|width| width.to_string()).join(" ");
     let bounds = embedded.bounds.map(|side| side.to_string()).join(" ");
@@ -347,18 +373,62 @@ fn stream(instructions: &[u8]) -> Vec<u8> {
     stream
 }
 
-/// The whole file.
+/// The whole file of a map: its page, and the back of that page if there is one.
 pub fn write_page(chart: &ChartForm, sheet: &Sheet<'_>) -> Vec<u8> {
-    let mut content = Vec::with_capacity(sheet.under.len() + sheet.drawing.len());
-    content.extend(sheet.under.as_bytes());
-    content.extend(sheet.drawing);
-    let content = stream(&content);
+    let front = [sheet.under.as_bytes(), sheet.drawing].concat();
+    let leaf = |stream| Leaf { size: sheet.size, cut: 0.0, streams: vec![stream] };
+    let mut leaves = vec![leaf(0)];
+    let mut streams = vec![front.as_slice()];
+    if let Some(back) = sheet.back {
+        leaves.push(leaf(1));
+        streams.push(back);
+    }
+    // These have no page to add, so nothing can fail.
+    let binding = Binding { title: sheet.title, font: sheet.font, added: &[], streams: &streams, leaves: &leaves };
+    bind(chart, &binding).unwrap_or_default()
+}
 
-    let mut file = Vec::with_capacity(chart.start.len() + content.len() + 20 * chart.offsets.len() + 4096);
-    file.extend(&chart.start);
-    let mut offsets = chart.offsets.clone();
+/// Everything in a file with several pages.
+pub struct Binding<'a> {
+    pub title: &'a str,
+    /// The font of the labels, besides those of the legend.
+    pub font: Font,
+    /// Files of one page each, as [`Pages::extract`] makes them, that the instructions draw as `/Page0`, `/Page1`...
+    pub added: &'a [&'a [u8]],
+    /// Instructions, which can also draw `/Chart`. Several pages can use the same ones.
+    pub streams: &'a [&'a [u8]],
+    pub leaves: &'a [Leaf],
+}
+
+/// A page, with the numbers of its instructions in their order.
+pub struct Leaf {
+    pub size: (f64, f64),
+    /// What is cut off on each side after printing.
+    pub cut: f64,
+    pub streams: Vec<usize>,
+}
+
+/// The whole file, or None when an added page cannot be read.
+pub fn bind(chart: &ChartForm, binding: &Binding<'_>) -> Option<Vec<u8>> {
+    let mut forms = ChartForm { start: chart.start.clone(), offsets: chart.offsets.clone(), form: chart.form };
+    let mut names = format!("/Chart {} 0 R", chart.form);
+    for (n, page) in binding.added.iter().enumerate() {
+        let form = forms.append_page(page)?;
+        let _ = std::fmt::Write::write_fmt(&mut names, format_args!(" /Page{n} {form} 0 R"));
+    }
+    let ChartForm { start: mut file, mut offsets, .. } = forms;
+
     let first = offsets.len() + 1;
-    let (catalogue, pages, page, contents, info) = (first, first + 1, first + 2, first + 3, first + 4);
+    let (catalogue, pages, resources, info) = (first, first + 1, first + 2, first + 3);
+    let mut used = Font::LEGEND.to_vec();
+    if !used.contains(&binding.font) {
+        used.push(binding.font);
+    }
+    // The numbers of their first objects are where the page finds them.
+    let embedded: Vec<[Vec<u8>; 3]> =
+        used.iter().enumerate().map(|(n, font)| embedded_font(*font, info + 1 + 3 * n)).collect();
+    let stream_1 = info + 1 + 3 * embedded.len();
+    let leaf_1 = stream_1 + binding.streams.len();
     let mut add = |body: &[u8]| {
         offsets.push(file.len());
         let _ = writeln!(file, "{} 0 obj", offsets.len());
@@ -366,50 +436,46 @@ pub fn write_page(chart: &ChartForm, sheet: &Sheet<'_>) -> Vec<u8> {
         file.extend(b"\nendobj\n");
     };
 
+    let references = |numbers: &mut dyn Iterator<Item = usize>| {
+        numbers.map(|number| format!("{number} 0 R")).collect::<Vec<_>>().join(" ")
+    };
     add(format!("<</Type /Catalog /Pages {pages} 0 R>>").as_bytes());
-    let embedded = sheet.font.embedded().map(|embedded| embedded_font(sheet.font, embedded, info + 1));
-    let back = info + 1 + embedded.as_ref().map_or(0, |objects| objects.len());
-    let kids = if sheet.back.is_some() { format!("{page} 0 R {back} 0 R") } else { format!("{page} 0 R") };
-    let count = 1 + usize::from(sheet.back.is_some());
+    let count = binding.leaves.len();
+    let kids = references(&mut (leaf_1..leaf_1 + count));
     add(format!("<</Type /Pages /Count {count} /Kids [{kids}]>>").as_bytes());
-    let mut fonts: String = Font::LEGEND
-        .map(|font| {
-            let name = font.name();
-            format!("/{name} <</Type /Font /Subtype /Type1 /BaseFont /{name} /Encoding /WinAnsiEncoding>>")
-        })
-        .concat();
-    let legend_fonts = fonts.clone();
-    if embedded.is_some() {
-        let _ = std::fmt::Write::write_fmt(&mut fonts, format_args!("/{} {} 0 R", sheet.font.name(), info + 1));
-    }
+    let fonts: Vec<String> =
+        used.iter().enumerate().map(|(n, font)| format!("/{} {} 0 R", font.name(), info + 1 + 3 * n)).collect();
+    let fonts = fonts.join(" ");
     let opacities: String = Opacity::ALL
         .map(|opacity| format!("/{} <</CA {value} /ca {value}>>", opacity.name(), value = opacity.value()))
         .concat();
-    let (width, height) = (number(sheet.size.0), number(sheet.size.1));
-    add(format!(
-        "<</Type /Page /Parent {pages} 0 R /MediaBox [0 0 {width} {height}] /Contents {contents} 0 R \
-         /Resources <</XObject <</Chart {form} 0 R>> /Font <<{fonts}>> /ExtGState <<{opacities}>>>>>>",
-        form = chart.form,
-    )
-    .as_bytes());
-    add(&content);
+    add(format!("<</XObject <<{names}>> /Font <<{fonts}>> /ExtGState <<{opacities}>>>>").as_bytes());
     let mut title = b"<</Title ".to_vec();
     let letters: Vec<u8> =
-        "\u{FEFF}".encode_utf16().chain(sheet.title.encode_utf16()).flat_map(u16::to_be_bytes).collect();
+        "\u{FEFF}".encode_utf16().chain(binding.title.encode_utf16()).flat_map(u16::to_be_bytes).collect();
     write_text(&mut title, &letters);
     title.extend(b" /Producer (glide-range-map)>>");
     add(&title);
     for object in embedded.iter().flatten() {
         add(object);
     }
-    if let Some(instructions) = sheet.back {
+    for instructions in binding.streams {
+        add(&stream(instructions));
+    }
+    for leaf in binding.leaves {
+        let (width, height) = (number(leaf.size.0), number(leaf.size.1));
+        let contents = references(&mut leaf.streams.iter().map(|stream| stream_1 + stream));
+        let trim = if leaf.cut > 0.0 {
+            let ends = [leaf.cut, leaf.cut, leaf.size.0 - leaf.cut, leaf.size.1 - leaf.cut].map(number);
+            format!("/BleedBox [0 0 {width} {height}] /TrimBox [{}] ", ends.join(" "))
+        } else {
+            String::new()
+        };
         add(format!(
-            "<</Type /Page /Parent {pages} 0 R /MediaBox [0 0 {width} {height}] /Contents {} 0 R \
-             /Resources <</Font <<{legend_fonts}>> /ExtGState <<{opacities}>>>>>>",
-            back + 1
+            "<</Type /Page /Parent {pages} 0 R /MediaBox [0 0 {width} {height}] {trim}/Contents [{contents}] \
+             /Resources {resources} 0 R>>"
         )
         .as_bytes());
-        add(&stream(instructions));
     }
 
     let table = file.len();
@@ -422,5 +488,5 @@ pub fn write_page(chart: &ChartForm, sheet: &Sheet<'_>) -> Vec<u8> {
         "trailer\n<</Size {} /Root {catalogue} 0 R /Info {info} 0 R>>\nstartxref\n{table}\n%%EOF",
         offsets.len() + 1
     );
-    file
+    Some(file)
 }

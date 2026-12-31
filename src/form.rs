@@ -1,9 +1,12 @@
 //! What the page asks for, and how it becomes a map.
 
+use std::path::PathBuf;
+
 use jiff::civil::Date;
 use serde_json::{Map, Value, json};
 
 use crate::airspace::{ALLOWED, Airspace, CLASSES};
+use crate::booklet::Vac;
 use crate::charts::ChartSheet;
 use crate::glide::{GlideSettings, Unit, spaced_radii};
 use crate::library::Library;
@@ -22,6 +25,144 @@ const RATIOS: usize = 3;
 /// Restricted and prohibited areas can only be allowed one by one.
 pub fn offered_groups() -> impl Iterator<Item = &'static str> {
     CLASSES.into_iter().chain(["RMZ", "TMZ", "ASRA", "GSEC", "Q"])
+}
+
+/// The sizes that the pages of a booklet can have.
+pub const PAGES: [Paper; 2] = [Paper::A5, Paper::A6];
+
+/// How a map lies in a booklet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pages {
+    /// Over two facing pages.
+    pub facing: bool,
+    /// Only for two pages: one is always portrait.
+    pub landscape: bool,
+}
+
+impl Pages {
+    fn paper(self, page: Paper) -> Paper {
+        if self.facing { page.facing() } else { page }
+    }
+
+    fn save(self) -> Value {
+        json!({"facing": self.facing, "landscape": self.landscape})
+    }
+
+    fn load(value: &Value) -> Option<Self> {
+        let fields = value.as_object().filter(|fields| fields.len() == 2)?;
+        Some(Self { facing: fields.get("facing")?.as_bool()?, landscape: fields.get("landscape")?.as_bool()? })
+    }
+}
+
+/// The second map of a booklet. Everything else is as on the first one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SecondMap {
+    /// Its settings are kept when it is not.
+    pub is_there: bool,
+    pub pages: Pages,
+    pub scale: f64,
+    pub spacing_km: f64,
+    pub largest_km: Option<f64>,
+    /// How far its middle is from that of the first map.
+    pub north_km: Option<f64>,
+    pub east_km: Option<f64>,
+}
+
+/// What a booklet has besides the settings of a map.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BookletForm {
+    /// Otherwise, the form makes one map on its own sheet, and the rest waits here.
+    pub is_on: bool,
+    /// The size of its pages: one of `PAGES`.
+    pub page: Paper,
+    /// Of the first map.
+    pub pages: Pages,
+    pub second: SecondMap,
+    pub vac: Vac,
+    pub checklists: Vec<String>,
+    /// Whether the file is for a print shop, with an edge to cut off.
+    pub to_the_edge: bool,
+}
+
+impl Default for BookletForm {
+    fn default() -> Self {
+        Self {
+            is_on: false,
+            page: Paper::A5,
+            pages: Pages { facing: false, landscape: true },
+            second: SecondMap {
+                is_there: false,
+                pages: Pages { facing: true, landscape: true },
+                scale: 500_000.0,
+                spacing_km: 10.0,
+                largest_km: Some(40.0),
+                north_km: Some(0.0),
+                east_km: Some(0.0),
+            },
+            vac: Vac::Landing,
+            checklists: Vec::new(),
+            to_the_edge: false,
+        }
+    }
+}
+
+impl BookletForm {
+    fn save(&self) -> Value {
+        let second = &self.second;
+        json!({
+            "is_on": self.is_on,
+            "page": self.page.code(),
+            "pages": self.pages.save(),
+            "second": {
+                "is_there": second.is_there,
+                "pages": second.pages.save(),
+                "scale": saved(second.scale),
+                "spacing_km": saved(second.spacing_km),
+                "largest_km": saved_or_null(second.largest_km),
+                "north_km": saved_or_null(second.north_km),
+                "east_km": saved_or_null(second.east_km),
+            },
+            "vac": self.vac.code(),
+            "checklists": self.checklists,
+            "to_the_edge": self.to_the_edge,
+        })
+    }
+
+    fn load(value: &Value) -> Option<Self> {
+        let mut booklet = Self::default();
+        for (name, value) in value.as_object()? {
+            match name.as_str() {
+                "is_on" => booklet.is_on = value.as_bool()?,
+                "page" => booklet.page = PAGES.into_iter().find(|page| Some(page.code()) == value.as_str())?,
+                "pages" => booklet.pages = Pages::load(value)?,
+                "second" => booklet.second = SecondMap::load(value)?,
+                "vac" => booklet.vac = Vac::from_code(value.as_str()?)?,
+                "checklists" => booklet.checklists = texts(value)?,
+                "to_the_edge" => booklet.to_the_edge = value.as_bool()?,
+                _ => return None,
+            }
+        }
+        Some(booklet)
+    }
+}
+
+impl SecondMap {
+    fn load(value: &Value) -> Option<Self> {
+        let mut second = BookletForm::default().second;
+        for (name, value) in value.as_object()? {
+            match name.as_str() {
+                "is_there" => second.is_there = value.as_bool()?,
+                "pages" => second.pages = Pages::load(value)?,
+                "scale" => second.scale = finite(value).filter(|scale| SCALES.contains(scale))?,
+                "spacing_km" => second.spacing_km = finite(value).filter(|spacing| SPACINGS_KM.contains(spacing))?,
+                "largest_km" => second.largest_km = optional(value)?,
+                "north_km" => second.north_km = optional(value)?,
+                "east_km" => second.east_km = optional(value)?,
+                _ => return None,
+            }
+        }
+        Some(second)
+    }
 }
 
 /// The settings of a map, as simple values that can be saved to a file.
@@ -70,6 +211,7 @@ pub struct Form {
     pub shown: Vec<String>,
     /// Typed for sites whose file gives no elevation.
     pub elevations_m: Vec<(String, f64)>,
+    pub booklet: BookletForm,
 }
 
 impl Default for Form {
@@ -109,6 +251,7 @@ impl Default for Form {
             hidden: Vec::new(),
             shown: Vec::new(),
             elevations_m: Vec::new(),
+            booklet: BookletForm::default(),
         }
     }
 }
@@ -118,9 +261,13 @@ fn saved(number: f64) -> Value {
     if number.fract() == 0.0 && number.abs() < 1e15 { json!(number as i64) } else { json!(number) }
 }
 
+fn saved_or_null(number: Option<f64>) -> Value {
+    number.map_or(Value::Null, saved)
+}
+
 impl Form {
     pub fn save(&self) -> Value {
-        let optional = |number: Option<f64>| number.map_or(Value::Null, saved);
+        let optional = saved_or_null;
         json!({
             "language": self.language.code(),
             "chart": self.chart,
@@ -155,6 +302,7 @@ impl Form {
             "hidden": self.hidden,
             "shown": self.shown,
             "elevations_m": self.elevations_m.iter().map(|(key, typed)| (key.clone(), saved(*typed))).collect::<Map<_, _>>(),
+            "booklet": self.booklet.save(),
         })
     }
 
@@ -225,6 +373,7 @@ impl Form {
                 let pair = |(key, value): (&String, &Value)| Some((key.clone(), finite(value)?));
                 self.elevations_m = value.as_object()?.iter().map(pair).collect::<Option<_>>()?;
             }
+            "booklet" => self.booklet = BookletForm::load(value)?,
             _ => return None,
         }
         Some(())
@@ -238,9 +387,7 @@ impl Form {
 
     pub fn glide_settings(&self) -> Result<GlideSettings, Error> {
         let radii = if self.spacing_km > 0.0 {
-            let largest = self.largest_km.unwrap_or(0.0);
-            check_largest(largest)?;
-            spaced_radii(self.spacing_km, largest)?
+            evenly_spaced(self.spacing_km, self.largest_km)?
         } else {
             let mut typed: Vec<f64> = self.radii.iter().map(|text| radius(text)).collect::<Result<_, _>>()?;
             typed.sort_by(f64::total_cmp);
@@ -248,10 +395,13 @@ impl Form {
             check_largest(typed.last().copied().unwrap_or(0.0))?;
             typed
         };
+        self.glide_settings_with(&radii)
+    }
+
+    fn glide_settings_with(&self, radii: &[f64]) -> Result<GlideSettings, Error> {
         let margin_m = self.margin_m.ok_or_else(|| Error::plain("the margin is missing"))?;
         let ratios: Vec<f64> = self.glide_ratios.iter().copied().flatten().collect();
-        let settings =
-            GlideSettings::new(&radii, &ratios, margin_m, if self.feet { Unit::Feet } else { Unit::Metres })?;
+        let settings = GlideSettings::new(radii, &ratios, margin_m, if self.feet { Unit::Feet } else { Unit::Metres })?;
         match self.line_ratio() {
             Some(ratio) => settings.with_line_ratio(ratio),
             None => Ok(settings),
@@ -286,14 +436,50 @@ impl Form {
             created,
             paper: self.paper,
             landscape: self.landscape,
+            to_the_edge: false,
             scale: self.scale,
             language: self.language,
             overlap: self.overlap,
             whole_area: self.whole_area && !self.overlap,
+            moved_km: (0.0, 0.0),
             middle_lines: self.middle_lines,
             lettering: Lettering { width: self.letter_width, size, background: self.label_background },
             ground: self.ground(library)?,
         })
+    }
+
+    /// How each map of the booklet is drawn, from how the only map would be.
+    pub fn booklet_maps(
+        &self,
+        settings: GlideSettings,
+        page: PageSettings,
+    ) -> Result<Vec<(GlideSettings, PageSettings)>, Error> {
+        let on = |pages: Pages, page: PageSettings| PageSettings {
+            paper: pages.paper(self.booklet.page),
+            landscape: pages.facing && pages.landscape,
+            to_the_edge: self.booklet.to_the_edge,
+            ..page
+        };
+        let second = &self.booklet.second;
+        let mut maps = vec![(settings, on(self.booklet.pages, page.clone()))];
+        if second.is_there {
+            let radii = evenly_spaced(second.spacing_km, second.largest_km)?;
+            let (Some(north), Some(east)) = (second.north_km, second.east_km) else {
+                return Err(Error::plain("how far the second map moves is missing"));
+            };
+            let page = PageSettings { scale: second.scale, moved_km: (east, north), ..page };
+            maps.push((self.glide_settings_with(&radii)?, on(second.pages, page)));
+        }
+        Ok(maps)
+    }
+
+    /// The checklists of the booklet, or an error when one is missing.
+    pub fn checklists(&self, library: &Library) -> Result<Vec<PathBuf>, Error> {
+        let kept = |name: &String| {
+            let path = library.checklist_path(name);
+            if path.exists() { Ok(path) } else { Err(Error::Refused(missing(name))) }
+        };
+        self.booklet.checklists.iter().map(kept).collect()
     }
 
     /// Where the map is centred, or None without any site.
@@ -345,6 +531,12 @@ fn texts(value: &Value) -> Option<Vec<String>> {
     value.as_array()?.iter().map(|text| text.as_str().map(str::to_owned)).collect()
 }
 
+fn evenly_spaced(spacing_km: f64, largest_km: Option<f64>) -> Result<Vec<f64>, Error> {
+    let largest = largest_km.unwrap_or(0.0);
+    check_largest(largest)?;
+    spaced_radii(spacing_km, largest)
+}
+
 fn check_largest(largest_km: f64) -> Result<(), Error> {
     if largest_km <= LARGEST_KM {
         return Ok(());
@@ -361,7 +553,7 @@ fn missing(name: &str) -> Message {
 }
 
 /// An added file. Never a map without it: circles that suddenly ignore it would look just as right.
-fn kept(library: &Library, name: &str) -> Result<std::path::PathBuf, Error> {
+fn kept(library: &Library, name: &str) -> Result<PathBuf, Error> {
     let path = library.file_path(name);
     if path.exists() { Ok(path) } else { Err(Error::Refused(missing(name))) }
 }
