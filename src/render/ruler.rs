@@ -52,6 +52,10 @@ impl Ruler {
         Self { step, unit }
     }
 
+    pub fn step_m(self) -> f64 {
+        self.step as f64 / self.unit.convert(1.0)
+    }
+
     pub fn long_step(self) -> i64 {
         self.step * LONG_EVERY
     }

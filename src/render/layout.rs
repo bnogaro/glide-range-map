@@ -128,6 +128,11 @@ impl PageSettings {
         self.ground.as_ref()?.airspace.as_ref()
     }
 
+    /// Whether glides go around obstacles, so that the circles become lines of any shape.
+    pub fn has_detours(&self) -> bool {
+        self.ground.as_ref().is_some_and(|ground| ground.detours)
+    }
+
     pub fn draws_lines(&self) -> bool {
         self.middle_lines && !self.overlap
     }
@@ -301,6 +306,10 @@ impl Layout {
     /// Whether a point would be on the map without the key.
     pub fn hides(&self, point: (f64, f64)) -> bool {
         self.key.is_some() && !self.contains(point) && Self { key: None, ..self.clone() }.contains(point)
+    }
+
+    pub fn scale(&self) -> f64 {
+        self.metres_per_point / METRES_PER_POINT
     }
 
     pub fn from_projected(&self, east: f64, north: f64) -> (f64, f64) {

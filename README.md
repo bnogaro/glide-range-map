@@ -83,14 +83,30 @@ Add an XCSoar map file (`.xcm`), ready-made from
 Prefer the `HighRes` files: in the Alps, the others can be more than 100 m too low
 on sharp ridges.
 
-A circle is then cut wherever a straight glide to the site, from the altitude
-written on that circle, would pass too close to the ground. The clearance is 50 m
-unless you change it, and cannot be more than the margin.
+The circles then become the lines from which a glider really reaches the site, going
+beside or above the ground in its way. Where nothing is in the way they stay circles,
+and behind a ridge they come closer to the site. The glide keeps a clearance of 50 m
+above the ground, unless you change it. It cannot be more than the margin.
+
+- The legend's "Lines at 5, 10 km of glide" are the length of the way, with its detours.
+- The way itself is not drawn: behind a ridge, find on the chart which side to pass.
+- Thin lines run along slopes that are higher than the altitude of the line.
+- Between two lines, read the higher one.
+- Turns cost no height, and the way can have several. Wind is ignored.
+- The altitudes can be a little higher than needed, because the way turns only at
+  points about 200 m apart.
+
+You can also have circles that are only cut, which is faster to draw: "Cut the circles"
+in the window, or `--straight`. A circle is then cut wherever a straight glide to the
+site, from the altitude written on that circle, would pass too close to the ground.
 
 - Dotted parts are good only for the glide ratios written on them, usually the
   lowest, which starts higher. The same goes for the dots on the lines between sites.
 - A cut means "not from this altitude": from higher up, or around the ridge, the
   site may still be in reach.
+
+In both cases:
+
 - Without overlap, the ground behind a ridge goes to the next site that can be
   reached from there.
 - Ground that the file does not cover counts as blocked, with a warning.
@@ -98,7 +114,7 @@ unless you change it, and cannot be more than the margin.
   without trees, masts or cables. The highest of the cells around the path is used,
   but a sharp summit can still be higher.
 
-With the command line, use `--terrain map.xcm` and `--clearance`.
+With the command line, use `--terrain map.xcm`, `--clearance` and `--straight`.
 
 ### Take the airspace into account
 
@@ -111,8 +127,8 @@ countries: take the OpenAIR Version 2 file (`de_asp_v2.txt` for Germany), becaus
 version 1 does not say what some zones are and is refused. It is not made for gliding:
 check which zones are blocked. Aerodrome traffic zones are, until you allow them by name.
 
-A circle is then also cut where the same straight glide would enter airspace that
-is not allowed. Classes E and G and radio zones (RMZ) are allowed at first. You can
+Glides then also go around airspace that is not allowed, or above or below it. With
+"Cut the circles", a circle is cut where the straight glide would enter it. Classes E and G and radio zones (RMZ) are allowed at first. You can
 allow other classes, or single zones by name.
 
 - Restricted and prohibited areas can only be allowed one by one.
@@ -120,7 +136,7 @@ allow other classes, or single zones by name.
   they need an agreement with air traffic control. One that you allow also opens the
   controlled airspace (A to D) around it, between its own limits.
 - Every zone counts as active, also those that only are at times or by NOTAM.
-- Only the altitude written on a circle is checked: higher up, you may be in
+- Only the altitude written on a line or circle is checked: higher up, you may be in
   another zone.
 - Flight levels move with the pressure: set the QNH, 1013 hPa at first.
 - Zones are widened by about one terrain cell, and a glide that passes within one

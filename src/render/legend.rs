@@ -177,7 +177,9 @@ pub fn wrapped(font: Font, text: &str, size: f64, width: f64) -> Vec<String> {
 }
 
 pub fn altitude_title(settings: &GlideSettings, page: &PageSettings) -> String {
-    fill(page.language.texts().altitude, &[("unit", settings.unit().symbol().into())])
+    let texts = page.language.texts();
+    let text = if page.has_detours() { texts.detours.altitude } else { texts.altitude };
+    fill(text, &[("unit", settings.unit().symbol().into())])
 }
 
 pub fn line_title(settings: &GlideSettings, page: &PageSettings, ruler: Ruler) -> String {
@@ -277,6 +279,8 @@ pub fn draw_back(
 pub fn warning(page: &PageSettings) -> &'static str {
     let texts = page.language.texts();
     match (&page.ground, page.airspace()) {
+        (_, Some(_)) if page.has_detours() => texts.detours.warning_with_airspace,
+        (Some(_), None) if page.has_detours() => texts.detours.warning_with_ground,
         (_, Some(_)) => texts.warning_with_airspace,
         (Some(_), None) => texts.warning_with_ground,
         (None, None) => texts.warning,
@@ -291,6 +295,7 @@ fn explanations(
 ) -> Vec<(Font, String)> {
     let texts = page.language.texts();
     let (ground, airspace) = (page.ground.as_ref(), page.airspace());
+    let detours = page.has_detours().then_some(&texts.detours);
 
     let radii_of = |settings: &GlideSettings| {
         let radii: Vec<String> = settings.radii_km().iter().map(|&radius| short(radius)).collect();
@@ -303,11 +308,14 @@ fn explanations(
             |(settings, page): &Drawing<'_>| format!("{} (1:{})", radii_of(settings), in_thousands(page.scale));
         std::iter::once(&(settings, page)).chain(others).map(of_map).collect::<Vec<_>>().join(" / ")
     };
-    let margin = fill(texts.margin, &[("margin", settings.margin_m().into()), ("radii", radii.into())]);
-    let mut reading = vec![margin.as_str(), texts.between];
+    let margin = fill(
+        detours.map_or(texts.margin, |detours| detours.margin),
+        &[("margin", settings.margin_m().into()), ("radii", radii.into())],
+    );
+    let mut reading = vec![margin.as_str(), detours.map_or(texts.between, |detours| detours.between)];
     // Ground can be left outside the last circle that shows, and its altitude is too low there.
     if !page.overlap && !page.writes_whole_area() {
-        reading.push(texts.beyond);
+        reading.push(detours.map_or(texts.beyond, |detours| detours.beyond));
     }
     let mut rows = vec![(Font::Regular, reading.join(" "))];
     if page.draws_lines() {
@@ -315,10 +323,10 @@ fn explanations(
     }
     if let Some(ground) = ground {
         let values = [("clearance", ground.clearance_m.into()), ("file", ground.name().into())];
-        rows.push((Font::Regular, fill(texts.ground, &values)));
+        rows.push((Font::Regular, fill(detours.map_or(texts.ground, |detours| detours.ground), &values)));
     }
     if let Some(airspace) = airspace {
-        rows.push((Font::Regular, airspace_text(airspace, texts.airspace)));
+        rows.push((Font::Regular, airspace_text(airspace, detours.map_or(texts.airspace, |detours| detours.airspace))));
     }
     rows.push((Font::Bold, warning(page).to_owned()));
     let mut values = vec![("title", Value::from(sheet.title.as_str())), ("credit", sheet.credit.as_str().into())];
@@ -372,7 +380,7 @@ pub fn draw_bar(canvas: &mut Canvas, left: f64, y: f64, scale: f64, longest: f64
 }
 
 /// A whole number with a space between thousands.
-fn in_thousands(value: f64) -> String {
+pub fn in_thousands(value: f64) -> String {
     let digits = format!("{value:.0}");
     let groups: Vec<&str> =
         digits.as_bytes().rchunks(3).rev().map(|group| std::str::from_utf8(group).unwrap_or("")).collect();

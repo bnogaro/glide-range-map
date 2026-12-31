@@ -11,7 +11,7 @@ fn example() -> Vec<Contender> {
 }
 
 fn with_ground(site: &Contender, limits_km: Vec<(f64, Vec<f64>)>) -> Contender {
-    Contender { ground: Some(Reach { limits_km, known: true, zones: Vec::new() }), ..site.clone() }
+    Contender { ground: Some(Reach { limits_km, known: true, zones: Vec::new(), detours: Vec::new() }), ..site.clone() }
 }
 
 /// Free to 20 km everywhere, but not towards the east.

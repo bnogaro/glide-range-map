@@ -47,6 +47,7 @@ fn draws_a_map() {
         &["--no-overlap", "--glide", "15", "30", "--line-glide", "30"],
         &["--no-overlap", "--no-lines"],
         &["--terrain", &terrain, "--airspace", &airspace, "--allow", "D"],
+        &["--terrain", &terrain, "--straight"],
         &["--letters", "medium", "--letter-size", "6", "--label-background"],
     ] {
         let (said, code, written) = map_command(options);
@@ -154,6 +155,7 @@ fn options_that_do_not_go_together_are_refused() {
         (&["--whole-area"][..], "--whole-area only works with --no-overlap"),
         (&["--no-lines"], "--no-lines only works with --no-overlap"),
         (&["--line-glide", "20"], "--line-glide only works with --no-overlap"),
+        (&["--chart", "a.pdf", "--straight"], "--straight only works with --terrain"),
         (&["--terrain", "a.xcm"], "--terrain only works with --chart"),
         (&["--chart", "a.pdf", "--airspace", "a.txt"], "--airspace needs --terrain"),
         (&["--paper", "a6"], "invalid value 'a6'"),
