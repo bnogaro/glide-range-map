@@ -1,5 +1,5 @@
 use super::labels::Badge;
-use super::layout::{Layout, PAGE_MARGIN, PageSettings};
+use super::layout::{Layout, PageSettings};
 use super::ruler::{Ruler, SAMPLE_WIDTH};
 use super::{BLACK, ratio_colour};
 use crate::airspace::{Airspace, GROUPS};
@@ -227,7 +227,8 @@ pub fn draw_back(
     contents: &Contents,
 ) -> Vec<u8> {
     let page_size = page.back_size();
-    let (width, height) = (page_size.0 - 2.0 * PAGE_MARGIN, page_size.1 - 2.0 * PAGE_MARGIN);
+    let margin = page.paper.margin();
+    let (width, height) = (page_size.0 - 2.0 * margin, page_size.1 - 2.0 * margin);
     let title = title(page);
     let title_size = TITLE_SIZE.min(TITLE_SIZE * width / Font::Bold.width(&title, TITLE_SIZE));
     let mut texts = explanations(sheet, sites, (settings, page), others);
@@ -252,22 +253,22 @@ pub fn draw_back(
     };
     let mut canvas = Canvas::default();
     canvas.fill_colour(BLACK);
-    let mut y = page_size.1 - PAGE_MARGIN - TITLE_SIZE;
-    canvas.text(PAGE_MARGIN, y, Font::Bold, title_size, &title);
+    let mut y = page_size.1 - margin - TITLE_SIZE;
+    canvas.text(margin, y, Font::Bold, title_size, &title);
     for (font, lines) in paragraphs {
         y -= BACK_GAP * size;
         for line in lines {
             y -= LINE * size;
-            canvas.text(PAGE_MARGIN, y, font, size, &line);
+            canvas.text(margin, y, font, size, &line);
         }
     }
     if rows > 0 {
         y -= 2.0 * ENTRY * size;
-        canvas.text(PAGE_MARGIN, y, Font::Bold, size, page.language.texts().contents);
+        canvas.text(margin, y, Font::Bold, size, page.language.texts().contents);
     }
     for (n, entry) in entries.iter().enumerate() {
         let (side, row) = (n / (rows - 2), n % (rows - 2));
-        let left = PAGE_MARGIN + side as f64 * (column + COLUMN_GAP);
+        let left = margin + side as f64 * (column + COLUMN_GAP);
         let y = y - ENTRY * size * (row + 1) as f64;
         entry.badge(size).draw(&mut canvas, left, y - 0.2 * size);
         canvas.fill_colour(BLACK);
@@ -446,7 +447,7 @@ mod tests {
             let heights = back.lines().filter_map(|line| line.split_once(" Td")?.0.rsplit(' ').next()?.parse().ok());
             heights.fold(f64::INFINITY, f64::min)
         };
-        assert!(lowest(1) >= PAGE_MARGIN && lowest(300) >= PAGE_MARGIN);
+        assert!(lowest(1) >= page.paper.margin() && lowest(300) >= page.paper.margin());
     }
 
     #[test]

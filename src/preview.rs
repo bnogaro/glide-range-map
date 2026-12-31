@@ -15,7 +15,7 @@ use hayro::{RenderCache, RenderSettings, render_into};
 use jiff::civil::Date;
 use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
 
-use crate::booklet::{Booklet, Extras, PAGE, Page, PlacedMap, make_booklet};
+use crate::booklet::{Booklet, Extras, Page, PlacedMap, make_booklet};
 use crate::charts::{ChartSheet, file_digest, identify_chart};
 use crate::form::{Form, load_sites};
 use crate::glide::GlideSettings;
@@ -202,6 +202,11 @@ impl OpenBooklet {
         (2 * opening).saturating_sub(1)..(2 * opening + 1).min(self.pages.len())
     }
 
+    /// All pages have the same, in points.
+    fn page_size(&self) -> (f64, f64) {
+        self.maps[0].layout.one_page()
+    }
+
     /// The maps that are there.
     fn maps_at(&self, opening: usize) -> impl Iterator<Item = (usize, &PlacedMap)> {
         let pages = self.pages_at(opening);
@@ -229,12 +234,13 @@ impl OpenBooklet {
     /// The map at a pixel of that picture, by its number, with where it is on the page of the map. None beside a map.
     pub fn point_at(&self, opening: usize, (x, y): (f64, f64)) -> Option<(usize, (f64, f64))> {
         let (x, y) = (x / PICTURE_SCALE, y / PICTURE_SCALE);
+        let page = self.page_size();
         // From the bottom left of the pages as they are printed.
-        let (x, y) = if self.is_turned_at(opening) { (y, x) } else { (x, PAGE.1 - y) };
+        let (x, y) = if self.is_turned_at(opening) { (y, x) } else { (x, page.1 - y) };
         let first = self.pages_at(opening).start;
         self.maps_at(opening).find_map(|(number, map)| {
-            let left = (map.first_page - first) as f64 * PAGE.0;
-            let is_on_page = x >= left && (map.layout.is_facing() || x < left + PAGE.0);
+            let left = (map.first_page - first) as f64 * page.0;
+            let is_on_page = x >= left && (map.layout.is_facing() || x < left + page.0);
             let point = is_on_page.then(|| map.on_map((x - left, y)))?;
             map.layout.contains(point).then_some((number, point))
         })

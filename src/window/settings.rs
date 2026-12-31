@@ -16,7 +16,7 @@ use super::widgets::{
 };
 use super::{App, Section, words};
 use crate::booklet::{Vac, letter};
-use crate::form::{Pages, SCALES, SPACINGS_KM, key, offered_groups};
+use crate::form::{PAGES, Pages, SCALES, SPACINGS_KM, key, offered_groups};
 use crate::messages::{Message, short};
 use crate::render::{LetterWidth, Paper};
 use crate::sites::{LandingSite, METRES_PER_FOOT, SiteKind};
@@ -146,10 +146,10 @@ impl App {
         if button.inner.clicked() {
             self.save_pdf(ui.ctx());
         }
-        let hint = self.say(if self.form.booklet.is_on {
-            "Print it at 100% on both sides of A5 paper, or as a booklet on A4 paper."
-        } else {
-            "Print it at 100%, without fitting it to the page."
+        let hint = self.say(match (self.form.booklet.is_on, self.form.booklet.page) {
+            (true, Paper::A6) => "Print it at 100% on both sides of A6 paper, or as a booklet on A5 paper.",
+            (true, _) => "Print it at 100% on both sides of A5 paper, or as a booklet on A4 paper.",
+            (false, _) => "Print it at 100%, without fitting it to the page.",
         });
         ui.vertical_centered(|ui| {
             ui.label(RichText::new(hint).small().color(look::SOFT));
@@ -174,7 +174,7 @@ impl App {
             Section::Map => {
                 let way = self.say(if form.landscape { "Landscape" } else { "Portrait" }).to_lowercase();
                 let paper = if form.booklet.is_on {
-                    self.say("Booklet").to_lowercase()
+                    format!("{} {}", self.say("Booklet").to_lowercase(), form.booklet.page.code().to_uppercase())
                 } else {
                     format!("{} {way}", form.paper.code().to_uppercase())
                 };
@@ -391,6 +391,8 @@ impl App {
         self.form.booklet.is_on = paper.is_none();
         self.form.paper = paper.unwrap_or(self.form.paper);
         if self.form.booklet.is_on {
+            let sizes = PAGES.map(|page| (page, self.say_with("{size} pages", "size", page.code().to_uppercase())));
+            toggle(ui, &mut self.form.booklet.page, &sizes, width);
             let mut pages = self.form.booklet.pages;
             self.pages(ui, &mut pages);
             self.form.booklet.pages = pages;
@@ -416,7 +418,7 @@ impl App {
 
     // Booklet
 
-    /// How a map lies on the A5 pages.
+    /// How a map lies on the pages.
     fn pages(&self, ui: &mut Ui, pages: &mut Pages) {
         let width = ui.available_width();
         toggle(ui, &mut pages.facing, &[(false, self.say("One page")), (true, self.say("Two facing pages"))], width);

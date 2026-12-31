@@ -386,7 +386,7 @@ fn the_booklet_has_its_settings_only_when_it_is_chosen() {
     window.wait_for_map();
     assert!(window.harness.state().is_ready(), "{:?}", window.harness.root());
     assert!(window.has("Page 1 of 2") && window.has("Map at 1:250 000") && window.has("Booklet up to date"));
-    assert_eq!(window.summary("Map"), "1:250\u{a0}000, booklet, Montagne Noire");
+    assert_eq!(window.summary("Map"), "1:250\u{a0}000, booklet A5, Montagne Noire");
     assert_eq!(window.summary("Booklet"), "One map");
 
     let target = window.path("booklet.pdf");
@@ -396,8 +396,19 @@ fn the_booklet_has_its_settings_only_when_it_is_chosen() {
     assert_eq!(*window.answers.name.lock().unwrap(), "livret_Montagne-Noire_A5.pdf");
     assert_eq!(Document::load(target).unwrap().get_pages().len(), 2);
 
-    // The sheet it was on before comes back.
     window.open("Map");
+    let before = window.view();
+    window.click("A6 pages");
+    window.wait_for_map();
+    // Smaller, with nearly the same shape.
+    assert!((window.view().aspect_ratio() - before.aspect_ratio()).abs() < 0.01);
+    assert!(window.has("booklet on A5 paper"));
+    *window.answers.save.lock().unwrap() = Some(window.path("small.pdf"));
+    window.click("Save the PDF…");
+    window.wait_for_text("small.pdf");
+    assert_eq!(*window.answers.name.lock().unwrap(), "livret_Montagne-Noire_A6.pdf");
+
+    // The sheet it was on before comes back.
     window.click("A3");
     window.wait_for_map();
     assert!(!window.has(more) && !window.has("Page 1 of"));
@@ -424,6 +435,7 @@ fn the_pages_of_the_booklet_are_turned() {
     assert!(window.has("Pages 2 and 3 of 3") && window.view().width() > window.view().height());
 
     window.click("Portrait");
+    window.click("A6 pages");
     window.wait_for_map();
     assert!(window.view().width() < window.view().height());
     // The top of the portrait map is the left page: a click there goes north.

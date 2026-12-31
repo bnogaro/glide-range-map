@@ -10,7 +10,9 @@ use crate::sites::LandingSite;
 use crate::terrain::Ground;
 use crate::texts::Language;
 
-pub const PAGE_MARGIN: f64 = 8.0 * MM;
+const PAGE_MARGIN: f64 = 8.0 * MM;
+/// Of A6 pages, which have no room to lose. Most printers can do it.
+const SMALL_MARGIN: f64 = 5.0 * MM;
 /// Between two facing pages, on each side of the fold. Most printers leave more than 4 mm of the paper white, and what
 /// is lost there would be missing from the map.
 pub const INNER_MARGIN: f64 = 5.0 * MM;
@@ -20,6 +22,10 @@ pub enum Paper {
     /// Two A5 pages side by side, each with its own margin on the inside. Only for a booklet, which is turned to read
     /// a map that is not landscape.
     FacingA5,
+    /// The same with A6 pages.
+    FacingA6,
+    /// Only for a booklet.
+    A6,
     A5,
     A4,
     A3,
@@ -38,6 +44,8 @@ impl Paper {
     pub fn code(self) -> &'static str {
         match self {
             Self::FacingA5 => "facing-a5",
+            Self::FacingA6 => "facing-a6",
+            Self::A6 => "a6",
             Self::A5 => "a5",
             Self::A4 => "a4",
             Self::A3 => "a3",
@@ -46,13 +54,47 @@ impl Paper {
 
     /// Whether the explanations go on the back, because under the map they would take too much of its place.
     pub fn explains_on_back(self) -> bool {
-        matches!(self, Self::A5 | Self::FacingA5)
+        !matches!(self, Self::A4 | Self::A3)
+    }
+
+    /// Whether it goes over two facing pages of a booklet.
+    pub fn is_facing(self) -> bool {
+        self != self.one_page()
+    }
+
+    /// One of its two pages, or itself.
+    #[must_use]
+    pub fn one_page(self) -> Self {
+        match self {
+            Self::FacingA5 => Self::A5,
+            Self::FacingA6 => Self::A6,
+            other => other,
+        }
+    }
+
+    /// Two facing pages like this one.
+    #[must_use]
+    pub fn facing(self) -> Self {
+        match self {
+            Self::A5 => Self::FacingA5,
+            Self::A6 => Self::FacingA6,
+            other => other,
+        }
+    }
+
+    /// White around a map, in points.
+    pub fn margin(self) -> f64 {
+        if self.one_page() == Self::A6 { SMALL_MARGIN } else { PAGE_MARGIN }
     }
 
     /// The short side and the long one, in points.
-    fn sides(self) -> (f64, f64) {
+    pub fn sides(self) -> (f64, f64) {
         match self {
-            Self::FacingA5 => (210.0 * MM, 2.0 * (148.0 * MM - INNER_MARGIN)),
+            Self::FacingA5 | Self::FacingA6 => {
+                let (width, height) = self.one_page().sides();
+                (height, 2.0 * (width - INNER_MARGIN))
+            }
+            Self::A6 => (105.0 * MM, 148.0 * MM),
             Self::A5 => (148.0 * MM, 210.0 * MM),
             Self::A4 => (210.0 * MM, 297.0 * MM),
             Self::A3 => (297.0 * MM, 420.0 * MM),
@@ -116,12 +158,12 @@ impl PageSettings {
 
     /// Of the page with the explanations.
     pub fn back_size(&self) -> (f64, f64) {
-        if self.paper == Paper::FacingA5 { Paper::A5.sides() } else { self.page_size() }
+        if self.paper.is_facing() { self.paper.one_page().sides() } else { self.page_size() }
     }
 
     /// The map can be narrower than the page, and the legend is not.
     pub fn legend_width(&self) -> f64 {
-        self.page_size().0 - 2.0 * PAGE_MARGIN
+        self.page_size().0 - 2.0 * self.paper.margin()
     }
 
     pub fn airspace(&self) -> Option<&Airspace> {
@@ -205,7 +247,8 @@ impl Layout {
     /// Under the map stays room for a legend of this height.
     pub fn new(page: &PageSettings, sheet: &ChartSheet, legend_height: f64) -> Self {
         let page_size = page.page_size();
-        let frame = (page_size.0 - 2.0 * PAGE_MARGIN, page_size.1 - legend_height - 2.0 * PAGE_MARGIN);
+        let margin = page.paper.margin();
+        let frame = (page_size.0 - 2.0 * margin, page_size.1 - legend_height - 2.0 * margin);
         let metres_per_point = page.scale * METRES_PER_POINT;
         let projection = sheet.projection.clone();
         let about = projection.forward(page.centre.lon, page.centre.lat);
@@ -219,9 +262,9 @@ impl Layout {
         let half = (width / 2.0 * projected_per_point, height / 2.0 * projected_per_point);
         Self {
             page_size,
-            left: PAGE_MARGIN,
+            left: margin,
             // The legend stays right under the map.
-            bottom: page_size.1 - PAGE_MARGIN - height,
+            bottom: page_size.1 - margin - height,
             width,
             height,
             metres_per_point,
@@ -229,7 +272,7 @@ impl Layout {
             centre: sheet.nearest_centre(wanted, half),
             projection,
             key: None,
-            fold: (page.paper == Paper::FacingA5).then_some(if page.landscape {
+            fold: page.paper.is_facing().then_some(if page.landscape {
                 Fold::Upright(page_size.0 / 2.0)
             } else {
                 Fold::Level(page_size.1 / 2.0)
@@ -240,6 +283,12 @@ impl Layout {
     /// Whether it goes over two facing pages.
     pub fn is_facing(&self) -> bool {
         self.fold.is_some()
+    }
+
+    /// The size of its page, or of each of the two.
+    pub fn one_page(&self) -> (f64, f64) {
+        let (width, height) = self.page_size;
+        if self.is_facing() { (width.max(height) / 2.0 + INNER_MARGIN, width.min(height)) } else { (width, height) }
     }
 
     /// Whether the booklet is turned to read it.
@@ -287,13 +336,15 @@ impl Layout {
     /// these sites, and never the centre.
     #[must_use]
     pub fn with_key(self, (width, height): (f64, f64), centre: &Centre, sites: &[LandingSite]) -> Self {
+        // The same on every side.
+        let margin = self.left;
         let (right, top) = (self.left + self.width, self.bottom + self.height);
         let area = |left, bottom| Area { left, bottom, width, height };
         let is_whole = |area: Area| !self.fold.is_some_and(|fold| fold.cuts(area));
         let (under, beside) = (area(self.left, self.bottom - height), area(right, top - height));
-        let key = if under.bottom >= PAGE_MARGIN && is_whole(under) {
+        let key = if under.bottom >= margin && is_whole(under) {
             under
-        } else if right + width <= self.page_size.0 - PAGE_MARGIN && is_whole(beside) {
+        } else if right + width <= self.page_size.0 - margin && is_whole(beside) {
             beside
         } else {
             let places: Vec<(f64, f64)> = sites.iter().map(|site| self.from_geographic(site.lon, site.lat)).collect();

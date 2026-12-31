@@ -222,7 +222,10 @@ $ cargo run --release -- sites.cup --chart carte_toulouse_edition_02_2026.pdf --
 ```
 
 It makes A5 pages, to print on both sides of A5 paper, or on A4 paper with the booklet
-printing of your PDF reader:
+printing of your PDF reader. For a small cockpit, "A6 pages" (`--booklet-page a6`) makes a booklet
+that is A6 when closed and A5 when open, to print on A5 paper. The maps keep their scale and
+show less ground, and the VAC charts, made for A5, are 30% smaller. In both sizes, print at 100%,
+or the scale of the maps is wrong:
 
 1. The map, on one page with its explanations on the back (`--booklet 1`), or over two
    facing pages with its explanations before them (`--booklet 2`). Between two facing pages, each keeps

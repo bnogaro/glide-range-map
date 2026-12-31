@@ -71,12 +71,15 @@ struct MapArguments {
     /// In a booklet, only for a map over two pages: turn the booklet to read it
     #[arg(long)]
     portrait: bool,
-    /// Make a booklet of A5 pages, with the map on one page or over two facing ones, then the VAC chart of each
+    /// Make a booklet of A5 or A6 pages, with the map on one page or over two facing ones, then the VAC chart of each
     /// airfield on the map, downloaded from the SIA, then the checklists. Two numbers make two maps: 1,2 is one on one
     /// page, then one over two
     #[arg(long, value_name = "MAP PAGES", value_parser = clap::value_parser!(u8).range(1..=2),
         value_delimiter = ',', conflicts_with = "paper")]
     booklet: Vec<u8>,
+    /// With --booklet, the size of its pages when it is closed
+    #[arg(long, default_value = "a5", value_parser = ["a5", "a6"], requires = "booklet")]
+    booklet_page: String,
     /// With --booklet, every page of the VAC charts, not only the first landing chart of each airfield
     #[arg(long, requires = "booklet")]
     all_vac_pages: bool,
@@ -277,6 +280,7 @@ fn write_map(
             detours: !map.straight,
         }),
     };
+    let leaf = if map.booklet_page == "a6" { Paper::A6 } else { Paper::A5 };
     let page_of = |n: usize| PageSettings {
         centre: Centre::from(centre),
         moved_km: (of_map(&map.east, n), of_map(&map.north, n)),
@@ -284,8 +288,8 @@ fn write_map(
         // The command line has refused anything else.
         paper: match map.booklet.get(n) {
             None => Paper::from_code(&map.paper).unwrap_or(Paper::A3),
-            Some(1) => Paper::A5,
-            Some(_) => Paper::FacingA5,
+            Some(1) => leaf,
+            Some(_) => leaf.facing(),
         },
         landscape: !map.portrait && map.booklet.get(n) != Some(&1),
         scale: if map.scale.is_empty() { sheet.scale.round() } else { f64::from(of_map(&map.scale, n)) },
@@ -314,8 +318,17 @@ fn write_map(
         };
         let Booklet { pdf, pages, warnings, .. } = make_booklet(&requests, extras, internet)?;
         write(&map.output, &pdf, &warnings, said)?;
-        said.result(&format!("{} written, with {} pages of A5", map.output.display(), pages.len()));
-        said.result("Print it at 100% on both sides of A5 paper, or as a booklet on A4 paper");
+        said.result(&format!(
+            "{} written, with {} pages of {}",
+            map.output.display(),
+            pages.len(),
+            leaf.code().to_uppercase()
+        ));
+        said.result(if leaf == Paper::A6 {
+            "Print it at 100% on both sides of A6 paper, or as a booklet on A5 paper"
+        } else {
+            "Print it at 100% on both sides of A5 paper, or as a booklet on A4 paper"
+        });
         return Ok(());
     }
     let Map { pdf, warnings, .. } = render_map(&requests[0])?;

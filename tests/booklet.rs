@@ -171,6 +171,39 @@ fn a_map_over_two_pages_can_be_turned() {
 }
 
 #[test]
+fn a_booklet_can_have_a6_pages() {
+    let sia = sia(&[(LIST.0, LIST.1.to_vec()), ("AD-2.LFMG.pdf", pdf((420, 595), &VAC))]);
+    let options = ["--booklet", "1,2", "--scale", "125000,250000", "--booklet-page", "a6"];
+    let (said, code, document) = booklet(&options, &sia);
+    assert_eq!(code, 0, "{}", said.notes);
+    assert!(said.results.contains("with 5 pages of A6") && said.results.contains("booklet on A5 paper"));
+    let document = document.unwrap();
+    let millimetres = |number: f64| number / 72.0 * 25.4;
+    for id in document.get_pages().values() {
+        let page = document.get_dictionary(*id).unwrap();
+        let sizes = page.get(b"MediaBox").unwrap().as_array().unwrap();
+        for (size, wanted) in sizes[2..].iter().zip([105.0, 148.0]) {
+            assert!((millimetres(f64::from(size.as_float().unwrap())) - wanted).abs() < 0.01, "{size:?}");
+        }
+    }
+    // The right page has the second half of the map, after its 5 mm of white.
+    let right = content(&document, 3);
+    let clip: Vec<f64> = right
+        .split(" re W n")
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .rev()
+        .take(4)
+        .map(|number| millimetres(number.parse().unwrap()))
+        .collect();
+    assert!((clip[1] - 100.0).abs() < 0.01 && (clip[0] - 148.0).abs() < 0.01, "{clip:?}");
+    // The chart is made for A5: it is smaller, whole.
+    let zoom: f64 = content(&document, 5).trim_start_matches("q ").split(' ').next().unwrap().parse().unwrap();
+    assert!((zoom - 105.0 / 148.0).abs() < 0.005, "{zoom}");
+}
+
+#[test]
 fn a_booklet_can_have_every_page_of_the_charts() {
     let sia = sia(&[(LIST.0, LIST.1.to_vec()), ("AD-2.LFMG.pdf", pdf((420, 595), &VAC))]);
     let (said, code, document) = booklet(&["--booklet", "1", "--all-vac-pages"], &sia);
@@ -219,6 +252,8 @@ fn options_of_a_booklet_need_one() {
         &["--booklet", "1", "--scale", "125000,250000"],
         &["--spacing", "5,10"],
         &["--booklet", "1", "--north", "0,15"],
+        &["--booklet", "1", "--booklet-page", "a4"],
+        &["--booklet-page", "a6"],
     ] {
         assert_eq!(booklet(options, &sia(&[])).1, 2, "{options:?}");
     }

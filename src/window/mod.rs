@@ -550,7 +550,7 @@ impl App {
         if now.booklet.second != before.booklet.second {
             return Some(Shown::Map(usize::from(now.booklet.second.is_there)));
         }
-        let of_first = |form: &Form| (form.booklet.is_on, form.booklet.pages, form.scale.to_bits());
+        let of_first = |form: &Form| (form.booklet.is_on, form.booklet.page, form.booklet.pages, form.scale.to_bits());
         (of_first(now) != of_first(before)).then_some(Shown::Map(0))
     }
 
@@ -812,7 +812,7 @@ fn file_name_for(centre: &str, form: &Form) -> String {
     let kind = if form.booklet.is_on { "livret" } else { "carte" };
     let start = if centre.is_empty() { kind.to_owned() } else { format!("{kind}_{centre}") };
     if form.booklet.is_on {
-        return format!("{start}_A5.pdf");
+        return format!("{start}_{}.pdf", form.booklet.page.code().to_uppercase());
     }
     format!("{start}_{}_{}.pdf", form.paper.code().to_uppercase(), form.scale)
 }

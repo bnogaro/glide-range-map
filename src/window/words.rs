@@ -275,6 +275,7 @@ const FRENCH: &[(&str, &str)] = &[
     ),
     ("the map must move by a number of kilometres", "la carte doit être décalée d'un nombre de kilomètres"),
     ("Booklet", "Livret"),
+    ("{size} pages", "Pages {size}"),
     ("One page", "Une page"),
     ("Two facing pages", "Deux pages"),
     ("Turn the booklet to the right to read it.", "Tournez le livret vers la droite pour la lire."),
@@ -310,6 +311,10 @@ const FRENCH: &[(&str, &str)] = &[
     (
         "On the first map. Those of the second one are set in the Booklet section.",
         "Sur la première carte. Ceux de la seconde se règlent dans la section Livret.",
+    ),
+    (
+        "Print it at 100% on both sides of A6 paper, or as a booklet on A5 paper.",
+        "À imprimer à 100 % recto verso sur A6, ou en livret sur A5.",
     ),
     (
         "Print it at 100% on both sides of A5 paper, or as a booklet on A4 paper.",

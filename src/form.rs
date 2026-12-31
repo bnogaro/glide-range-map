@@ -27,7 +27,10 @@ pub fn offered_groups() -> impl Iterator<Item = &'static str> {
     CLASSES.into_iter().chain(["RMZ", "TMZ", "ASRA", "GSEC", "Q"])
 }
 
-/// How a map lies in a booklet of A5 pages.
+/// The sizes that the pages of a booklet can have.
+pub const PAGES: [Paper; 2] = [Paper::A5, Paper::A6];
+
+/// How a map lies in a booklet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pages {
     /// Over two facing pages.
@@ -37,8 +40,8 @@ pub struct Pages {
 }
 
 impl Pages {
-    fn paper(self) -> Paper {
-        if self.facing { Paper::FacingA5 } else { Paper::A5 }
+    fn paper(self, page: Paper) -> Paper {
+        if self.facing { page.facing() } else { page }
     }
 
     fn save(self) -> Value {
@@ -70,6 +73,8 @@ pub struct SecondMap {
 pub struct BookletForm {
     /// Otherwise, the form makes one map on its own sheet, and the rest waits here.
     pub is_on: bool,
+    /// The size of its pages: one of `PAGES`.
+    pub page: Paper,
     /// Of the first map.
     pub pages: Pages,
     pub second: SecondMap,
@@ -81,6 +86,7 @@ impl Default for BookletForm {
     fn default() -> Self {
         Self {
             is_on: false,
+            page: Paper::A5,
             pages: Pages { facing: false, landscape: true },
             second: SecondMap {
                 is_there: false,
@@ -102,6 +108,7 @@ impl BookletForm {
         let second = &self.second;
         json!({
             "is_on": self.is_on,
+            "page": self.page.code(),
             "pages": self.pages.save(),
             "second": {
                 "is_there": second.is_there,
@@ -122,6 +129,7 @@ impl BookletForm {
         for (name, value) in value.as_object()? {
             match name.as_str() {
                 "is_on" => booklet.is_on = value.as_bool()?,
+                "page" => booklet.page = PAGES.into_iter().find(|page| Some(page.code()) == value.as_str())?,
                 "pages" => booklet.pages = Pages::load(value)?,
                 "second" => booklet.second = SecondMap::load(value)?,
                 "vac" => booklet.vac = Vac::from_code(value.as_str()?)?,
@@ -441,7 +449,7 @@ impl Form {
         page: PageSettings,
     ) -> Result<Vec<(GlideSettings, PageSettings)>, Error> {
         let on = |pages: Pages, page: PageSettings| PageSettings {
-            paper: pages.paper(),
+            paper: pages.paper(self.booklet.page),
             landscape: pages.facing && pages.landscape,
             ..page
         };
