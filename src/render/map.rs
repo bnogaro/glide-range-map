@@ -20,6 +20,7 @@ use crate::pdf::{ChartForm, Sheet, write_page};
 use crate::sites::{LandingSite, SiteKind, without_repeats};
 use crate::terrain::Reach;
 use crate::territories::{Contender, Territories};
+use crate::{basulm, vac};
 
 /// Space between a site and its name.
 const NAME_GAP: f64 = 8.0;
@@ -175,7 +176,7 @@ impl<'a> Plan<'a> {
         named.chain(self.hidden()).collect()
     }
 
-    /// A site whose code is among these has the number of its chart before its name.
+    /// A site whose code, at the SIA or in BASULM, is among these has the number of its chart before its name.
     pub fn draw(self, charts: &[(String, String)]) -> Result<Drawn, Error> {
         let MapRequest { chart, sheet, settings, page, .. } = self.request;
         let (scene, layout) = (&self.scene, &self.scene.layout);
@@ -452,7 +453,9 @@ impl Plan<'_> {
         for (n, site) in sites.iter().enumerate() {
             let is_outside = n >= *on_map;
             let mut rows = vec![name_row(site, settings)];
-            let chart = charts.iter().find(|(code, _)| *code == site.code).map(|(_, number)| number.as_str());
+            let code = vac::code_of(site).or_else(|| basulm::code_of(site));
+            let chart =
+                charts.iter().find(|(known, _)| Some(known.as_str()) == code).map(|(_, number)| number.as_str());
             let own: Vec<&Ring> = self.rings.iter().filter(|ring| ring.site == n).collect();
             let about = |template| Message::new(template, vec![("site", site.name.as_str().into())]);
             // That a neighbour needs less everywhere is only worth a word about a site that is on the map.

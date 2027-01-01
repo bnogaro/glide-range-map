@@ -1,10 +1,12 @@
 //! A booklet of A5 or A6 pages for the flight: any number of maps, the charts of its airfields, then the user's own checklists.
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rayon::prelude::*;
 
+use crate::basulm::{self, Cards};
 use crate::canvas::{Canvas, Colour, MM, number};
 use crate::fonts::Font;
 use crate::internet::Internet;
@@ -12,9 +14,10 @@ use crate::messages::{Error, Message, fill};
 use crate::pdf::{Binding, Leaf, Pages, bind};
 use crate::preview::{Paper as Preview, Picture};
 use crate::render::{
-    BINDING, Badge, CHART_NUMBER, CUT, Contents, Drawn, Entry, Layout, MapRequest, Paper, Plan, SAFE, back_of,
-    has_scales_apart,
+    BINDING, Badge, CHART_NUMBER, CUT, Contents, Drawn, Entry, Layout, MapRequest, PageSettings, Paper, Plan, SAFE,
+    back_of, has_scales_apart,
 };
+use crate::sites::LandingSite;
 use crate::vac::{Atlas, Cycle, code_of};
 
 /// White around a checklist: what most printers need. Its letter is under it.
@@ -24,6 +27,8 @@ const FOOT: f64 = 12.5 * MM;
 const MARK_SIZE: f64 = 17.0;
 /// White on the outside of a chart, where its number is. The rest of its white is for the binding.
 const OUTSIDE: f64 = 14.0 * MM;
+/// The line where a card of a microlight field is folded, just right of its middle, is this far from what is on the front.
+const FOLD: f64 = 3.0;
 /// Paper cut by hand and rounded sizes: no reason to make a chart smaller.
 const TOLERANCE: f64 = 1.02;
 
@@ -31,6 +36,7 @@ const TOLERANCE: f64 = 1.02;
 #[derive(Clone, Copy, Debug)]
 pub struct Extras<'a> {
     pub vac: Vac,
+    pub microlight_cards: MicrolightCards,
     pub checklists: &'a [Checklist],
     /// Where the downloaded charts are kept, if they are.
     pub kept: Option<&'a Path>,
@@ -78,6 +84,32 @@ impl Vac {
             Self::None => "none",
             Self::Landing => "landing",
             Self::AllPages => "all",
+        }
+    }
+}
+
+/// Which cards of the microlight fields are in a booklet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MicrolightCards {
+    None,
+    /// The side with the runways, the radio, the instructions and the map.
+    Front,
+    /// Also the one with the contact, the remarks and the photos.
+    BothSides,
+}
+
+impl MicrolightCards {
+    pub const ALL: [Self; 3] = [Self::Front, Self::BothSides, Self::None];
+
+    pub fn from_code(code: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|cards| cards.code() == code)
+    }
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Front => "front",
+            Self::BothSides => "both",
         }
     }
 }
@@ -130,8 +162,8 @@ struct Added {
     /// The number of a chart, or the letter of a checklist. All of its pages have it.
     mark: String,
     title: String,
-    /// A file with this page only.
-    file: Vec<u8>,
+    /// A file with this page only. Both sides of a card have the same one.
+    file: Arc<Vec<u8>>,
     size: (f64, f64),
     /// Where there is something on it.
     part: Part,
@@ -150,14 +182,16 @@ struct Part {
 enum Kind {
     /// Keeps its scale on an A5 page, the size it is made for, and only moves aside.
     Chart,
-    /// Without its margins, and as large as the page allows.
+    /// One side of the card of a microlight field: without its margins, and as large as the page allows.
+    Card,
+    /// The same.
     Checklist,
 }
 
 impl Kind {
     fn colour(self) -> Colour {
         match self {
-            Self::Chart => CHART_NUMBER,
+            Self::Chart | Self::Card => CHART_NUMBER,
             Self::Checklist => Colour::new(0x11_11_11),
         }
     }
@@ -270,7 +304,7 @@ pub fn make_booklet(
         .enumerate()
         .map(|(n, request)| Plan::new(request).map_err(of_map(n)))
         .collect::<Result<_, _>>()?;
-    let Charts { pages: mut charts, numbers, note, warnings: chart_warnings } = charts(&plans, extras, internet)?;
+    let Charts { pages: mut charts, numbers, notes, warnings: chart_warnings } = charts(&plans, extras, internet)?;
     charts.append(&mut added);
     let added = charts;
 
@@ -296,7 +330,7 @@ pub fn make_booklet(
             colour: pages[0].kind.colour(),
         })
         .collect();
-    let back = back_of(&requests, &Contents { note, entries });
+    let back = back_of(&requests, &Contents { note: (!notes.is_empty()).then(|| notes.join(" ")), entries });
     let size = first.paper.one_page().sides();
     let pdf = write(&maps, &pages, &back, &added, (size, first.to_the_edge)).ok_or_else(not_written)?;
     Ok(Booklet { pdf, pages, maps: placed, warnings })
@@ -331,10 +365,44 @@ fn warnings_of(maps: &[Drawn]) -> Vec<Message> {
 }
 
 fn add(pages: &mut Pages, number: usize, (mark, title): (String, String), kind: Kind) -> Result<Added, Error> {
-    let file = pages.extract(number, "").ok_or_else(|| Error::plain("a page of the booklet could not be read"))?;
-    let size = pages.sizes[number];
-    let part = shown_part(&file, size)?;
+    let (file, size) = (extract(pages, number)?, pages.sizes[number]);
+    let part = shown_part(&file, size, whole(size), kind)?;
     Ok(Added { mark, title, file, size, part, kind })
+}
+
+fn extract(pages: &mut Pages, number: usize) -> Result<Arc<Vec<u8>>, Error> {
+    let file = pages.extract(number, "").ok_or_else(|| Error::plain("a page of the booklet could not be read"))?;
+    Ok(Arc::new(file))
+}
+
+fn whole((width, height): (f64, f64)) -> Part {
+    Part { left: 0.0, bottom: 0.0, width, height }
+}
+
+/// The sides of a card, which is made to be folded in two: the front is the left half of the page. A card that is
+/// higher than wide has each side on a page of its own.
+fn sides((mark, title): (String, String), card: &mut Pages, wanted: MicrolightCards) -> Result<Vec<Added>, Error> {
+    let mut sides = Vec::new();
+    for number in 0..card.sizes.len() {
+        let (file, size) = (extract(card, number)?, card.sizes[number]);
+        let (width, height) = size;
+        let parts = if width > height {
+            let half = width / 2.0;
+            let front = Part { left: 0.0, bottom: 0.0, width: half - FOLD, height };
+            vec![front, Part { left: half, width: half, ..front }]
+        } else {
+            vec![whole(size)]
+        };
+        for part in parts {
+            if wanted == MicrolightCards::Front && !sides.is_empty() {
+                return Ok(sides);
+            }
+            let part = shown_part(&file, size, part, Kind::Card)?;
+            let (mark, title, file) = (mark.clone(), title.clone(), Arc::clone(&file));
+            sides.push(Added { mark, title, file, size, part, kind: Kind::Card });
+        }
+    }
+    Ok(sides)
 }
 
 /// A, B, C... Few people have more checklists than there are letters: then A2, B2...
@@ -343,62 +411,122 @@ pub fn letter(n: usize) -> String {
     if n < 26 { letter.to_string() } else { format!("{letter}{}", n / 26 + 1) }
 }
 
+#[derive(Default)]
 struct Charts {
     pages: Vec<Added>,
     /// The code of each airfield, and the number of its chart.
     numbers: Vec<(String, String)>,
     /// For the page with the explanations.
-    note: Option<String>,
+    notes: Vec<String>,
     warnings: Vec<Message>,
 }
 
-fn charts(maps: &[Plan<'_>], extras: Extras<'_>, internet: &dyn Internet) -> Result<Charts, Error> {
-    let mut sites = Vec::new();
-    for map in maps.iter().filter(|_| extras.vac != Vac::None) {
-        sites.extend(map.sites());
+impl Charts {
+    /// Add the pages of the chart of a site, which are made with the next number and its name.
+    fn add(
+        &mut self,
+        (site, code): (&LandingSite, &str),
+        pages: impl FnOnce((String, String)) -> Result<Vec<Added>, Error>,
+    ) -> Result<(), Error> {
+        let number = (self.numbers.len() + 1).to_string();
+        let name = if site.name.contains(code) { site.name.clone() } else { format!("{code} {}", site.name) };
+        self.pages.extend(pages((number.clone(), name))?);
+        self.numbers.push((code.to_owned(), number));
+        Ok(())
     }
-    sites.retain(|site| code_of(site).is_some());
-    sites.sort_by(|one, other| one.code.cmp(&other.code));
-    sites.dedup_by(|one, other| code_of(one) == code_of(other));
-    let mut charts = Charts { pages: Vec::new(), numbers: Vec::new(), note: None, warnings: Vec::new() };
-    let Some(page) = maps.first().map(|map| map.request.page).filter(|_| !sites.is_empty()) else {
-        return Ok(charts);
-    };
+
+    fn warn(&mut self, template: &'static str, site: &LandingSite) {
+        self.warnings.push(Message::new(template, vec![("site", site.name.as_str().into())]));
+    }
+}
+
+/// The sites of the maps that have such a code, in the order of their codes, each one once.
+fn coded<'a>(maps: &[Plan<'a>], code_of: fn(&LandingSite) -> Option<&str>) -> Vec<(&'a LandingSite, &'a str)> {
+    let sites = maps.iter().flat_map(Plan::sites);
+    let mut coded: Vec<_> = sites.filter_map(|site| Some((site, code_of(site)?))).collect();
+    coded.sort_by_key(|(_, code)| *code);
+    coded.dedup_by_key(|(_, code)| *code);
+    coded
+}
+
+/// The VAC charts, then the cards of the microlight fields.
+fn charts(maps: &[Plan<'_>], extras: Extras<'_>, internet: &dyn Internet) -> Result<Charts, Error> {
+    let mut charts = Charts::default();
+    let Some(page) = maps.first().map(|map| map.request.page) else { return Ok(charts) };
+    if extras.vac != Vac::None {
+        add_vac(&mut charts, &coded(maps, code_of), page, extras, internet)?;
+    }
+    if extras.microlight_cards != MicrolightCards::None {
+        add_cards(&mut charts, &coded(maps, basulm::code_of), page, extras, internet)?;
+    }
+    Ok(charts)
+}
+
+fn add_vac(
+    charts: &mut Charts,
+    sites: &[(&LandingSite, &str)],
+    page: &PageSettings,
+    extras: Extras<'_>,
+    internet: &dyn Internet,
+) -> Result<(), Error> {
+    if sites.is_empty() {
+        return Ok(());
+    }
     let cycle = Cycle::on(page.created);
     let atlas = Atlas { internet, kept: extras.kept, cycle };
     let codes = atlas.read_codes()?;
     let (there, without): (Vec<_>, Vec<_>) =
-        sites.into_iter().partition(|site| code_of(site).is_some_and(|code| codes.iter().any(|known| known == code)));
-    let about = |template, site: &str| Message::new(template, vec![("site", site.into())]);
-    charts.warnings.extend(without.iter().map(|site| about("{site}: the SIA has no VAC chart of it", &site.name)));
-    let read: Vec<_> =
-        there.par_iter().map(|site| atlas.read_chart(code_of(site).unwrap_or_default())).collect::<Result<_, _>>()?;
-    for (n, (site, mut chart)) in there.iter().zip(read).enumerate() {
-        let number = (n + 1).to_string();
+        sites.iter().partition(|(_, code)| codes.iter().any(|known| known == code));
+    for (site, _) in without {
+        charts.warn("{site}: the SIA has no VAC chart of it", site);
+    }
+    let read: Vec<_> = there.par_iter().map(|(_, code)| atlas.read_chart(code)).collect::<Result<_, _>>()?;
+    for (&(site, code), mut chart) in there.iter().zip(read) {
         if chart.landing.is_none() && extras.vac == Vac::Landing {
-            let template =
-                "{site}: no page says that it is a landing chart, so the first page of its VAC chart is used";
-            charts.warnings.push(about(template, &site.name));
+            charts.warn(
+                "{site}: no page says that it is a landing chart, so the first page of its VAC chart is used",
+                site,
+            );
         }
-        let wanted = if extras.vac == Vac::AllPages {
-            (0..chart.pages.sizes.len()).collect()
-        } else {
-            vec![chart.landing.unwrap_or(0)]
-        };
-        let name =
-            if site.name.contains(&chart.code) { site.name.clone() } else { format!("{} {}", chart.code, site.name) };
-        for page in wanted {
-            charts.pages.push(add(&mut chart.pages, page, (number.clone(), name.clone()), Kind::Chart)?);
-        }
-        charts.numbers.push((site.code.clone(), number));
+        let first = chart.landing.unwrap_or(0);
+        let wanted = if extras.vac == Vac::AllPages { 0..chart.pages.sizes.len() } else { first..first + 1 };
+        charts.add((site, code), |named| {
+            wanted.map(|page| add(&mut chart.pages, page, named.clone(), Kind::Chart)).collect()
+        })?;
     }
-    if !charts.pages.is_empty() {
+    if !there.is_empty() {
         let texts = page.language.texts();
-        let force = fill(texts.vac, &[("from", cycle.from.into()), ("until", cycle.until.into())]);
-        let only = (extras.vac == Vac::Landing).then_some(texts.vac_first);
-        charts.note = Some([Some(force.as_str()), only].into_iter().flatten().collect::<Vec<_>>().join(" "));
+        charts.notes.push(fill(texts.vac, &[("from", cycle.from.into()), ("until", cycle.until.into())]));
+        charts.notes.extend((extras.vac == Vac::Landing).then(|| texts.vac_first.to_owned()));
     }
-    Ok(charts)
+    Ok(())
+}
+
+fn add_cards(
+    charts: &mut Charts,
+    sites: &[(&LandingSite, &str)],
+    page: &PageSettings,
+    extras: Extras<'_>,
+    internet: &dyn Internet,
+) -> Result<(), Error> {
+    let day = page.created;
+    let cards = Cards { internet, kept: extras.kept, day };
+    cards.forget_others();
+    let read: Vec<_> = sites.par_iter().map(|(_, code)| cards.read_card(code)).collect::<Result<_, _>>()?;
+    let before = charts.pages.len();
+    for (&(site, code), card) in sites.iter().zip(read) {
+        let Some(mut card) = card else {
+            charts.warn("{site}: BASULM has no card of it", site);
+            continue;
+        };
+        charts.add((site, code), |named| sides(named, &mut card, extras.microlight_cards))?;
+    }
+    if charts.pages.len() > before {
+        let texts = page.language.texts();
+        charts.notes.push(fill(texts.cards, &[("date", day.into())]));
+        charts.notes.extend((extras.microlight_cards == MicrolightCards::Front).then(|| texts.cards_front.to_owned()));
+    }
+    Ok(())
 }
 
 /// The file of these pages, which are of this size after any cut.
@@ -424,7 +552,8 @@ fn write(
         }
     }
     let mut leaves: Vec<Vec<usize>> = Vec::new();
-    let mut next_added = added.iter().enumerate();
+    let mut next_added = added.iter();
+    let mut files: Vec<&Arc<Vec<u8>>> = Vec::new();
     for (at, page) in pages.iter().enumerate() {
         leaves.push(match page {
             Page::Map(n) => {
@@ -434,8 +563,11 @@ fn write(
             }
             Page::Explanations => vec![0],
             Page::Added(..) => {
-                let (n, page) = next_added.next()?;
-                streams.push(place(page, n, at + 1, size, to_the_edge));
+                let page = next_added.next()?;
+                if !files.last().is_some_and(|last| Arc::ptr_eq(last, &page.file)) {
+                    files.push(&page.file);
+                }
+                streams.push(place(page, files.len() - 1, at + 1, size, to_the_edge));
                 vec![streams.len() - 1]
             }
             Page::Blank => Vec::new(),
@@ -455,7 +587,7 @@ fn write(
     let leaves: Vec<Leaf> = leaves.into_iter().map(|streams| Leaf { size, cut, streams }).collect();
     let fonts: Vec<Font> = maps.iter().map(|drawn| drawn.font).collect();
     // They are all of the same chart.
-    let files: Vec<&[u8]> = added.iter().map(|page| page.file.as_slice()).collect();
+    let files: Vec<&[u8]> = files.into_iter().map(|file| file.as_slice()).collect();
     let streams: Vec<&[u8]> = streams.iter().map(Vec::as_slice).collect();
     bind(
         &drawn.chart,
@@ -494,7 +626,7 @@ fn place(page: &Added, n: usize, page_number: usize, size: (f64, f64), to_the_ed
     // Beside the binding.
     let inside = if to_the_edge { BINDING } else { MARGIN };
     let (shown, zoom, left, bottom) = match page.kind {
-        Kind::Checklist => {
+        Kind::Card | Kind::Checklist => {
             let part = page.part;
             let room = (size.0 - MARGIN - inside, size.1 - MARGIN - foot);
             let zoom = (room.0 / part.width).min(room.1 / part.height);
@@ -507,7 +639,7 @@ fn place(page: &Added, n: usize, page_number: usize, size: (f64, f64), to_the_ed
             let fitted = (size.0 / width).min(size.1 / height);
             let zoom = if (1.0 / TOLERANCE..=TOLERANCE).contains(&fitted) { 1.0 } else { fitted };
             let part = page.part;
-            let whole = Part { left: 0.0, bottom: 0.0, width, height };
+            let whole = whole(page.size);
             if to_the_edge {
                 // Its own white margins are smaller than what a print shop asks for.
                 let room = (size.0 - outside - inside, size.1 - 2.0 * SAFE);
@@ -544,24 +676,32 @@ fn place(page: &Added, n: usize, page_number: usize, size: (f64, f64), to_the_ed
     drawing
 }
 
-/// A page without its white margins.
-fn shown_part(file: &[u8], (width, height): (f64, f64)) -> Result<Part, Error> {
-    let picture = Preview::open(Arc::new(file.to_vec()))?.overview(width.max(height))?;
-    let whole = Part { left: 0.0, bottom: 0.0, width, height };
-    let Some([left, top, right, bottom]) = inked(&picture) else { return Ok(whole) };
+/// This part of a page without its white margins.
+fn shown_part(file: &Arc<Vec<u8>>, (width, height): (f64, f64), of: Part, kind: Kind) -> Result<Part, Error> {
+    let picture = Preview::open(Arc::clone(file))?.overview(width.max(height))?;
     let (across, up) = (width / picture.width as f64, height / picture.height as f64);
+    let first = (of.left / across).round() as usize;
+    let columns = first..((of.left + of.width) / across).round() as usize;
+    let picture = columns_of(&picture, columns);
+    let Some([left, top, right, bottom]) = inked(&picture, kind == Kind::Checklist) else { return Ok(of) };
     Ok(Part {
-        left: left as f64 * across,
+        left: (first + left) as f64 * across,
         bottom: height - bottom as f64 * up,
         width: (right - left) as f64 * across,
         height: (bottom - top) as f64 * up,
     })
 }
 
+fn columns_of(picture: &Picture, columns: Range<usize>) -> Picture {
+    let rows = picture.rgba.chunks_exact(4 * picture.width);
+    let rgba = rows.flat_map(|row| &row[4 * columns.start..4 * columns.end]).copied().collect();
+    Picture { width: columns.len(), height: picture.height, rgba }
+}
+
 /// The pixels that are not white margin: left, top, right and bottom, the last two not included.
 ///
-/// A coloured panel can have a tiny line beside it, such as a copyright: the panel is then what counts.
-fn inked(picture: &Picture) -> Option<[usize; 4]> {
+/// A checklist can be a coloured panel with a tiny line beside it, such as a copyright: the panel is then what counts.
+fn inked(picture: &Picture, can_be_panel: bool) -> Option<[usize; 4]> {
     /// Of a column or row of a panel, how much is not white.
     const PANEL: f64 = 0.25;
     /// Of everything drawn, how much may be beside the panel.
@@ -591,7 +731,7 @@ fn inked(picture: &Picture) -> Option<[usize; 4]> {
             let inside: usize = (*top..*bottom).map(|y| (*left..*right).filter(|&x| is_ink(x, y)).count()).sum();
             (all - inside) as f64 <= BESIDE * all as f64
         });
-    panel.or_else(|| around([1, 1]))
+    panel.filter(|_| can_be_panel).or_else(|| around([1, 1]))
 }
 
 #[cfg(test)]
@@ -632,11 +772,13 @@ mod tests {
     fn white_margins_are_cut_and_nothing_else() {
         let panel = [10, 15, 90, 140];
         // Alone, then with a tiny line beside it, then with something larger, which is not lost.
-        assert_eq!(inked(&picture(&[panel])), Some(panel));
-        assert_eq!(inked(&picture(&[panel, [4, 100, 6, 120]])), Some(panel));
-        assert_eq!(inked(&picture(&[panel, [2, 20, 8, 60]])), Some([2, 15, 90, 140]));
+        assert_eq!(inked(&picture(&[panel]), true), Some(panel));
+        assert_eq!(inked(&picture(&[panel, [4, 100, 6, 120]]), true), Some(panel));
+        assert_eq!(inked(&picture(&[panel, [2, 20, 8, 60]]), true), Some([2, 15, 90, 140]));
+        // A card of a field loses nothing.
+        assert_eq!(inked(&picture(&[panel, [4, 100, 6, 120]]), false), Some([4, 15, 90, 140]));
         // Only text, without a panel.
-        assert_eq!(inked(&picture(&[[20, 30, 60, 33], [20, 80, 70, 83]])), Some([20, 30, 70, 83]));
-        assert_eq!(inked(&picture(&[])), None);
+        assert_eq!(inked(&picture(&[[20, 30, 60, 33], [20, 80, 70, 83]]), true), Some([20, 30, 70, 83]));
+        assert_eq!(inked(&picture(&[]), true), None);
     }
 }

@@ -13,10 +13,10 @@ use common::pdf;
 use eframe::egui::{self, DroppedFile, Event, Key, Modifiers, PointerButton, Pos2, accesskit::Role as Widget};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use glide_range_map::booklet::Vac;
+use glide_range_map::booklet::{MicrolightCards, Vac};
 use glide_range_map::form::{BookletForm, BookletMap, Form, MapForm};
 use glide_range_map::geo::Projection;
-use glide_range_map::internet::Internet;
+use glide_range_map::internet::{Failure, Internet};
 use glide_range_map::library::Library;
 use glide_range_map::render::{LetterWidth, Sheet};
 use glide_range_map::texts::Language;
@@ -43,11 +43,11 @@ struct Answers {
 }
 
 impl Internet for Answers {
-    fn open(&self, address: &str) -> Result<(Box<dyn Read>, Option<u64>), String> {
+    fn open(&self, address: &str) -> Result<(Box<dyn Read>, Option<u64>), Failure> {
         while self.is_slow.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(5));
         }
-        let content = self.sites.lock().unwrap().get(address).cloned().ok_or("not found")?;
+        let content = self.sites.lock().unwrap().get(address).cloned().ok_or(Failure::NotFound)?;
         let length = content.len() as u64;
         Ok((Box::new(Cursor::new(content)), Some(length)))
     }
@@ -704,6 +704,39 @@ fn the_charts_of_the_airfields_are_downloaded_once() {
     assert!(window.harness.state().is_ready() && window.has("Page 1 of 3"));
 }
 
+#[test]
+fn the_cards_of_microlight_fields_are_kept_for_a_day() {
+    let mut window = Window::new(&in_a_booklet());
+    let fields = window.path("fields.cup");
+    std::fs::write(&fields, "\"Bessou\",LF1199,FR,4326.000N,00202.000E,300m,2,,,,\n").unwrap();
+    window.drop_files(&[fields]);
+    window.wait_for_map();
+    window.open(EXTRAS);
+    window.click("Front");
+    window.wait_for_map();
+    window.click("Sites without circles: 1, other remarks: 1");
+    assert!(window.has("BASULM has no card of it"));
+
+    let card = ("https://basulm.ffplum.fr/PDF/LF1199.pdf".to_owned(), pdf((842, 595), &["front"]));
+    *window.answers.sites.lock().unwrap() = [card].into_iter().collect();
+    let old = window.path("data/vac/basulm_2020-01-01");
+    let of_the_sia = window.path("data/vac/eAIP_01_JAN_2020");
+    for folder in [&old, &of_the_sia] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    window.click("Both sides");
+    window.wait_for_map();
+    assert!(window.harness.state().is_ready() && window.has("1 LF1199"), "{:?}", window.harness.root());
+    assert!(!old.exists() && of_the_sia.exists());
+    assert_eq!(window.form().booklet.microlight_cards, MicrolightCards::BothSides);
+
+    // The internet is not needed any more that day.
+    window.answers.sites.lock().unwrap().clear();
+    window.click("Front");
+    window.wait_for_map();
+    assert!(window.harness.state().is_ready() && window.has("1 LF1199"));
+}
+
 // The glide ratio ruler
 
 #[test]
@@ -1245,7 +1278,7 @@ fn one_section_is_open_and_the_others_say_what_is_set() {
 /// The first string after each of these calls, in all the sources.
 fn texts_for_the_user() -> Vec<String> {
     let calls = regex::Regex::new(
-        r#"(?:\bhint\(ui,|(?:\bsay|\bsay_with|Message::plain|Message::new|Error::plain|Error::new)\()\s*"((?:[^"\\]|\\.)*)""#,
+        r#"(?:\bhint\(ui,|(?:\bsay|\bsay_with|\.warn|Message::plain|Message::new|Error::plain|Error::new)\()\s*"((?:[^"\\]|\\.)*)""#,
     );
     let calls = calls.unwrap();
     let mut texts = Vec::new();

@@ -241,7 +241,12 @@ pub fn draw_booklet(
             .map(|(n, map)| ready(map).map_err(|error| error_of_map(n, maps.len(), error)))
             .collect::<Result<_, _>>()?;
         let requests: Vec<MapRequest<'_>> = ready.iter().map(|ready| ready.request(&files)).collect();
-        let extras = Extras { vac: form.booklet.vac, checklists: &checklists, kept: Some(&library.vac()) };
+        let extras = Extras {
+            vac: form.booklet.vac,
+            microlight_cards: form.booklet.microlight_cards,
+            checklists: &checklists,
+            kept: Some(&library.vac()),
+        };
         let made = make_booklet(&requests, extras, internet)?;
         let centre = ready.first().ok_or_else(no_map)?.page.centre.clone();
         (made, ready.iter().map(Ready::off_map_km).collect(), centre)

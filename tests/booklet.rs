@@ -8,17 +8,18 @@ use std::path::{Path, PathBuf};
 
 use common::pdf;
 use glide_range_map::cli::{Said, run};
-use glide_range_map::internet::Internet;
+use glide_range_map::internet::{Failure, Internet};
 use glide_range_map::library::read_placed;
 use lopdf::{Document, Object};
 
-/// What the SIA has, by the end of the address.
+/// What the SIA and BASULM have, by the end of the address.
 struct Sia(HashMap<&'static str, Vec<u8>>);
 
 impl Internet for Sia {
-    fn open(&self, address: &str) -> Result<(Box<dyn Read>, Option<u64>), String> {
-        assert!(address.starts_with("https://www.sia.aviation-civile.gouv.fr/media/dvd/eAIP_"), "{address}");
-        let file = self.0.get(address.rsplit('/').next().unwrap()).ok_or("not found")?.clone();
+    fn open(&self, address: &str) -> Result<(Box<dyn Read>, Option<u64>), Failure> {
+        let sites = ["https://www.sia.aviation-civile.gouv.fr/media/dvd/eAIP_", "https://basulm.ffplum.fr/PDF/LF"];
+        assert!(sites.iter().any(|site| address.starts_with(site)), "{address}");
+        let file = self.0.get(address.rsplit('/').next().unwrap()).ok_or(Failure::NotFound)?.clone();
         Ok((Box::new(Cursor::new(file)), None))
     }
 }
@@ -323,6 +324,83 @@ fn a_missing_chart_is_told() {
     }
 }
 
+/// Sites of a microlight base beside the made-up ones. One of them has a card, folded in two, with a side on each half.
+fn with_microlights(options: &[&str], files: &[(&'static str, Vec<u8>)]) -> (Said, u8, Option<Document>) {
+    let folder = tempfile::tempdir().unwrap();
+    let fields = "name,code,country,lat,lon,elev,style\n\
+        \"Bessou\",LF1199,FR,4326.000N,00202.000E,300m,2\n\
+        \"#14 Cereste LF1198\",#14,FR,4322.000N,00157.000E,300m,2\n";
+    let fields = written(folder.path(), "fields.cup", fields.as_bytes());
+    let all = [&[fields.to_str().unwrap(), "--booklet", "1", "--centre", "lfmg"], options].concat();
+    booklet(&all, &sia(files))
+}
+
+/// What is drawn of the page of a file (left, bottom, width and height), and the zoom.
+fn shown(document: &Document, page: usize) -> [f64; 5] {
+    let content = content(document, page);
+    let words: Vec<&str> = content.split_whitespace().collect();
+    let number = |n: usize| words[n].parse::<f64>().unwrap();
+    [number(8), number(9), number(10), number(11), number(1)]
+}
+
+#[test]
+fn a_booklet_can_have_the_cards_of_microlight_fields() {
+    let vac = [(LIST.0, LIST.1.to_vec()), ("AD-2.LFMG.pdf", pdf((420, 595), &VAC))];
+    let card = |front: &str, back: &str| {
+        let sides = format!("{front}) Tj ET BT /F 9 Tf 500 300 Td ({back}");
+        pdf((842, 595), &[sides.as_str()])
+    };
+    let files =
+        [vac.to_vec(), vec![("LF1199.pdf", card("front", "back")), ("LF1198.pdf", card("other front", "other back"))]]
+            .concat();
+    // Without the option, nobody asks for them.
+    let (said, code, document) = with_microlights(&[], &vac);
+    assert_eq!((code, document.unwrap().get_pages().len()), (0, 3), "{}", said.notes);
+
+    for (sides, pages) in [("front", 5), ("both", 7)] {
+        let (said, code, document) = with_microlights(&["--microlight-cards", sides], &files);
+        assert_eq!(code, 0, "{}", said.notes);
+        let document = document.unwrap();
+        assert_eq!(document.get_pages().len(), pages);
+        // After the VAC chart, in the order of their codes, also of the one that only has it in its name.
+        let each = (pages - 3) / 2;
+        for (page, (text, mark)) in [(4, ("(other front)", "(2) Tj")), (4 + each, ("(front)", "(3) Tj"))] {
+            assert!(added_text(&document, page).contains(text));
+            assert!(content(&document, page).contains(mark) && content(&document, 1).contains(mark));
+            let [left, _, width, _, _] = shown(&document, page);
+            assert!(left > 30.0 && left + width < 421.0, "{left} {width}");
+        }
+        if each == 2 {
+            let [left, bottom, width, height, zoom] = shown(&document, 5);
+            assert!(content(&document, 5).contains("(2) Tj"));
+            assert!(left > 490.0 && left + width < 600.0 && bottom > 290.0 && height < 20.0, "{left} {bottom}");
+            assert!(zoom > 1.0);
+        }
+        let explained = content(&document, 2);
+        for text in ["(LF1199 Bessou) Tj", "(#14 Cereste LF1198) Tj", "BASULM"] {
+            assert!(explained.contains(text), "{text} is not in {explained}");
+        }
+        assert_eq!(explained.contains("verso"), sides == "front");
+    }
+}
+
+#[test]
+fn a_missing_card_is_told_and_any_other_problem_stops_the_booklet() {
+    let vac = [(LIST.0, LIST.1.to_vec()), ("AD-2.LFMG.pdf", pdf((420, 595), &VAC))];
+    let options = ["--microlight-cards", "front"];
+    // The site answers with its map of all fields, or with nothing.
+    let map = ("LF1199.pdf", b"<html><a href=\"/carte-des-terrains.html\">".to_vec());
+    let (said, code, document) = with_microlights(&options, &[vac.to_vec(), vec![map]].concat());
+    assert_eq!((code, document.unwrap().get_pages().len()), (0, 3), "{}", said.notes);
+    for name in ["Bessou", "#14 Cereste LF1198"] {
+        assert!(said.notes.contains(&format!("{name}: BASULM has no card of it")), "{}", said.notes);
+    }
+
+    let works = ("LF1199.pdf", b"<html>Site en maintenance".to_vec());
+    let (said, code, document) = with_microlights(&options, &[vac.to_vec(), vec![works]].concat());
+    assert!(code == 1 && document.is_none() && said.notes.contains("LF1199.pdf: not a PDF file"), "{}", said.notes);
+}
+
 #[test]
 fn an_airfield_outside_the_map_has_its_chart_when_its_circles_are_there() {
     let sia = sia(&[(LIST.0, LIST.1.to_vec()), ("AD-2.LFMG.pdf", pdf((420, 595), &VAC))]);
@@ -347,6 +425,8 @@ fn options_of_a_booklet_need_one() {
         &["--booklet", "1", "--portrait"],
         &["--checklist", "list.pdf"],
         &["--all-vac-pages"],
+        &["--microlight-cards", "front"],
+        &["--booklet", "1", "--microlight-cards", "back"],
         &["--booklet", "1,2"],
         &["--booklet", "1,1,1"],
         &["--booklet", "1", "--scale", "125000,250000"],

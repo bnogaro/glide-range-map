@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use glide_range_map::airspace::read_airspace;
+use glide_range_map::basulm::Cards;
 use glide_range_map::internet::{Progress, Web};
 use glide_range_map::library::Library;
 use glide_range_map::sites::{SiteFile, find_duplicates, read_sites};
@@ -162,4 +163,14 @@ fn the_landing_chart_is_found_in_the_files_of_the_sia() {
         assert!(codes.iter().any(|known| known == code));
         assert_eq!(atlas.read_chart(code).unwrap().landing, Some(landing), "{code}");
     }
+}
+
+#[test]
+#[ignore = "downloads"]
+fn the_cards_of_basulm_are_folded_in_two() {
+    let cards = Cards { internet: &Web, kept: None, day: jiff::ZonedDateTime::now().date() };
+    // Saint Félix Lauragais: A4, higher than wide once folded.
+    let card = cards.read_card("LF3135").unwrap().unwrap();
+    assert!(card.sizes.len() == 1 && card.sizes[0].0 > card.sizes[0].1, "{:?}", card.sizes);
+    assert!(cards.read_card("LF9999").unwrap().is_none());
 }

@@ -25,7 +25,7 @@ fn saved_settings_come_back_the_same() {
         "all_sites": false, "shown": ["A"]
     });
     let booklet = json!({
-        "is_on": true, "page": "a6", "to_the_edge": true, "vac": "all",
+        "is_on": true, "page": "a6", "to_the_edge": true, "vac": "all", "microlight_cards": "both",
         "checklists": ["CRIS.pdf", {"file": "TVBCR.pdf", "name": "Before landing"}],
         "maps": [{}, map, {}]
     });
@@ -94,6 +94,7 @@ fn other_files_are_not_settings() {
         json!({"booklet": true}),
         json!({"booklet": {"unknown": 1}}),
         json!({"booklet": {"vac": "some"}}),
+        json!({"booklet": {"microlight_cards": true}}),
         json!({"booklet": {"page": "a4"}}),
         json!({"booklet": {"to_the_edge": 5}}),
         json!({"booklet": {"checklists": [1]}}),

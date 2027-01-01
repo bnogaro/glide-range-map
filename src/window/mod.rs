@@ -29,7 +29,7 @@ use eframe::egui::{
 use regex::Regex;
 
 use crate::airspace::read_airspace;
-use crate::booklet::{Page, Vac};
+use crate::booklet::{MicrolightCards, Page, Vac};
 use crate::canvas::MM;
 use crate::form::{BookletForm, BookletMap, ChecklistForm, Form, MapForm, RulerForm, key};
 use crate::internet::{Internet, Progress, Web};
@@ -459,7 +459,7 @@ impl App {
             View::Whole => (form.paper, form.map) = (Paper::A3, MapForm::default()),
             View::One(number) => {
                 (form.paper, form.map) = (Paper::A3, MapForm::default());
-                form.booklet.vac = Vac::None;
+                (form.booklet.vac, form.booklet.microlight_cards) = (Vac::None, MicrolightCards::None);
                 form.booklet.checklists.clear();
                 for (n, of) in form.booklet.maps.iter_mut().enumerate() {
                     if n != number {

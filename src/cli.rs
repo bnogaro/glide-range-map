@@ -8,7 +8,7 @@ use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser};
 
 use crate::airspace::{ALLOWED, Airspace, GROUPS, read_airspace};
-use crate::booklet::{Booklet, Checklist, Extras, Vac, make_booklet};
+use crate::booklet::{Booklet, Checklist, Extras, MicrolightCards, Vac, make_booklet};
 use crate::charts::{ChartSheet, file_digest, identify_chart};
 use crate::form::RULER_RATIOS;
 use crate::glide::{GlideSettings, Unit, circles_for, spaced_radii};
@@ -97,6 +97,10 @@ struct MapArguments {
     /// With --booklet, every page of the VAC charts, not only the first landing chart of each airfield
     #[arg(long, requires = "booklet")]
     all_vac_pages: bool,
+    /// With --booklet, also the card of each French microlight field on the map, downloaded from BASULM: its front, or
+    /// both sides, each on a page
+    #[arg(long, value_name = "SIDES", requires = "booklet", value_parser = ["front", "both"])]
+    microlight_cards: Option<String>,
     /// With --booklet, PDF files to put at its end, without their white margins
     #[arg(long, num_args = 1.., value_name = "PDF", requires = "booklet")]
     checklist: Vec<PathBuf>,
@@ -358,6 +362,11 @@ fn write_map(
         let checklists: Vec<_> = map.checklist.iter().map(|path| Checklist::new(path.clone(), "")).collect();
         let extras = Extras {
             vac: if map.all_vac_pages { Vac::AllPages } else { Vac::Landing },
+            microlight_cards: map
+                .microlight_cards
+                .as_deref()
+                .and_then(MicrolightCards::from_code)
+                .unwrap_or(MicrolightCards::None),
             checklists: &checklists,
             kept: None,
         };

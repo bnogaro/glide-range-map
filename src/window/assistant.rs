@@ -14,7 +14,7 @@ use super::widgets::{
     FIELD_MARGIN, Label, STEP_HEIGHT, cross, icon_button, icon_only, link, step, title, toggle, wide_link,
 };
 use super::{App, Place, Section, Step, Undo, uncut_mm};
-use crate::booklet::{Page, Vac, letter, title_of};
+use crate::booklet::{MicrolightCards, Page, Vac, letter, title_of};
 use crate::form::{BookletForm, BookletMap, PAGES};
 use crate::messages::Message;
 use crate::preview::OpenBooklet;
@@ -141,6 +141,7 @@ impl App {
             page: before.page,
             to_the_edge: before.to_the_edge,
             vac: before.vac,
+            microlight_cards: before.microlight_cards,
             checklists: before.checklists.clone(),
             ..BookletForm::default()
         };
@@ -216,9 +217,10 @@ impl App {
             }
             Step::Extras => {
                 let vac = (booklet.vac != Vac::None).then(|| self.say("VAC"));
+                let cards = (booklet.microlight_cards != MicrolightCards::None).then(|| self.say("microlight cards"));
                 let count = booklet.checklists.len();
                 let lists = (count > 0).then(|| self.say_with("checklists: {count}", "count", count));
-                let parts: Vec<String> = [vac, lists].into_iter().flatten().collect();
+                let parts: Vec<String> = [vac, cards, lists].into_iter().flatten().collect();
                 (if parts.is_empty() { self.say("Nothing added") } else { parts.join(", ") }, false)
             }
             Step::Review => (self.say("Save the PDF"), false),
@@ -407,6 +409,14 @@ impl App {
         toggle(ui, &mut self.form.booklet.vac, &names, width);
         if self.form.booklet.vac != Vac::None {
             self.hint(ui, "Of each airfield on the maps, downloaded from the SIA. France only.");
+        }
+        ui.add_space(6.0);
+        title(ui, &self.say("Cards of microlight fields"));
+        let names = MicrolightCards::ALL.into_iter().zip(["Front", "Both sides", "No card"]);
+        let names: Vec<(MicrolightCards, String)> = names.map(|(cards, name)| (cards, self.say(name))).collect();
+        toggle(ui, &mut self.form.booklet.microlight_cards, &names, width);
+        if self.form.booklet.microlight_cards != MicrolightCards::None {
+            self.hint(ui, "Of each microlight field on the maps, downloaded from BASULM. France only.");
         }
         ui.add_space(6.0);
         ui.horizontal(|ui| {

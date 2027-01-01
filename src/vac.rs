@@ -15,8 +15,7 @@ use jiff::ToSpan;
 use jiff::civil::{Date, date};
 use regex::Regex;
 
-use crate::internet::{Internet, Progress, copy};
-use crate::library::write_whole;
+use crate::internet::{Internet, Shelf};
 use crate::messages::Error;
 use crate::pdf::Pages;
 use crate::sites::{LandingSite, decode};
@@ -74,7 +73,7 @@ pub struct Atlas<'a> {
 impl Atlas<'_> {
     /// The codes of the airfields that have charts.
     pub fn read_codes(self) -> Result<Vec<String>, Error> {
-        self.forget_others();
+        self.shelf().forget_others(FOLDER);
         self.read("Javascript/AeroArraysVac.js", |list| {
             let list = decode(list);
             let code = Regex::new(r#""(LF[A-Z]{2})""#).map_err(|_| no_list())?;
@@ -94,32 +93,12 @@ impl Atlas<'_> {
         })
     }
 
-    /// Read a kept file, or else download it, and keep it only when it can be read.
-    fn read<T>(self, path: &str, parse: impl Fn(&[u8]) -> Result<T, Error>) -> Result<T, Error> {
-        let kept = self.kept.map(|kept| kept.join(self.cycle.name()).join(path.rsplit('/').next().unwrap_or(path)));
-        let known = kept.as_ref().and_then(|kept| std::fs::read(kept).ok());
-        if let Some(found) = known.and_then(|data| parse(&data).ok()) {
-            return Ok(found);
-        }
-        let mut data = Vec::new();
-        copy(self.internet, &format!("{}/{path}", self.cycle.folder()), &mut data, &Progress::default())?;
-        let found = parse(&data)?;
-        if let Some(kept) = kept {
-            // Without it, the next booklet only takes longer.
-            let _ = write_whole(&kept, &data);
-        }
-        Ok(found)
+    fn shelf(&self) -> Shelf<'_> {
+        Shelf::new(self.internet, self.kept, &self.cycle.name())
     }
 
-    /// Charts of another cycle are out of date, or not in force yet.
-    fn forget_others(self) {
-        let folders = self.kept.and_then(|kept| std::fs::read_dir(kept).ok()).into_iter().flatten().flatten();
-        for folder in folders {
-            let name = folder.file_name().to_string_lossy().into_owned();
-            if name.starts_with(FOLDER) && name != self.cycle.name() {
-                let _ = std::fs::remove_dir_all(folder.path());
-            }
-        }
+    fn read<T>(self, path: &str, parse: impl Fn(&[u8]) -> Result<T, Error>) -> Result<T, Error> {
+        self.shelf().read(&format!("{}/{path}", self.cycle.folder()), parse)
     }
 }
 
