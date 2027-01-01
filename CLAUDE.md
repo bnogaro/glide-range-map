@@ -30,10 +30,10 @@ The compiler is the one of `rust-toolchain.toml`. Single test: `cargo test --tes
 - `airspace.rs`: reads OpenAir files, and finds where a glide enters airspace that is not allowed
 - `render/`: draws circles, labels and legend over the vector chart (`lines.rs` and `ruler.rs` the lines between sites, `contours.rs` the lines that replace circles when glides make detours); `canvas.rs` and `pdf.rs` write and read the PDF, `fonts.rs` has its fonts and the widths of their letters
 - `booklet.rs`: the map, the VAC charts and the checklists as one PDF of A5 or A6 pages; `vac.rs`: finds and downloads the VAC charts of the SIA; `internet.rs`: downloads
-- `form.rs`: the settings, saved as JSON; `library.rs`: kept files, with the position of placed charts; `preview.rs`: draws the PDF and its picture, or a booklet two pages at a time
+- `form.rs`: the settings, saved as JSON (`Form` has what all maps share, `MapForm` what each map has of its own); `library.rs`: kept files, with the position of placed charts; `preview.rs`: draws the PDF and its picture, or a booklet two pages at a time, or one of its maps alone
 - `messages.rs`: `Message`, a text that keeps its template so that the window can translate it; `texts.rs`: the words on the map
 - `cli.rs`, `main.rs`: the `glide-range-map` command
-- `window/`, `bin/glide-range-map-gui.rs`: the window (egui). `mod.rs` (redrawing), `look.rs` (colours, fonts, icons), `settings.rs` (five sections, one open at a time, and a sixth for a booklet), `placing.rs` (the steps to place an unknown chart), `files.rs`, `sources.rs` (the download pages in the tips), `downloads.rs` (the files of an area, listed in XCSoar's index), `widgets.rs`, `words.rs` (French, keyed by the English)
+- `window/`, `bin/glide-range-map-gui.rs`: the window (egui). `mod.rs` (where the user is, and redrawing: one `Shot` kept for each view), `look.rs` (colours, fonts, icons), `assistant.rs` (the choice at the start, and the steps of a booklet), `settings.rs` (the sections of a map, one open at a time, the same for a simple map and in a booklet), `placing.rs` (the steps to place an unknown chart), `files.rs`, `sources.rs` (the download pages in the tips), `downloads.rs` (the files of an area, listed in XCSoar's index), `widgets.rs`, `words.rs` (French, keyed by the English)
 - `bin/glide-range-map-worker.rs`: one map for each JSON line it reads, to measure the speed
 
 ## Conventions and gotchas

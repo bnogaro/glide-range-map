@@ -46,6 +46,11 @@ pub struct Texts {
     pub margin: &'static str,
     pub back: &'static str,
     pub before: &'static str,
+    /// How a map is called when another one has its scale, and what comes before a text that is not about all maps.
+    pub map_number: &'static str,
+    pub of_map: &'static str,
+    pub of_scale: &'static str,
+    pub of_maps: &'static str,
     pub contents: &'static str,
     pub vac: &'static str,
     pub vac_first: &'static str,
@@ -88,6 +93,10 @@ static FRENCH: Texts = Texts {
     margin: "Marge de {margin:g} m au-dessus du terrain. Cercles à {radii}.",
     back: "Explications au dos : à lire avant d'utiliser la carte.",
     before: "Explications en page {page} : à lire avant d'utiliser la carte.",
+    map_number: "carte {number}",
+    of_map: "Carte {names} : {text}",
+    of_scale: "Carte au {names} : {text}",
+    of_maps: "Cartes {names} : {text}",
     contents: "Sommaire",
     vac: "Cartes VAC : SIA, en vigueur du {from:%d/%m/%Y} au {until:%d/%m/%Y}. Sur la carte, le numéro devant \
         un terrain est celui de sa carte VAC. Consulter les NOTAM et les SUP AIP avant le vol.",
@@ -138,6 +147,10 @@ static ENGLISH: Texts = Texts {
     margin: "Margin of {margin:g} m above the field. Circles at {radii}.",
     back: "Explanations on the back: read them before you use the map.",
     before: "Explanations on page {page}: read them before you use the map.",
+    map_number: "map {number}",
+    of_map: "Map {names}: {text}",
+    of_scale: "Map at {names}: {text}",
+    of_maps: "Maps {names}: {text}",
     contents: "Contents",
     vac: "VAC charts: SIA, in force from {from:%Y-%m-%d} to {until:%Y-%m-%d}. On the map, the number before \
         an airfield is that of its VAC chart. Read the NOTAM and the SUP AIP before the flight.",

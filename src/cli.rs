@@ -8,7 +8,7 @@ use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser};
 
 use crate::airspace::{ALLOWED, Airspace, GROUPS, read_airspace};
-use crate::booklet::{Booklet, Extras, Vac, make_booklet};
+use crate::booklet::{Booklet, Checklist, Extras, Vac, make_booklet};
 use crate::charts::{ChartSheet, file_digest, identify_chart};
 use crate::glide::{GlideSettings, Unit, circles_for, spaced_radii};
 use crate::internet::{Internet, Web};
@@ -34,10 +34,10 @@ struct Arguments {
     /// Metres above the field
     #[arg(long, default_value_t = 300.0)]
     margin: f64,
-    /// Kilometres between circles. In a booklet with two maps, one for both or one for each
+    /// Kilometres between circles. In a booklet with several maps, one for both or one for each
     #[arg(long, value_delimiter = ',', default_value = "5")]
     spacing: Vec<f64>,
-    /// Kilometres. In a booklet with two maps, one for both or one for each
+    /// Kilometres. In a booklet with several maps, one for both or one for each
     #[arg(long, value_delimiter = ',', default_value = "20")]
     largest: Vec<f64>,
     /// Altitudes in feet
@@ -59,8 +59,8 @@ struct MapArguments {
     /// Name or code of the site at the centre [default: the first site]
     #[arg(long)]
     centre: Option<String>,
-    /// Kilometres to move the map to the north, or to the south below zero. In a booklet with two maps, one for both
-    /// or one for each: 0,15 moves only the second
+    /// Kilometres to move the map to the north, or to the south below zero. In a booklet with several maps, one for both
+    /// or one for each: 0,15 moves only the second of two
     #[arg(long, value_name = "KM", value_delimiter = ',', default_value = "0", allow_hyphen_values = true)]
     north: Vec<f64>,
     /// The same to the east, or to the west below zero
@@ -72,8 +72,8 @@ struct MapArguments {
     #[arg(long)]
     portrait: bool,
     /// Make a booklet of A5 or A6 pages, with the map on one page or over two facing ones, then the VAC chart of each
-    /// airfield on the map, downloaded from the SIA, then the checklists. Two numbers make two maps: 1,2 is one on one
-    /// page, then one over two
+    /// airfield on the map, downloaded from the SIA, then the checklists. Several numbers make as many maps: 1,2 is one on
+    /// one page, then one over two
     #[arg(long, value_name = "MAP PAGES", value_parser = clap::value_parser!(u8).range(1..=2),
         value_delimiter = ',', conflicts_with = "paper")]
     booklet: Vec<u8>,
@@ -90,7 +90,7 @@ struct MapArguments {
     /// With --booklet, PDF files to put at its end, without their white margins
     #[arg(long, num_args = 1.., value_name = "PDF", requires = "booklet")]
     checklist: Vec<PathBuf>,
-    /// For example 250000, or 125000,250000 in a booklet with two maps [default: the scale of the chart]
+    /// For example 250000, or 125000,250000 in a booklet with several maps [default: the scale of the chart]
     #[arg(long, value_delimiter = ',')]
     scale: Vec<u32>,
     /// Cut the circles of neighbouring sites where both need the same altitude
@@ -150,17 +150,15 @@ impl Arguments {
         let map = &self.map;
         let maps = map.booklet.len().max(1);
         let fits = |values: usize| values <= 1 || values == maps;
-        if maps > 2 {
-            Some("--booklet makes at most two maps")
-        } else if ![map.scale.len(), self.spacing.len(), self.largest.len(), map.north.len(), map.east.len()]
+        if ![map.scale.len(), self.spacing.len(), self.largest.len(), map.north.len(), map.east.len()]
             .into_iter()
             .all(fits)
         {
             Some("--scale, --spacing, --largest, --north and --east take one value, or one for each map of --booklet")
         } else if map.portrait && !map.booklet.is_empty() && !map.booklet.contains(&2) {
             Some("in a booklet, --portrait is for a map over two pages")
-        } else if maps == 2 && map.scale.len() < 2 {
-            Some("two maps in a booklet need two scales, for example --scale 125000,250000")
+        } else if maps > 1 && map.scale.len() < 2 {
+            Some("several maps in a booklet need a scale each, for example --scale 125000,250000")
         } else if map.whole_area && !map.no_overlap {
             Some("--whole-area only works with --no-overlap")
         } else if map.no_lines && !map.no_overlap {
@@ -317,12 +315,13 @@ fn write_map(
     let requests: Vec<MapRequest<'_>> = settings
         .iter()
         .zip(&pages)
-        .map(|(settings, page)| MapRequest { chart, sheet, sites, settings, page, explained_on: None })
+        .map(|(settings, page)| MapRequest { chart, sheet, sites, settings, page, explained_on: None, number: None })
         .collect();
     if !map.booklet.is_empty() {
+        let checklists: Vec<_> = map.checklist.iter().map(|path| Checklist::new(path.clone(), "")).collect();
         let extras = Extras {
             vac: if map.all_vac_pages { Vac::AllPages } else { Vac::Landing },
-            checklists: &map.checklist,
+            checklists: &checklists,
             kept: None,
         };
         let Booklet { pdf, pages, warnings, .. } = make_booklet(&requests, extras, internet)?;

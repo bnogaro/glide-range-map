@@ -240,10 +240,10 @@ impl App {
     // What to click next
 
     fn choose_target(&mut self, ui: &mut Ui, placing: &mut Placing) {
-        if self.outcome.sites.is_empty() {
+        if self.shot.outcome.sites.is_empty() {
             ui.colored_label(look::ORANGE, self.say("Add a site file to choose places by name."));
         }
-        let sites = std::mem::take(&mut self.outcome.sites);
+        let sites = std::mem::take(&mut self.shot.outcome.sites);
         let candidates = placing.candidates(&sites);
         let names: Vec<&str> = candidates.iter().map(|site| site.name.as_str()).collect();
         let mut target = None;
@@ -288,7 +288,7 @@ impl App {
                 }
             }
         });
-        self.outcome.sites = sites;
+        self.shot.outcome.sites = sites;
         if let Some(target) = target {
             self.aim(ui.ctx(), placing, target);
         }
@@ -328,7 +328,7 @@ impl App {
         };
         let per_point = f64::from(overview.resolution_vec2().x) / placing.sizes[placing.page].0;
         let name = self.say("Map");
-        let view = Zoomed { name: &name, picture: overview, zoom: &mut placing.zoom };
+        let view = Zoomed { name: &name, picture: overview, zoom: &mut placing.zoom, is_clickable: true };
         let points = &placing.points;
         let names = self.zoom_names();
         let clicked = view.show(ui, names.each_ref().map(String::as_str), |ui, place| {

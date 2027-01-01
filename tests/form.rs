@@ -19,21 +19,44 @@ fn saved_settings_come_back_the_same() {
     fields.insert("middle_lines".into(), json!(false));
     fields.insert("off_map".into(), json!(true));
     fields.insert("paper".into(), json!("a4"));
-    let second = json!({
-        "is_there": true, "pages": {"facing": true, "landscape": false}, "scale": 250_000, "spacing_km": 5,
-        "largest_km": null, "north_km": 15, "east_km": -2.5
+    let map = json!({
+        "facing": true, "north_km": 15, "east_km": null, "landscape": false, "scale": 500_000, "margin_m": 400,
+        "all_sites": false, "shown": ["A"]
     });
     let booklet = json!({
-        "is_on": true, "page": "a6", "to_the_edge": true, "pages": {"facing": false, "landscape": true}, "second": second, "vac": "all",
-        "checklists": ["CRIS.pdf", "TVBCR.pdf"]
+        "is_on": true, "page": "a6", "to_the_edge": true, "vac": "all",
+        "checklists": ["CRIS.pdf", {"file": "TVBCR.pdf", "name": "Before landing"}],
+        "maps": [{}, map, {}]
     });
     fields.insert("booklet".into(), booklet);
     let form = Form::load(&Value::Object(fields)).unwrap();
-    assert_eq!((form.booklet.second.north_km, form.booklet.checklists.len()), (Some(15.0), 2));
+    let of = &form.booklet.maps[1];
+    assert_eq!((form.booklet.maps.len(), form.booklet.checklists.len()), (3, 2));
+    let names: Vec<&str> = form.booklet.checklists.iter().map(|list| list.name.as_str()).collect();
+    assert_eq!(names, ["", "Before landing"]);
+    assert_eq!((of.north_km, of.east_km, of.map.margin_m), (Some(15.0), None, Some(400.0)));
     assert_eq!(form.language, Language::English);
     assert_eq!(Form::load(&form.save()).unwrap(), form);
     assert_eq!(Form::load(&Form::default().save()).unwrap(), Form::default());
     assert_eq!(Form::load(&json!({})).unwrap(), Form::default());
+}
+
+#[test]
+fn a_booklet_saved_before_it_could_have_many_maps_is_still_read() {
+    let second = json!({
+        "is_there": true, "pages": {"facing": true, "landscape": false}, "scale": 250_000, "spacing_km": 10,
+        "largest_km": 40, "north_km": 15, "east_km": -2.5
+    });
+    let booklet = json!({"is_on": true, "pages": {"facing": false, "landscape": true}, "second": second});
+    let mut data = json!({"scale": 125_000, "margin_m": 350, "booklet": booklet});
+    let maps = Form::load(&data).unwrap().booklet.maps;
+    let [first, second] = &maps[..] else { panic!("{maps:?}") };
+    assert_eq!((first.facing, first.map.scale, first.north_km), (false, 125_000.0, Some(0.0)));
+    assert_eq!((second.facing, second.map.landscape, second.map.scale), (true, false, 250_000.0));
+    assert_eq!((second.north_km, second.east_km, second.map.margin_m), (Some(15.0), Some(-2.5), Some(350.0)));
+    assert_eq!((second.map.spacing_km, second.map.largest_km), (10.0, Some(40.0)));
+    data["booklet"]["second"]["is_there"] = json!(false);
+    assert_eq!(Form::load(&data).unwrap().booklet.maps.len(), 1);
 }
 
 #[test]
@@ -60,15 +83,16 @@ fn other_files_are_not_settings() {
         json!({"elevations_m": {"A": null}}),
         json!({"booklet": true}),
         json!({"booklet": {"unknown": 1}}),
-        json!({"booklet": {"pages": {"facing": true}}}),
         json!({"booklet": {"vac": "some"}}),
         json!({"booklet": {"page": "a4"}}),
         json!({"booklet": {"to_the_edge": 5}}),
         json!({"booklet": {"checklists": [1]}}),
-        json!({"booklet": {"second": {"scale": 123}}}),
-        json!({"booklet": {"second": {"spacing_km": 0}}}),
-        json!({"booklet": {"second": {"north_km": "15"}}}),
-        json!({"booklet": {"second": {"unknown": 1}}}),
+        json!({"booklet": {"checklists": [{"name": "Before landing"}]}}),
+        json!({"booklet": {"maps": {}}}),
+        json!({"booklet": {"maps": [{"scale": 123}]}}),
+        json!({"booklet": {"maps": [{"north_km": "15"}]}}),
+        json!({"booklet": {"maps": [{"chart": "a.pdf"}]}}),
+        json!({"booklet": {"is_on": true, "pages": {"facing": 1, "landscape": true}}}),
     ] {
         assert_eq!(Form::load(&data).unwrap_err().to_string(), "this is not a settings file", "{data}");
     }

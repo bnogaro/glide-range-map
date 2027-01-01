@@ -42,6 +42,8 @@ pub struct MapRequest<'a> {
     pub page: &'a PageSettings,
     /// The page of a booklet that explains the map. Without a booklet, it is the back of the map.
     pub explained_on: Option<usize>,
+    /// Among the maps of a booklet, from 1, when it goes by that and not by its scale.
+    pub number: Option<usize>,
 }
 
 /// What is known about the sites in the frame. Each one goes by its position in the lists.
@@ -96,11 +98,12 @@ pub fn render_map(request: &MapRequest<'_>) -> Result<Map, Error> {
     Ok(Map { pdf, layout, warnings })
 }
 
-/// The instructions of the page that explains these maps, which differ only by their scale and their circles.
+/// The instructions of the page that explains these maps. They have the same chart, unit and language.
 pub fn back_of(requests: &[MapRequest<'_>], contents: &Contents) -> Vec<u8> {
     let Some(first) = requests.first() else { return Vec::new() };
     let maps: Vec<_> = requests.iter().map(|request| (request.settings, request.page)).collect();
-    draw_back(first.sheet, first.sites, (first.settings, first.page), &maps[1..], contents)
+    let sites: Vec<&LandingSite> = requests.iter().flat_map(|request| request.sites).collect();
+    draw_back(first.sheet, &sites, &maps, contents)
 }
 
 /// How far outside the map a site can be for its circles to reach it. None when they are not wanted.
@@ -111,7 +114,7 @@ pub fn off_map_km(settings: &GlideSettings, page: &PageSettings) -> Option<f64> 
 fn arrange(request: &MapRequest<'_>) -> (Explained, Layout) {
     let MapRequest { sheet, sites, settings, page, .. } = *request;
     if page.paper.explains_on_back() {
-        let key = Key::new(settings, page, request.explained_on);
+        let key = Key::new(settings, page, request.explained_on, request.number);
         let layout = Layout::new(page, sheet, 0.0).clear_of_fold(sheet, &page.centre, sites).with_key(
             key.size,
             &page.centre,
@@ -119,7 +122,7 @@ fn arrange(request: &MapRequest<'_>) -> (Explained, Layout) {
         );
         (Explained::Over(key), layout)
     } else {
-        let legend = Legend::new(sheet, sites, settings, page);
+        let legend = Legend::new(sheet, &sites.iter().collect::<Vec<_>>(), settings, page);
         let layout = Layout::new(page, sheet, legend.height);
         (Explained::Under(legend), layout)
     }

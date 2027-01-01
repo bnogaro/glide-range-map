@@ -130,6 +130,61 @@ pub fn section(ui: &mut Ui, icon: Icon, name: &str, summary: (&str, Color32), is
     response.on_hover_cursor(CursorIcon::PointingHand).clicked()
 }
 
+/// What is written on a step of the assistant.
+pub struct Label<'a> {
+    pub number: usize,
+    pub name: &'a str,
+    pub summary: &'a str,
+}
+
+pub const STEP_HEIGHT: f32 = 46.0;
+
+/// A step of the assistant, which can be clicked on at any time. A summary wider than `widest` is cut off.
+pub fn step(ui: &mut Ui, label: &Label<'_>, widest: f32, is_current: bool, is_wrong: bool) -> Response {
+    let name = ui.painter().layout_no_wrap(label.name.to_owned(), look::bold(14.0), look::INK);
+    let colour = if is_wrong { look::ORANGE } else { look::SOFT };
+    let mut summary = LayoutJob::simple_singleline(label.summary.to_owned(), FontId::proportional(12.0), colour);
+    summary.wrap = TextWrapping::truncate_at_width(widest.max(name.size().x));
+    let summary = ui.painter().layout_job(summary);
+    let wide = name.size().x.max(summary.size().x);
+    let (rect, response) = ui.allocate_exact_size(vec2(wide + 54.0, STEP_HEIGHT), Sense::click());
+    response.widget_info(|| WidgetInfo::selected(egui::Role::Button, true, is_current, label.name));
+    ui.ctx().accesskit_node_builder(response.id, |node| node.set_description(label.summary));
+    if is_current || response.hovered() || response.has_focus() {
+        ui.painter().rect_filled(rect, 8.0, look::PALE);
+    }
+    if response.has_focus() {
+        ui.painter().rect_stroke(rect, 8.0, Stroke::new(2.0, look::ACCENT), StrokeKind::Inside);
+    }
+    let round = pos2(rect.min.x + 21.0, rect.center().y);
+    let (fill, ink) = if is_current { (look::ACCENT, Color32::WHITE) } else { (look::GROOVE, look::INK) };
+    let (fill, ink) = if is_wrong { (look::WARNING_FILL, look::ORANGE) } else { (fill, ink) };
+    ui.painter().circle(round, 13.0, fill, if is_wrong { Stroke::new(1.0, look::WARNING_EDGE) } else { Stroke::NONE });
+    let mark = if is_wrong { "!".to_owned() } else { label.number.to_string() };
+    ui.painter().text(round, Align2::CENTER_CENTER, mark, look::bold(13.0), ink);
+    ui.painter().galley(pos2(rect.min.x + 42.0, rect.min.y + 5.0), name, look::INK);
+    ui.painter().galley(pos2(rect.min.x + 42.0, rect.min.y + 25.0), summary, colour);
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// A line of a list that takes all the width left, with something short at its end. True when it was clicked.
+pub fn wide_link(ui: &mut Ui, name: &str, end: &str, is_on: bool) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+    response.widget_info(|| WidgetInfo::selected(egui::Role::Button, true, is_on, name));
+    if is_on || response.hovered() || response.has_focus() {
+        ui.painter().rect_filled(rect, 6.0, look::PALE);
+    }
+    let end = ui.painter().layout_no_wrap(end.to_owned(), FontId::proportional(13.0), look::SOFT);
+    let font = if is_on { look::bold(13.0) } else { FontId::proportional(13.0) };
+    let mut text = LayoutJob::simple_singleline(name.to_owned(), font, look::INK);
+    text.wrap = TextWrapping::truncate_at_width(rect.width() - end.size().x - 22.0);
+    let text = ui.painter().layout_job(text);
+    let middle = |height: f32| rect.center().y - height / 2.0;
+    ui.painter().galley(pos2(rect.min.x + 6.0, middle(text.size().y)), text, look::INK);
+    ui.painter().galley(pos2(rect.max.x - 6.0 - end.size().x, middle(end.size().y)), end, look::SOFT);
+    response.on_hover_cursor(CursorIcon::PointingHand).clicked()
+}
+
 /// A drawing and a text on a button.
 pub fn icon_button(
     ui: &mut Ui,
@@ -150,8 +205,10 @@ pub fn icon_button(
         ui.painter().rect_stroke(rect.expand(2.0), 9.0, Stroke::new(2.0, look::ACCENT), StrokeKind::Outside);
     }
     let left = rect.center().x - wide / 2.0;
-    icon.paint(ui.painter(), Rect::from_center_size(pos2(left + 9.0, rect.center().y), Vec2::splat(18.0)), text);
-    ui.painter().galley(pos2(left + 27.0, rect.center().y - galley.size().y / 2.0), galley, text);
+    // An arrow that goes on is after the text.
+    let (icon_left, text_left) = if icon == Icon::Right { (left + wide - 18.0, left) } else { (left, left + 27.0) };
+    icon.paint(ui.painter(), Rect::from_center_size(pos2(icon_left + 9.0, rect.center().y), Vec2::splat(18.0)), text);
+    ui.painter().galley(pos2(text_left, rect.center().y - galley.size().y / 2.0), galley, text);
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
@@ -257,6 +314,8 @@ pub struct Zoomed<'a> {
     pub picture: &'a TextureHandle,
     /// 1 when all of it fits in the window.
     pub zoom: &'a mut f32,
+    /// Whether a click does something.
+    pub is_clickable: bool,
 }
 
 const LARGEST_ZOOM: f32 = 8.0;
@@ -293,11 +352,12 @@ impl Zoomed<'_> {
             ui.painter().add(look::SHADOW.as_shape(place, 0.0));
             let image =
                 Image::from_texture(self.picture).fit_to_exact_size(size).alt_text(self.name).sense(Sense::click());
-            let image = ui.put(place, image).on_hover_cursor(CursorIcon::Crosshair);
+            let image = ui.put(place, image);
+            let image = if self.is_clickable { image.on_hover_cursor(CursorIcon::Crosshair) } else { image };
             let scale = image.rect.width() / pixels.x;
             let corner = image.rect.min;
             over(ui, &|x, y| corner + Vec2::new(x as f32, y as f32) * scale);
-            let clicked = image.interact_pointer_pos().filter(|_| image.clicked());
+            let clicked = image.interact_pointer_pos().filter(|_| self.is_clickable && image.clicked());
             clicked.map(|place| (f64::from((place.x - corner.x) / scale), f64::from((place.y - corner.y) / scale)))
         });
 

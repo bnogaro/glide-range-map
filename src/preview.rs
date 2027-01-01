@@ -15,9 +15,9 @@ use hayro::{RenderCache, RenderSettings, render_into};
 use jiff::civil::Date;
 use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
 
-use crate::booklet::{Booklet, Extras, Page, PlacedMap, make_booklet};
+use crate::booklet::{Booklet, Extras, Page, PlacedMap, error_of_map, make_booklet, make_map};
 use crate::charts::{ChartSheet, file_digest, identify_chart};
-use crate::form::{Form, load_sites};
+use crate::form::{BookletMap, Form, MapForm, load_sites};
 use crate::glide::GlideSettings;
 use crate::internet::Internet;
 use crate::library::{Library, read_placed};
@@ -60,10 +60,8 @@ pub struct Outcome {
     pub stages: Vec<(&'static str, f64)>,
 }
 
-/// Everything that a map is made of.
+/// Everything that one map is made of, besides the chart.
 struct Ready {
-    chart: PathBuf,
-    sheet: Arc<ChartSheet>,
     settings: GlideSettings,
     page: PageSettings,
     /// Those that are switched on.
@@ -71,9 +69,49 @@ struct Ready {
 }
 
 impl Ready {
-    fn request<'a>(&'a self, settings: &'a GlideSettings, page: &'a PageSettings) -> MapRequest<'a> {
-        MapRequest { chart: &self.chart, sheet: &self.sheet, sites: &self.drawn, settings, page, explained_on: None }
+    /// On its own sheet.
+    fn new(form: &Form, map: &MapForm, library: &Library, files: &Files, created: Date) -> Result<Self, Error> {
+        let settings = map.glide_settings(form.unit())?;
+        let centre = map
+            .centre(&files.sites, &files.sheet)
+            .ok_or_else(|| Error::plain("no site to put at the centre of the map"))?;
+        let page = form.page_settings(map, library, centre, created)?;
+        Ok(Self { settings, page, drawn: files.sites.iter().filter(|site| map.draws(site)).cloned().collect() })
     }
+
+    fn in_booklet(
+        form: &Form,
+        map: &BookletMap,
+        library: &Library,
+        files: &Files,
+        created: Date,
+    ) -> Result<Self, Error> {
+        let ready = Self::new(form, &map.map, library, files, created)?;
+        Ok(Self { page: form.booklet_page(map, ready.page)?, ..ready })
+    }
+
+    fn request<'a>(&'a self, files: &'a Files) -> MapRequest<'a> {
+        MapRequest {
+            chart: &files.chart,
+            sheet: &files.sheet,
+            sites: &self.drawn,
+            settings: &self.settings,
+            page: &self.page,
+            explained_on: None,
+            number: None,
+        }
+    }
+
+    fn off_map_km(&self) -> Option<f64> {
+        off_map_km(&self.settings, &self.page)
+    }
+}
+
+/// What all the maps of a form share.
+struct Files {
+    chart: PathBuf,
+    sheet: Arc<ChartSheet>,
+    sites: Vec<LandingSite>,
 }
 
 struct Stages {
@@ -92,30 +130,26 @@ impl Stages {
     }
 }
 
-/// The sites, what is wrong with their files, and the rest when nothing is missing.
-type Prepared = (Vec<LandingSite>, Vec<Message>, Option<Ready>);
+/// What is wrong with the files, and what is in them. Without a chart or any site, there are only the sites.
+type Prepared = (Vec<Message>, Result<Files, Vec<LandingSite>>);
 
-fn prepare(form: &Form, library: &Library, created: Date, stages: &mut Stages) -> Result<Prepared, Error> {
+fn prepare(form: &Form, library: &Library, stages: &mut Stages) -> Result<Prepared, Error> {
     let (sites, mut warnings) = load_sites(form, library);
     stages.end("read_sites");
     if form.chart.is_empty() || sites.is_empty() {
-        return Ok((sites, warnings, None));
+        return Ok((warnings, Err(sites)));
     }
     let chart = library.file_path(&form.chart);
     let sheet = match known_chart(&chart) {
         Err(error) if error.is_missing_file() => {
             let values = vec![("file", form.chart.as_str().into())];
             warnings.push(Message::new("{file}: this file is missing, add it again", values));
-            return Ok((sites, warnings, None));
+            return Ok((warnings, Err(sites)));
         }
         found => found?,
     };
     stages.end("identify_chart");
-    let settings = form.glide_settings()?;
-    let centre = form.centre(&sites, &sheet).ok_or_else(|| Error::plain("no site to put at the centre of the map"))?;
-    let page = form.page_settings(library, centre, created)?;
-    let drawn = sites.iter().filter(|site| form.draws(site)).cloned().collect();
-    Ok((sites, warnings, Some(Ready { chart, sheet, settings, page, drawn })))
+    Ok((warnings, Ok(Files { chart, sheet, sites })))
 }
 
 /// The sites that are on one of these maps. The remarks about others, as from a file for all of France, are dropped.
@@ -131,28 +165,35 @@ fn in_frame(sites: &[LandingSite], maps: &[(&Layout, Option<f64>)], warnings: &m
 /// The map of a form, on its own sheet.
 pub fn draw(form: &Form, library: &Library, created: Date) -> Result<Outcome, Error> {
     let mut stages = Stages::new();
-    let (sites, mut warnings, ready) = prepare(form, library, created, &mut stages)?;
-    let Some(ready) = ready else { return Ok(Outcome { sites, warnings, drawing: None, stages: stages.done }) };
-    let Map { pdf, layout, warnings: more_warnings } = render_map(&ready.request(&ready.settings, &ready.page))?;
-    let in_frame = in_frame(&sites, &[(&layout, off_map_km(&ready.settings, &ready.page))], &mut warnings);
+    let (mut warnings, files) = prepare(form, library, &mut stages)?;
+    let files = match files {
+        Ok(files) => files,
+        Err(sites) => return Ok(Outcome { sites, warnings, drawing: None, stages: stages.done }),
+    };
+    let ready = Ready::new(form, &form.map, library, &files, created)?;
+    let Map { pdf, layout, warnings: more_warnings } = render_map(&ready.request(&files))?;
+    let in_frame = in_frame(&files.sites, &[(&layout, ready.off_map_km())], &mut warnings);
     warnings.extend(more_warnings);
     stages.end("write_pdf");
     let pdf = Arc::new(pdf);
     let picture = Paper::open(Arc::clone(&pdf))?.picture()?;
     stages.end("make_picture");
     let drawing = Drawing { pdf, picture, layout, centre: ready.page.centre, in_frame, booklet: None };
-    Ok(Outcome { sites, warnings, drawing: Some(drawing), stages: stages.done })
+    Ok(Outcome { sites: files.sites, warnings, drawing: Some(drawing), stages: stages.done })
 }
 
 /// What to show of a booklet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shown {
-    /// One of its maps, from 0.
+    /// Only one of its maps, from 0. The rest is not made, so it is quick and needs no internet.
     Map(usize),
+    /// All of it, open at these pages.
     Opening(usize),
+    /// All of it, open where the charts of the airfields and the checklists begin.
+    Added,
 }
 
-/// The booklet of a form, with a picture of one of its openings.
+/// The booklet of a form, or one of its maps, with a picture of the pages that are shown.
 pub fn draw_booklet(
     form: &Form,
     library: &Library,
@@ -161,29 +202,64 @@ pub fn draw_booklet(
     shown: Shown,
 ) -> Result<Outcome, Error> {
     let mut stages = Stages::new();
-    let (sites, mut warnings, ready) = prepare(form, library, created, &mut stages)?;
-    let Some(ready) = ready else { return Ok(Outcome { sites, warnings, drawing: None, stages: stages.done }) };
-    let checklists = form.checklists(library)?;
-    let maps = form.booklet_maps(ready.settings.clone(), ready.page.clone())?;
-    let requests: Vec<MapRequest<'_>> = maps.iter().map(|(settings, page)| ready.request(settings, page)).collect();
-    let extras = Extras { vac: form.booklet.vac, checklists: &checklists, kept: Some(&library.vac()) };
-    let Booklet { pdf, pages, maps: placed, warnings: more_warnings } = make_booklet(&requests, extras, internet)?;
-    let reached: Vec<(&Layout, Option<f64>)> =
-        placed.iter().zip(&maps).map(|(map, (settings, page))| (&map.layout, off_map_km(settings, page))).collect();
-    let in_frame = in_frame(&sites, &reached, &mut warnings);
+    let (mut warnings, files) = prepare(form, library, &mut stages)?;
+    let files = match files {
+        Ok(files) => files,
+        Err(sites) => return Ok(Outcome { sites, warnings, drawing: None, stages: stages.done }),
+    };
+    let maps = &form.booklet.maps;
+    let ready = |map: &BookletMap| Ready::in_booklet(form, map, library, &files, created);
+    let (made, reached, centre) = if let Shown::Map(number) = shown {
+        let map = maps.get(number).ok_or_else(no_map)?;
+        let ready = ready(map)?;
+        // Only the paper of the others counts, for the numbers of the pages.
+        let others: Vec<PageSettings> = maps
+            .iter()
+            .map(|other| PageSettings {
+                paper: form.booklet.paper_of(other),
+                scale: other.map.scale,
+                ..ready.page.clone()
+            })
+            .collect();
+        let mut requests: Vec<MapRequest<'_>> =
+            others.iter().map(|page| MapRequest { page, ..ready.request(&files) }).collect();
+        requests[number] = ready.request(&files);
+        let made = make_map(&requests, number)?;
+        (made, vec![ready.off_map_km()], ready.page.centre)
+    } else {
+        let checklists = form.checklists(library)?;
+        let ready: Vec<Ready> = maps
+            .iter()
+            .enumerate()
+            .map(|(n, map)| ready(map).map_err(|error| error_of_map(n, maps.len(), error)))
+            .collect::<Result<_, _>>()?;
+        let requests: Vec<MapRequest<'_>> = ready.iter().map(|ready| ready.request(&files)).collect();
+        let extras = Extras { vac: form.booklet.vac, checklists: &checklists, kept: Some(&library.vac()) };
+        let made = make_booklet(&requests, extras, internet)?;
+        let centre = ready.first().ok_or_else(no_map)?.page.centre.clone();
+        (made, ready.iter().map(Ready::off_map_km).collect(), centre)
+    };
+    let Booklet { pdf, pages, maps: placed, warnings: more_warnings } = made;
+    let reached: Vec<(&Layout, Option<f64>)> = placed.iter().map(|map| &map.layout).zip(reached).collect();
+    let in_frame = in_frame(&files.sites, &reached, &mut warnings);
     warnings.extend(more_warnings);
     stages.end("write_pdf");
     let pdf = Arc::new(pdf);
-    let layout = placed[0].layout.clone();
+    let layout = placed.first().ok_or_else(no_map)?.layout.clone();
     let mut open = OpenBooklet { pages, maps: placed, opening: 0 };
     open.opening = match shown {
-        Shown::Map(number) => open.maps.get(number).unwrap_or(&open.maps[0]).first_page.div_ceil(2),
+        Shown::Map(_) => OpenBooklet::opening_of(open.maps[0].first_page),
         Shown::Opening(opening) => opening.min(open.openings() - 1),
+        Shown::Added => open.first_added(),
     };
     let picture = open.picture(&pdf, open.opening)?;
     stages.end("make_picture");
-    let drawing = Drawing { pdf, picture, layout, centre: ready.page.centre, in_frame, booklet: Some(open) };
-    Ok(Outcome { sites, warnings, drawing: Some(drawing), stages: stages.done })
+    let drawing = Drawing { pdf, picture, layout, centre, in_frame, booklet: Some(open) };
+    Ok(Outcome { sites: files.sites, warnings, drawing: Some(drawing), stages: stages.done })
+}
+
+fn no_map() -> Error {
+    Error::plain("a booklet needs at least one map")
 }
 
 /// A booklet as it lies open: its first page alone, then two pages at a time.
@@ -198,6 +274,29 @@ pub struct OpenBooklet {
 impl OpenBooklet {
     pub fn openings(&self) -> usize {
         self.pages.len() / 2 + 1
+    }
+
+    /// Where this page is, from 0.
+    pub fn opening_of(page: usize) -> usize {
+        page.div_ceil(2)
+    }
+
+    /// Where the charts of the airfields and the checklists begin, or the last pages when there are none.
+    pub fn first_added(&self) -> usize {
+        let first = self.pages.iter().position(|page| matches!(page, Page::Added(..)));
+        first.map_or(self.openings() - 1, Self::opening_of)
+    }
+
+    /// Each thing in the booklet, with its pages from 0.
+    pub fn contents(&self) -> Vec<(Page, std::ops::Range<usize>)> {
+        let mut contents: Vec<(Page, std::ops::Range<usize>)> = Vec::new();
+        for (at, page) in self.pages.iter().enumerate() {
+            match contents.last_mut() {
+                Some((last, pages)) if last == page => pages.end = at + 1,
+                _ => contents.push((page.clone(), at..at + 1)),
+            }
+        }
+        contents
     }
 
     /// The pages that are seen together, from 0.

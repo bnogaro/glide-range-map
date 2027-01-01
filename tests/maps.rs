@@ -303,7 +303,7 @@ fn a_site_under_the_text_box_is_named() {
 
     // With the circles from outside the map, an arrow beside the box names it.
     let mut form = form("overlap", &changes);
-    form.off_map = true;
+    form.map.off_map = true;
     let outcome = draw(&form, &Library::new(folder.path().into()), "2026-12-29".parse().unwrap()).unwrap();
     assert!(!outcome.warnings.iter().any(|warning| warning.to_string().contains("text box")), "{:?}", outcome.warnings);
     let drawing = outcome.drawing.unwrap();
