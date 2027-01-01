@@ -233,6 +233,10 @@ fn group(kind: &str, kind_type: &str) -> &'static str {
 }
 
 fn coordinates(text: &str, count: usize) -> Option<Vec<(f64, f64)>> {
+    // A number left over is a part of a position that was not understood, such as the 48 of "48 30 N 002 00 E".
+    if COORDINATE.replace_all(text, "").contains(|letter: char| letter.is_ascii_digit()) {
+        return None;
+    }
     let found: Vec<(f64, f64)> = COORDINATE
         .captures_iter(text)
         .map(|parts| {
@@ -241,6 +245,7 @@ fn coordinates(text: &str, count: usize) -> Option<Vec<(f64, f64)>> {
             };
             Some((signed(&parts[3], &parts[4], "W")?, signed(&parts[1], &parts[2], "S")?))
         })
+        .map(|point| point.filter(|(lon, lat)| lon.abs() <= 180.0 && lat.abs() <= 90.0))
         .collect::<Option<_>>()?;
     (found.len() == count).then_some(found)
 }
@@ -248,8 +253,13 @@ fn coordinates(text: &str, count: usize) -> Option<Vec<(f64, f64)>> {
 fn degrees(text: &str) -> Option<f64> {
     let mut divider = 1.0;
     let mut sum = 0.0;
-    for part in text.split(':') {
-        sum += part.parse::<f64>().ok()? / divider;
+    for (place, part) in text.split(':').enumerate() {
+        let value: f64 = part.parse().ok()?;
+        // 60 is how some files round 59.99.
+        if place > 0 && value > 60.0 {
+            return None;
+        }
+        sum += value / divider;
         divider *= 60.0;
     }
     Some(sum)

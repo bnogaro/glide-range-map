@@ -197,6 +197,11 @@ fn an_unreadable_zone_is_never_left_out() {
     let broken = [
         Made { floor: "ask the tower", ..WALL }.text(),
         Made { outline: "DP 43:42:00 N\n", ..WALL }.text(),
+        // Each would be read as another place.
+        WALL.text().replacen("43:42:00 N", "43 42 N", 1),
+        WALL.text().replacen("002:06:36 E", "2 06:36 E", 1),
+        WALL.text().replacen("43:42:00 N", "43:72:00 N", 1),
+        WALL.text().replacen("43:42:00 N", "93:42:00 N", 1),
         Made { outline: "DC 5\n", ..WALL }.text(),
         Made { outline: "DP 43:42:00 N 002:06:36 E\n", ..WALL }.text(),
         Made { outline: "V X=43:00:00 N 002:00:00 E\nDA 5,10\n", ..WALL }.text(),
