@@ -182,6 +182,13 @@ pub fn draw(form: &Form, library: &Library, created: Date) -> Result<Outcome, Er
     Ok(Outcome { sites: files.sites, warnings, drawing: Some(drawing), stages: stages.done })
 }
 
+/// The sheet with the glide ratio rulers of a form, and its picture.
+pub fn draw_rulers(form: &Form) -> Result<(Arc<Vec<u8>>, Picture), Error> {
+    let pdf = Arc::new(form.rulers()?.pdf());
+    let picture = Paper::open(Arc::clone(&pdf))?.picture()?;
+    Ok((pdf, picture))
+}
+
 /// What to show of a booklet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shown {

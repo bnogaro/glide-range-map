@@ -179,3 +179,40 @@ fn the_commands_start() {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_glide-range-map")).arg("--version").output().unwrap();
     assert!(output.status.success() && output.stdout.starts_with(b"glide-range-map "));
 }
+
+#[test]
+fn a_ruler_needs_no_file() {
+    let folder = tempfile::tempdir().unwrap();
+    let output = folder.path().join("ruler.pdf");
+    let always = ["--output", output.to_str().unwrap(), "--ruler"];
+    let mut sheets = Vec::new();
+    for options in [
+        &["250000,500000"][..],
+        &["250000,500000", "--ruler-sheet", "paper"],
+        &["125000", "--feet", "--language", "en", "--glide", "10", "35"],
+    ] {
+        let (said, code) = command(&[&always, options].concat());
+        assert_eq!(code, 0, "{}", said.notes);
+        assert!(said.results.contains("written: print it on A4 at 100%"));
+        let document = lopdf::Document::load(&output).unwrap();
+        let id = document.get_pages()[&1];
+        let content = String::from_utf8_lossy(&document.get_page_content(id)).into_owned();
+        assert_eq!(document.get_pages().len(), 1);
+        sheets.push(content);
+    }
+    // The glide ratios of a ruler are not those of a map.
+    assert!(sheets[0].contains("(finesse 15)") && sheets[0].contains("(1:500 000)") && sheets[0] != sheets[1]);
+    assert!(sheets[2].contains("(glide ratio 35)") && sheets[2].contains("in ft") && !sheets[2].contains("250 000"));
+
+    for (options, code, reason) in [
+        (&["--ruler", "200000"][..], 2, "invalid value '200000'"),
+        (&["--ruler-sheet", "paper", "a.cup"], 2, "--ruler-sheet only works with --ruler"),
+        (&["a.cup", "--ruler", "250000"], 2, "cannot be used with"),
+        (&["--ruler", "250000", "--glide", "3"], 1, "must be between 5 and 100"),
+    ] {
+        let (said, found) = command(options);
+        assert_eq!(found, code, "{}", said.notes);
+        assert!(said.notes.contains(reason), "{}", said.notes);
+    }
+    assert_eq!(command(&[]).1, 2);
+}

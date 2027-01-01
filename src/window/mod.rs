@@ -1,4 +1,4 @@
-//! The window: a choice between a map and a booklet, then settings on the left, and what will print on the right.
+//! The window: a choice between a map, a booklet and a glide ratio ruler, then settings on the left, and what will print on the right.
 //!
 //! The settings are the values of a `Form`. When they have stood still for a moment, what is shown is drawn again.
 
@@ -7,6 +7,7 @@ pub mod downloads;
 pub mod files;
 mod look;
 mod placing;
+mod ruler;
 mod settings;
 pub mod sources;
 mod widgets;
@@ -30,7 +31,7 @@ use regex::Regex;
 use crate::airspace::read_airspace;
 use crate::booklet::{Page, Vac};
 use crate::canvas::MM;
-use crate::form::{BookletForm, BookletMap, ChecklistForm, Form, MapForm, key};
+use crate::form::{BookletForm, BookletMap, ChecklistForm, Form, MapForm, RulerForm, key};
 use crate::internet::{Internet, Progress, Web};
 use crate::library::Library;
 use crate::messages::{Error, Message, Value};
@@ -41,6 +42,7 @@ use downloads::Area;
 use files::{Added, Chart, Dialogs, Role, SystemDialogs};
 use look::Icon;
 use placing::Placing;
+use ruler::{Ruled, Ruling};
 use widgets::{Typed, Zoomed, cross, icon_button, icon_only, link};
 
 /// In the order they are tried. Only OpenGL draws a map smaller than it is without losing its small print, but some
@@ -56,6 +58,7 @@ const SETTINGS_WIDTH: f32 = 340.0;
 /// What a thread has to tell the window.
 enum Event {
     Drawn(Box<Drawn>),
+    Ruled(Box<Ruled>),
     Added(Result<Added, Error>),
     Saved(Result<Message, Error>),
     /// The areas whose files can be downloaded.
@@ -84,11 +87,13 @@ struct Drawn {
 /// Where the user is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Place {
-    /// The choice between a map and a booklet.
+    /// The choice of what to make.
     Start,
     /// The settings of a map on its own sheet.
     Map,
     Booklet(Step),
+    /// The settings of the glide ratio rulers.
+    Ruler,
 }
 
 /// A step of the assistant that makes a booklet.
@@ -219,6 +224,7 @@ pub struct App {
     /// What the button of the notice brings back.
     undo: Option<Undo>,
     placing: Option<Placing>,
+    ruling: Ruling,
     zoom: f32,
     title: String,
     has_look: bool,
@@ -331,6 +337,7 @@ impl App {
             notice: None,
             undo: None,
             placing: None,
+            ruling: Ruling::default(),
             zoom: 1.0,
             title: String::new(),
             seen: None,
@@ -357,8 +364,12 @@ impl App {
         if self.undo.take().is_some() {
             self.notice = None;
         }
+        if place != Place::Start {
+            self.form.ruler.is_on = place == Place::Ruler;
+        }
         match place {
             Place::Start => {}
+            Place::Ruler => self.form.booklet.is_on = false,
             Place::Map => {
                 self.form.booklet.is_on = false;
                 // Someone new starts with the files, and anyone else with what changes most.
@@ -431,7 +442,7 @@ impl App {
 
     fn view(&self) -> Option<View> {
         match self.place {
-            Place::Start => None,
+            Place::Start | Place::Ruler => None,
             Place::Map => Some(View::Sheet),
             Place::Booklet(Step::Files) => Some(View::One(0)),
             Place::Booklet(Step::Map(number)) => Some(View::One(number)),
@@ -442,7 +453,7 @@ impl App {
     /// What the view on the right should show.
     fn job(&self) -> Option<Job> {
         let view = self.view()?;
-        let mut form = self.form.clone();
+        let mut form = Form { ruler: RulerForm::default(), ..self.form.clone() };
         match view {
             View::Sheet => form.booklet = BookletForm::default(),
             View::Whole => (form.paper, form.map) = (Paper::A3, MapForm::default()),
@@ -514,12 +525,19 @@ impl App {
 
     /// The picture matches the settings, and nothing is wrong with them.
     pub fn is_ready(&self) -> bool {
+        if self.place == Place::Ruler {
+            return self.is_ruler_ready();
+        }
         self.is_settled() && self.shot.error.is_none() && self.shot.outcome.drawing.is_some()
     }
 
     /// Nothing more will happen without the user.
     pub fn is_settled(&self) -> bool {
-        self.place == Place::Start || (self.busy.is_none() && self.shot.job == self.job())
+        match self.place {
+            Place::Start => true,
+            Place::Ruler => self.is_ruler_settled(),
+            _ => self.busy.is_none() && self.shot.job == self.job(),
+        }
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
@@ -543,9 +561,16 @@ impl App {
                 left.frame(Frame::new().fill(Color32::WHITE)).show(ui, |ui| self.settings(ui));
             }
             Place::Booklet(step) => self.show_assistant(ui, step),
+            Place::Ruler => {
+                let left = Panel::left("settings").resizable(false).exact_size(SETTINGS_WIDTH);
+                left.frame(Frame::new().fill(Color32::WHITE)).show(ui, |ui| self.ruler_settings(ui));
+            }
         }
-        if self.looking.is_some() && self.place != Place::Start {
-            let desk = Frame::new().fill(look::DESK).inner_margin(Margin::symmetric(12, 10));
+        let desk = Frame::new().fill(look::DESK).inner_margin(Margin::symmetric(12, 10));
+        if self.place == Place::Ruler {
+            CentralPanel::default().frame(desk).show(ui, |ui| self.show_ruler(ui));
+            self.watch_ruler(ui.ctx());
+        } else if self.looking.is_some() && self.place != Place::Start {
             CentralPanel::default().frame(desk).show(ui, |ui| self.right(ui));
         }
         self.watch(ui);
@@ -591,6 +616,7 @@ impl App {
     fn receive(&mut self, ctx: &Context, event: Event) {
         match event {
             Event::Drawn(drawn) => self.receive_drawing(ctx, *drawn),
+            Event::Ruled(ruled) => self.receive_ruler(ctx, *ruled),
             Event::Added(Ok(added)) => self.receive_file(ctx, added),
             Event::Added(Err(error)) | Event::Saved(Err(error)) => self.notice = Some((error.message(), true)),
             Event::Areas(areas) => {
@@ -645,6 +671,7 @@ impl App {
                 self.notice = Some((Message::plain("something went wrong with these files: please report it"), true));
                 self.placing = None;
                 self.downloading = None;
+                self.give_up_ruler();
                 if let Some(job) = self.busy.take() {
                     // Drawing the same again would only fail again.
                     self.shot = Shot { job: Some(job), ..Shot::empty(std::mem::take(&mut self.shot.outcome.sites)) };
@@ -721,7 +748,7 @@ impl App {
                 self.use_chart(chart);
             }
             Added::Unknown { source, pages } => {
-                if self.place == Place::Start {
+                if matches!(self.place, Place::Start | Place::Ruler) {
                     self.go(ctx, Place::Map);
                 }
                 let placing = Placing::new(&source, *pages);
@@ -749,7 +776,12 @@ impl App {
                 self.forget_booklet();
                 self.place = Place::Start;
                 let step = self.first_step();
-                self.go(ctx, if self.form.booklet.is_on { Place::Booklet(step) } else { Place::Map });
+                let place = match (self.form.ruler.is_on, self.form.booklet.is_on) {
+                    (true, _) => Place::Ruler,
+                    (_, true) => Place::Booklet(step),
+                    _ => Place::Map,
+                };
+                self.go(ctx, place);
             }
         }
     }
@@ -799,10 +831,8 @@ impl App {
             return;
         }
         if self.shot.job.as_ref() == Some(&job) {
-            if self.shot.error.is_none() && self.saved != self.form {
-                self.saved = self.form.clone();
-                // Only the next start would miss it.
-                let _ = self.library.write_last(&self.form);
+            if self.shot.error.is_none() {
+                self.remember();
             }
             return;
         }
@@ -834,6 +864,15 @@ impl App {
         });
         // The spinner turns.
         ui.ctx().request_repaint();
+    }
+
+    /// Keep the settings for the next start, once something was drawn with them.
+    fn remember(&mut self) {
+        if self.saved != self.form {
+            self.saved = self.form.clone();
+            // Only the next start would miss it.
+            let _ = self.library.write_last(&self.form);
+        }
     }
 
     /// Show other pages of the booklet.
@@ -899,7 +938,11 @@ impl App {
     }
 
     fn save_pdf(&self, ctx: &Context) {
-        if let Some(drawing) = &self.shot.outcome.drawing {
+        if self.place == Place::Ruler {
+            if let Some(pdf) = &self.ruling.pdf {
+                self.save(ctx, "regle_de_finesse_A4.pdf".to_owned(), Arc::clone(pdf));
+            }
+        } else if let Some(drawing) = &self.shot.outcome.drawing {
             self.save(ctx, file_name_for(&drawing.centre.name, &self.form), Arc::clone(&drawing.pdf));
         }
     }

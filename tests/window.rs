@@ -18,7 +18,7 @@ use glide_range_map::form::{BookletForm, BookletMap, Form, MapForm};
 use glide_range_map::geo::Projection;
 use glide_range_map::internet::Internet;
 use glide_range_map::library::Library;
-use glide_range_map::render::LetterWidth;
+use glide_range_map::render::{LetterWidth, Sheet};
 use glide_range_map::texts::Language;
 use glide_range_map::vac::Cycle;
 use glide_range_map::window::App;
@@ -702,6 +702,50 @@ fn the_charts_of_the_airfields_are_downloaded_once() {
     window.open("Review");
     window.wait_for_map();
     assert!(window.harness.state().is_ready() && window.has("Page 1 of 3"));
+}
+
+// The glide ratio ruler
+
+#[test]
+fn a_ruler_is_made_without_any_file() {
+    let mut window = Window::started(&Form { language: Language::English, ..Form::default() });
+    window.click("Glide ratio ruler");
+    window.wait_for_map();
+    let has_picture =
+        |window: &Window| window.harness.query_by_role_and_label(Widget::Image, "Glide ratio ruler").is_some();
+    assert!(window.harness.state().is_ready() && has_picture(&window));
+    window.click("1:125\u{a0}000");
+    window.click("1:500\u{a0}000");
+    window.click("Paper");
+    window.fill("Glide ratio 2", "12,5");
+    window.click("Add a glide ratio");
+    window.fill("Glide ratio 4", "30");
+    window.click("Remove glide ratio 1");
+    window.wait_for_map();
+    let ruler = window.form().ruler.clone();
+    assert_eq!((ruler.sheet, ruler.scales), (Sheet::Paper, vec![125_000.0, 250_000.0]));
+    assert_eq!(ruler.glide_ratios, [Some(12.5), Some(20.0), Some(30.0)]);
+    assert_eq!(Library::new(window.path("data")).read_last().unwrap(), *window.form());
+    window.save_as("ruler.pdf");
+    assert_eq!(*window.answers.name.lock().unwrap(), "regle_de_finesse_A4.pdf");
+    assert_eq!(Document::load(window.path("ruler.pdf")).unwrap().get_pages().len(), 1);
+
+    window.fill("Glide ratio 1", "3");
+    window.wait_for_map();
+    assert!(window.has("must be between 5 and 100") && !window.harness.state().is_ready() && !has_picture(&window));
+    window.fill("Glide ratio 1", "15");
+    window.wait_for_map();
+    assert!(window.harness.state().is_ready() && has_picture(&window));
+
+    // Opened again, its settings lead back to it. A map does not change them.
+    let settings = window.path("ruler.json");
+    std::fs::write(&settings, window.form().save().to_string()).unwrap();
+    window.click("Back to the start");
+    window.click("Simple map");
+    window.wait_for_map();
+    assert!(!window.form().ruler.is_on && window.form().ruler.scales.len() == 2);
+    window.drop_files(&[settings]);
+    window.wait_for_text("Scales of your maps");
 }
 
 // The files

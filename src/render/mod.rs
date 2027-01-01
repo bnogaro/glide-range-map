@@ -1,6 +1,7 @@
 //! Draws circles over a chart, on a PDF at exact scale.
 
 mod contours;
+mod glide_ruler;
 mod key;
 mod labels;
 mod layout;
@@ -10,6 +11,7 @@ mod map;
 mod rings;
 mod ruler;
 
+pub use glide_ruler::{GlideRulers, MOST_RATIOS, Sheet};
 pub use labels::{Badge, LETTER_SIZES, LetterWidth, Lettering};
 pub use layout::{BINDING, CUT, Centre, Layout, PageSettings, Paper, SAFE};
 pub use legend::{Contents, Entry, has_scales_apart, in_thousands};

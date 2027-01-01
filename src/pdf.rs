@@ -36,6 +36,11 @@ struct Stamp {
 static LAST: Mutex<Option<(Stamp, Arc<ChartForm>)>> = Mutex::new(None);
 
 impl ChartForm {
+    /// Nothing, for a file without a chart.
+    fn none() -> Self {
+        Self { start: b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n".to_vec(), offsets: Vec::new(), form: 0 }
+    }
+
     /// The page of a chart file, remembered until another one is asked for.
     pub fn read(path: &Path, page: usize) -> Result<Arc<Self>, Error> {
         let status = std::fs::metadata(path).map_err(Error::on(path))?;
@@ -61,7 +66,7 @@ impl ChartForm {
 
     /// Keep only what the form needs, under new numbers.
     fn write(document: &Document, form: ObjectId) -> Self {
-        let mut forms = Self { start: b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n".to_vec(), offsets: Vec::new(), form: 1 };
+        let mut forms = Self { form: 1, ..Self::none() };
         forms.append(document, form);
         forms
     }
@@ -388,6 +393,13 @@ pub fn write_page(chart: &ChartForm, sheet: &Sheet<'_>) -> Vec<u8> {
     bind(chart, &binding).unwrap_or_default()
 }
 
+/// A file with one page and no chart.
+pub fn write_drawing(title: &str, size: (f64, f64), drawing: &[u8]) -> Vec<u8> {
+    let leaves = [Leaf { size, cut: 0.0, streams: vec![0] }];
+    let binding = Binding { title, fonts: &[], added: &[], streams: &[drawing], leaves: &leaves };
+    bind(&ChartForm::none(), &binding).unwrap_or_default()
+}
+
 /// Everything in a file with several pages.
 pub struct Binding<'a> {
     pub title: &'a str,
@@ -411,7 +423,7 @@ pub struct Leaf {
 /// The whole file, or None when an added page cannot be read.
 pub fn bind(chart: &ChartForm, binding: &Binding<'_>) -> Option<Vec<u8>> {
     let mut forms = ChartForm { start: chart.start.clone(), offsets: chart.offsets.clone(), form: chart.form };
-    let mut names = format!("/Chart {} 0 R", chart.form);
+    let mut names = if chart.form == 0 { String::new() } else { format!("/Chart {} 0 R", chart.form) };
     for (n, page) in binding.added.iter().enumerate() {
         let form = forms.append_page(page)?;
         let _ = std::fmt::Write::write_fmt(&mut names, format_args!(" /Page{n} {form} 0 R"));

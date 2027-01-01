@@ -1,4 +1,4 @@
-//! The two ways in, and the assistant that makes a booklet: its steps are above, and each can be opened at any time.
+//! The three ways in, and the assistant that makes a booklet: its steps are above, and each can be opened at any time.
 
 use std::path::Path;
 
@@ -20,12 +20,13 @@ use crate::messages::Message;
 use crate::preview::OpenBooklet;
 use crate::render::Paper;
 
-const CARD: egui::Vec2 = vec2(330.0, 210.0);
+/// The largest. They are narrower in a small window, where their texts take more lines.
+const CARD: egui::Vec2 = vec2(330.0, 230.0);
 
 impl App {
     // The start
 
-    /// What to make: a map on a sheet, or a booklet.
+    /// What to make: a map on a sheet, a booklet, or a glide ratio ruler.
     pub(super) fn show_start(&mut self, ui: &mut Ui) {
         CentralPanel::default().frame(Frame::new().fill(look::DESK).inner_margin(Margin::symmetric(12, 10))).show(
             ui,
@@ -39,39 +40,49 @@ impl App {
                     ui.add_space(22.0);
                 });
                 let gap = 24.0;
-                let room = (ui.available_width() - 2.0 * CARD.x - gap).max(0.0) / 2.0;
+                let width = ((ui.available_width() - 2.0 * gap) / 3.0).min(CARD.x);
+                let room = (ui.available_width() - 3.0 * width - 2.0 * gap).max(0.0) / 2.0;
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     ui.add_space(room);
                     let map = self.say("A single map, on a sheet of A5, A4 or A3 paper.");
-                    if self.card(ui, Icon::Map, "Simple map", &map) {
+                    if self.card(ui, width, Icon::Map, "Simple map", &map) {
                         self.go(ui.ctx(), Place::Map);
                     }
                     ui.add_space(gap);
-                    ui.vertical(|ui| {
-                        let booklet = self.say("Maps, VAC charts and your checklists on A5 or A6 pages, step by step.");
-                        if self.card(ui, Icon::Booklet, "Flight booklet", &booklet) {
-                            let step = self.first_step();
-                            self.go(ui.ctx(), Place::Booklet(step));
-                        }
-                        if !self.form.booklet.maps.is_empty() {
-                            ui.add_space(10.0);
-                            ui.label(RichText::new(self.last_booklet()).color(look::SOFT));
-                            let name = self.say("Start a new booklet");
-                            if link(ui, &name, &name) {
-                                self.begin_again(ui.ctx());
+                    ui.allocate_ui(vec2(width, 0.0), |ui| {
+                        ui.vertical(|ui| {
+                            let booklet =
+                                self.say("Maps, VAC charts and your checklists on A5 or A6 pages, step by step.");
+                            if self.card(ui, width, Icon::Booklet, "Flight booklet", &booklet) {
+                                let step = self.first_step();
+                                self.go(ui.ctx(), Place::Booklet(step));
                             }
-                        }
+                            if !self.form.booklet.maps.is_empty() {
+                                ui.add_space(10.0);
+                                ui.label(RichText::new(self.last_booklet()).color(look::SOFT));
+                                let name = self.say("Start a new booklet");
+                                if link(ui, &name, &name) {
+                                    self.begin_again(ui.ctx());
+                                }
+                            }
+                        })
                     });
+                    ui.add_space(gap);
+                    let ruler =
+                        self.say("Distances and altitude lost, on a transparent sheet or paper to lay on a map.");
+                    if self.card(ui, width, Icon::Ruler, "Glide ratio ruler", &ruler) {
+                        self.go(ui.ctx(), Place::Ruler);
+                    }
                 });
             },
         );
     }
 
-    /// One of the two ways, as a large button. True when it was clicked.
-    fn card(&self, ui: &mut Ui, icon: Icon, name: &'static str, text: &str) -> bool {
+    /// One of the ways, as a large button. True when it was clicked.
+    fn card(&self, ui: &mut Ui, width: f32, icon: Icon, name: &'static str, text: &str) -> bool {
         let name = self.say(name);
-        let (rect, response) = ui.allocate_exact_size(CARD, Sense::click());
+        let (rect, response) = ui.allocate_exact_size(vec2(width, CARD.y), Sense::click());
         response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, &name));
         ui.ctx().accesskit_node_builder(response.id, |node| node.set_description(text));
         let is_looked_at = response.hovered() || response.has_focus();

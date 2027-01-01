@@ -54,7 +54,8 @@ line, in `target/release`.
 
 Open the program, or run `cargo run --release --bin glide-range-map-gui` if you
 build it yourself. A window opens, in French or English. Choose "Simple map"; the other
-choice, "Flight booklet", is explained [below](#print-a-booklet-for-the-flight). Add the chart PDF and one
+choices, "Flight booklet" and "Glide ratio ruler", are explained below ([booklet](#print-a-booklet-for-the-flight),
+[ruler](#print-a-glide-ratio-ruler)). Add the chart PDF and one
 or more site files, or drop them on the window. Then choose the area, circles, glide ratios,
 margin, airspace and sites, in five sections of which one is open at a time. A
 closed section still says what is set in it.
@@ -282,6 +283,28 @@ the same VAC number on both maps.
 
 The page with the explanations has the contents, and until when the VAC charts are in force:
 make the booklet again after that. If a chart cannot be downloaded, there is no booklet.
+
+### Print a glide ratio ruler
+
+Choose "Glide ratio ruler" at the start. It makes rulers to cut out of an A4 sheet, one for each scale of your
+maps: 1:125 000, 1:250 000 and 1:500 000. It needs no chart and no other file.
+
+Put the 0 on a point of a printed map, and read at another point the distance in kilometres and nautical miles, and
+the altitude lost at each glide ratio. That altitude ignores the wind, and has no margin: add them, with the
+elevation of the field. A ruler is only right on maps of its scale, which is written at its left end.
+
+Choose up to six glide ratios, from 5 to 100. In metres, those with a round loss for each kilometre, such as 10, 20, 25 and
+50, are read on the bars of the kilometres. The others have a line of their own.
+
+Print it on a transparent sheet to see the map through it: the lines are then thick, in solid and clear
+blocks, and the numbers are clear on dark labels. For paper, the lines are thin. Print it at 100%, and
+check the length given under the rulers.
+
+On the command line, `--ruler-sheet paper` is for paper:
+
+```console
+$ cargo run --release -- --ruler 250000,500000 --glide 10 15 20 --output ruler.pdf
+```
 
 ### About the chart
 

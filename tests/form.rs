@@ -4,6 +4,7 @@ use glide_range_map::fonts::Font;
 use glide_range_map::form::Form;
 use glide_range_map::library::{Library, read_placed};
 use glide_range_map::pdf::ChartForm;
+use glide_range_map::render::Sheet;
 use glide_range_map::texts::Language;
 use lopdf::{Document, Object, Stream, dictionary};
 use serde_json::{Value, json};
@@ -29,7 +30,11 @@ fn saved_settings_come_back_the_same() {
         "maps": [{}, map, {}]
     });
     fields.insert("booklet".into(), booklet);
+    let ruler =
+        json!({"is_on": false, "sheet": "paper", "scales": [125_000, 500_000], "glide_ratios": [12.5, null, 30]});
+    fields.insert("ruler".into(), ruler);
     let form = Form::load(&Value::Object(fields)).unwrap();
+    assert_eq!((&form.ruler.scales[..], form.ruler.sheet), (&[125_000.0, 500_000.0][..], Sheet::Paper));
     let of = &form.booklet.maps[1];
     assert_eq!((form.booklet.maps.len(), form.booklet.checklists.len()), (3, 2));
     let names: Vec<&str> = form.booklet.checklists.iter().map(|list| list.name.as_str()).collect();
@@ -81,6 +86,11 @@ fn other_files_are_not_settings() {
         json!({"centre_point": [1]}),
         json!({"margin_m": "300"}),
         json!({"elevations_m": {"A": null}}),
+        json!({"ruler": 1}),
+        json!({"ruler": {"unknown": 1}}),
+        json!({"ruler": {"sheet": "glass"}}),
+        json!({"ruler": {"scales": [200_000]}}),
+        json!({"ruler": {"glide_ratios": ["10"]}}),
         json!({"booklet": true}),
         json!({"booklet": {"unknown": 1}}),
         json!({"booklet": {"vac": "some"}}),
