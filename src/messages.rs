@@ -95,6 +95,8 @@ pub enum Error {
     Refused(Message),
     /// The chart may be fine, but nobody has said yet where it lies.
     UnknownChart(Message),
+    /// The site answers, and has no such file.
+    NotPublished(Message),
     File {
         path: String,
         source: std::io::Error,
@@ -123,7 +125,7 @@ impl Error {
     /// The reason, ready to be translated when it is one of ours.
     pub fn message(&self) -> Message {
         match self {
-            Self::Refused(message) | Self::UnknownChart(message) => message.clone(),
+            Self::Refused(message) | Self::UnknownChart(message) | Self::NotPublished(message) => message.clone(),
             Self::File { .. } => Message::new("{reason}", vec![("reason", self.to_string().into())]),
         }
     }
@@ -132,7 +134,7 @@ impl Error {
 impl fmt::Display for Error {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Refused(message) | Self::UnknownChart(message) => message.fmt(out),
+            Self::Refused(message) | Self::UnknownChart(message) | Self::NotPublished(message) => message.fmt(out),
             Self::File { path, source } => write!(out, "{path}: {source}"),
         }
     }

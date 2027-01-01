@@ -54,6 +54,8 @@ pub struct Texts {
     pub contents: &'static str,
     pub vac: &'static str,
     pub vac_first: &'static str,
+    pub cards: &'static str,
+    pub cards_front: &'static str,
     pub warning: &'static str,
     pub warning_with_ground: &'static str,
     pub ground: &'static str,
@@ -108,6 +110,10 @@ static FRENCH: Texts = Texts {
     vac: "Cartes VAC : SIA, en vigueur du {from:%d/%m/%Y} au {until:%d/%m/%Y}. Sur la carte, le numéro devant \
         un terrain est celui de sa carte VAC. Consulter les NOTAM et les SUP AIP avant le vol.",
     vac_first: "Seule la première carte d'atterrissage de chaque terrain est ici, sans les consignes.",
+    cards: "Fiches des terrains ULM : BASULM, Fédération Française d'ULM, téléchargées le {date:%d/%m/%Y}. Sur la carte, \
+        le numéro devant un terrain ULM est celui de sa fiche. Elles ne remplacent pas la documentation officielle, et \
+        beaucoup de ces terrains demandent une autorisation.",
+    cards_front: "Le verso, avec le contact et les observations, n'est pas ici.",
     warning: "Les cercles ignorent le relief, le vent et les espaces aériens. Ne remplace pas la carte \
         officielle en vigueur.",
     warning_with_ground: "Les cercles ignorent le vent et les espaces aériens. Ne remplace pas la carte officielle en \
@@ -169,6 +175,10 @@ static ENGLISH: Texts = Texts {
     vac: "VAC charts: SIA, in force from {from:%Y-%m-%d} to {until:%Y-%m-%d}. On the map, the number before \
         an airfield is that of its VAC chart. Read the NOTAM and the SUP AIP before the flight.",
     vac_first: "Only the first landing chart of each airfield is here, without its instructions.",
+    cards: "Cards of the microlight fields: BASULM, Fédération Française d'ULM, downloaded on {date:%Y-%m-%d}. On the map, \
+        the number before a microlight field is that of its card. They do not replace the official documents, and many \
+        of these fields need a permission.",
+    cards_front: "The back, with the contact and the remarks, is not here.",
     warning: "Circles ignore terrain, wind and airspace. This map does not replace the current official \
         chart.",
     warning_with_ground: "Circles ignore wind and airspace. This map does not replace the current official chart.",

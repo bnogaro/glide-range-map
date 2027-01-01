@@ -1,6 +1,7 @@
 //! Glide range circles and the lowest altitude on each of them, drawn over an aeronautical chart.
 
 pub mod airspace;
+pub mod basulm;
 pub mod booklet;
 pub mod canvas;
 pub mod charts;

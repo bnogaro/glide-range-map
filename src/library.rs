@@ -38,7 +38,7 @@ impl Library {
         self.place("checklists", name)
     }
 
-    /// The folder of the downloaded VAC charts.
+    /// The folder of the downloaded VAC charts and cards of microlight fields.
     pub fn vac(&self) -> PathBuf {
         self.folder.join("vac")
     }

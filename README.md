@@ -66,7 +66,7 @@ and [openAIP](https://www.openaip.net/) (CC BY-NC 4.0). The airspace includes th
 the countries around, where openAIP has it. The chart is not included, because the SIA
 wants an account. "Where to find it?", beside each kind of file, links to the pages to
 download it by hand. Nothing else in the program uses the internet, except a
-booklet, for its VAC charts.
+booklet, for its VAC charts and the cards of microlight fields.
 
 Names and altitudes are written in narrow letters, straight on the chart, with only a thin
 white edge. In the "Map" section, you can choose wider letters, their size, and a white
@@ -222,7 +222,7 @@ at any time, without losing the others:
 3. **As many other maps as you want**: "Add another map" copies the one you are looking at, and then every setting is
    its own: scale, centre, circles, glide ratios, margins, airspace and sites. Maps can change places and be removed.
 4. **VAC charts and checklists**. Each checklist has a field for its name in the table of contents, which is the name of
-   its file until you type another.
+   its file until you type another. French microlight fields can have their card too: only its front, or both sides.
 5. **Review**: the whole booklet, two pages at a time, as it will be. Click on a line of the list to see its pages, or
    on "Change" to go back to where it is set. Turn the pages with the arrows, or the Page Up and Page Down keys. Then
    save the PDF.
@@ -231,8 +231,9 @@ The page with the explanations says which maps a sentence is about when they hav
 detours. A map over two pages starts on a left page, so a page can stay blank before it: you are told when it does.
 
 The VAC charts are downloaded once and kept until the SIA publishes the next ones, every
-28 days. Without them there is no booklet: choose "None" to make one offline. Check the date
-in the contents of the booklet, and print it again when it has passed.
+28 days. Without them there is no booklet: choose "None" to make one offline,
+and "No card" for the microlight fields. Check the date in the contents of the booklet, and print it again when it has
+passed.
 
 To have it printed by a print shop, tick "For a print shop" (`--print-shop`) and send the file as
 it is. Each page has 5 mm more on every side, to be cut off: 115 × 158 mm for A6, and 158 × 220 mm for A5. The
@@ -262,9 +263,15 @@ or the scale of the maps is wrong:
 2. The first landing chart ("carte VAC") of each airfield on the map, downloaded from the
    [SIA](https://www.sia.aviation-civile.gouv.fr/) in the version of the day, at its own
    scale. `--all-vac-pages` adds its other pages, with the instructions of the airfield. Other sites,
-   such as ultralight fields and outlanding fields, have no such chart. The charts are numbered
+   such as microlight fields and outlanding fields, have no such chart. The charts are numbered
    from 1, and the map has the same number before the name of the airfield.
-3. Your checklists, without their white margins and as large as the page allows, with letters from A.
+3. With `--microlight-cards front`, the card of each French microlight field on the map, downloaded from
+   [BASULM](https://basulm.ffplum.fr/), the base of the Fédération Française d'ULM. The front has the runways, the radio,
+   the instructions and a map. `--microlight-cards both` adds the back, with the contact, the remarks and photos, on a
+   page of its own. Their numbers follow those of the VAC charts. A field is found by its code, such as LF1123, in
+   your site file. The cards can change any day, so they are kept until the next day only. Many of these fields are
+   private: read on the card whether you need a permission.
+4. Your checklists, without their white margins and as large as the page allows, with letters from A.
 
 A booklet can have several maps at different scales, for example one page for local flights
 and two facing pages for cross-country ones. On the command line, they share their other settings. `--spacing` and `--largest` can also have one value for

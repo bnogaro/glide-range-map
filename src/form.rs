@@ -6,7 +6,7 @@ use jiff::civil::Date;
 use serde_json::{Map, Value, json};
 
 use crate::airspace::{ALLOWED, Airspace, CLASSES};
-use crate::booklet::{Checklist, Vac};
+use crate::booklet::{Checklist, MicrolightCards, Vac};
 use crate::charts::ChartSheet;
 use crate::glide::{GlideSettings, Unit, spaced_radii};
 use crate::library::Library;
@@ -191,6 +191,7 @@ pub struct BookletForm {
     /// In their order. None until a booklet is begun.
     pub maps: Vec<BookletMap>,
     pub vac: Vac,
+    pub microlight_cards: MicrolightCards,
     pub checklists: Vec<ChecklistForm>,
     /// Whether the file is for a print shop, with an edge to cut off.
     pub to_the_edge: bool,
@@ -203,6 +204,7 @@ impl Default for BookletForm {
             page: Paper::A5,
             maps: Vec::new(),
             vac: Vac::Landing,
+            microlight_cards: MicrolightCards::None,
             checklists: Vec::new(),
             to_the_edge: false,
         }
@@ -220,6 +222,7 @@ impl BookletForm {
             "page": self.page.code(),
             "maps": self.maps.iter().map(BookletMap::save).collect::<Vec<_>>(),
             "vac": self.vac.code(),
+            "microlight_cards": self.microlight_cards.code(),
             "checklists": self.checklists.iter().map(ChecklistForm::save).collect::<Vec<_>>(),
             "to_the_edge": self.to_the_edge,
         })
@@ -233,6 +236,7 @@ impl BookletForm {
                 "page" => booklet.page = PAGES.into_iter().find(|page| Some(page.code()) == value.as_str())?,
                 "maps" => booklet.maps = value.as_array()?.iter().map(BookletMap::load).collect::<Option<_>>()?,
                 "vac" => booklet.vac = Vac::from_code(value.as_str()?)?,
+                "microlight_cards" => booklet.microlight_cards = MicrolightCards::from_code(value.as_str()?)?,
                 "checklists" => {
                     booklet.checklists = value.as_array()?.iter().map(ChecklistForm::load).collect::<Option<_>>()?;
                 }

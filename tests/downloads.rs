@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::io::{Cursor, Read};
 use std::sync::Mutex;
 
-use glide_range_map::internet::{Internet, Progress};
+use glide_range_map::internet::{Failure, Internet, Progress};
 use glide_range_map::window::downloads::{Area, fetch, read_areas};
 use glide_range_map::window::files::Role;
 
@@ -18,9 +18,9 @@ struct Sites {
 }
 
 impl Internet for Sites {
-    fn open(&self, address: &str) -> Result<(Box<dyn Read>, Option<u64>), String> {
+    fn open(&self, address: &str) -> Result<(Box<dyn Read>, Option<u64>), Failure> {
         self.read.lock().unwrap().push(address.to_owned());
-        let text = self.texts.get(address).ok_or("not found")?.clone();
+        let text = self.texts.get(address).ok_or(Failure::NotFound)?.clone();
         let length = text.len() as u64 + self.missing;
         Ok((Box::new(Cursor::new(text.into_bytes())), Some(length)))
     }

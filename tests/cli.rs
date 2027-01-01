@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use glide_range_map::charts::identify_chart;
 use glide_range_map::cli::{Said, run};
-use glide_range_map::internet::Internet;
+use glide_range_map::internet::{Failure, Internet};
 use glide_range_map::library::read_placed;
 
 fn kept(name: &str) -> String {
@@ -14,7 +14,7 @@ fn kept(name: &str) -> String {
 struct Offline;
 
 impl Internet for Offline {
-    fn open(&self, address: &str) -> Result<(Box<dyn Read>, Option<u64>), String> {
+    fn open(&self, address: &str) -> Result<(Box<dyn Read>, Option<u64>), Failure> {
         panic!("{address}")
     }
 }
