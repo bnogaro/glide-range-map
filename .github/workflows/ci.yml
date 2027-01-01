@@ -41,6 +41,8 @@ jobs:
     name: tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_OPT_LEVEL: "0"  # nothing is kept between runs: compiling better takes longer than it saves
     strategy:
       fail-fast: false  # a failure on one system says nothing about the other
       matrix:

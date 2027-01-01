@@ -70,3 +70,7 @@ must_use_candidate = "allow"
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# Without this, a map takes more than a minute to draw in a development build. The first build is longer.
+[profile.dev]
+opt-level = 1
