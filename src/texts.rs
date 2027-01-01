@@ -63,6 +63,13 @@ pub struct Texts {
     pub placed: &'static str,
     pub sites: &'static str,
     pub detours: DetourTexts,
+    /// Of the glide ratio rulers, which are apart from the maps.
+    pub ruler: &'static str,
+    pub ruler_ratio: &'static str,
+    pub ruler_lost: &'static str,
+    pub ruler_ignores: &'static str,
+    pub ruler_print: &'static str,
+    pub ruler_use: &'static str,
 }
 
 /// What replaces the texts about circles, when glides make detours.
@@ -129,6 +136,13 @@ static FRENCH: Texts = Texts {
         airspace: "Ce vol évite aussi les espaces aériens autres que {allowed} ({file}, QNH {qnh:g} hPa), et les lignes \
             sont coupées là où leur altitude est dans l'un d'eux. Toutes les zones sont comptées actives.",
     },
+    ruler: "Règle de finesse",
+    ruler_ratio: "finesse {ratio:g}",
+    ruler_lost: "Altitude perdue, en {unit}",
+    ruler_ignores: "sans vent ni marge",
+    ruler_print: "Imprimer à 100 %, puis découper le long des pointillés. Contrôle : au 1:{scale}, 10 km font {length:g} mm.",
+    ruler_use: "Poser le 0 sur un point de la carte et lire à l'autre, sur la règle de la même échelle. Entre deux repères \
+        d'altitude, prendre le plus haut. Ajouter l'altitude du terrain, la marge et l'effet du vent.",
 };
 
 static ENGLISH: Texts = Texts {
@@ -181,4 +195,11 @@ static ENGLISH: Texts = Texts {
         airspace: "That glide also avoids airspace other than {allowed} ({file}, QNH {qnh:g} hPa), and lines are cut \
             where their altitude is inside it. Every zone counts as active.",
     },
+    ruler: "Glide ratio ruler",
+    ruler_ratio: "glide ratio {ratio:g}",
+    ruler_lost: "Altitude lost, in {unit}",
+    ruler_ignores: "without wind or margin",
+    ruler_print: "Print at 100%, then cut along the dashes. Check: at 1:{scale}, 10 km are {length:g} mm.",
+    ruler_use: "Put the 0 on a point of the map and read at the other one, on the ruler of the same scale. Between two marks \
+        of altitude, take the higher one. Add the elevation of the field, the margin and the effect of the wind.",
 };

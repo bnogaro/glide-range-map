@@ -10,10 +10,13 @@ use clap::{CommandFactory, Parser};
 use crate::airspace::{ALLOWED, Airspace, GROUPS, read_airspace};
 use crate::booklet::{Booklet, Checklist, Extras, Vac, make_booklet};
 use crate::charts::{ChartSheet, file_digest, identify_chart};
+use crate::form::RULER_RATIOS;
 use crate::glide::{GlideSettings, Unit, circles_for, spaced_radii};
 use crate::internet::{Internet, Web};
 use crate::messages::{Error, Message, short};
-use crate::render::{Centre, LetterWidth, Lettering, Map, MapRequest, PageSettings, Paper, render_map};
+use crate::render::{
+    Centre, GlideRulers, LetterWidth, Lettering, Map, MapRequest, PageSettings, Paper, Sheet, render_map,
+};
 use crate::sites::{LandingSite, add_sites, read_sites};
 use crate::terrain::{CLEARANCE_M, Ground};
 use crate::texts::Language;
@@ -23,13 +26,13 @@ use crate::texts::Language;
 #[command(name = "glide-range-map", version, allow_negative_numbers = true)]
 struct Arguments {
     /// CUP or CUPX site files
-    #[arg(required = true)]
+    #[arg(required_unless_present = "ruler")]
     files: Vec<PathBuf>,
     /// Only these sites, by code or part of the name
     #[arg(long, num_args = 1..)]
     site: Vec<String>,
-    /// Glide ratios
-    #[arg(long, num_args = 1.., default_values_t = [10.0, 20.0])]
+    /// Glide ratios [default: 10 20, and 10 15 20 with --ruler]
+    #[arg(long, num_args = 1..)]
     glide: Vec<f64>,
     /// Metres above the field
     #[arg(long, default_value_t = 300.0)]
@@ -43,6 +46,13 @@ struct Arguments {
     /// Altitudes in feet
     #[arg(long)]
     feet: bool,
+    /// Make a sheet of glide ratio rulers to cut out instead, one for each of these map scales. They need no file
+    #[arg(long, value_name = "SCALE", value_delimiter = ',', value_parser = ["125000", "250000", "500000"],
+        conflicts_with_all = ["files", "chart"])]
+    ruler: Vec<String>,
+    /// With --ruler, what it is printed on: thick lines for a transparent sheet, or thin ones for paper [default: clear]
+    #[arg(long, value_parser = Sheet::ALL.map(Sheet::code))]
+    ruler_sheet: Option<String>,
     #[command(flatten, next_help_heading = "Draw a map instead of printing the altitudes")]
     map: MapArguments,
 }
@@ -53,9 +63,9 @@ struct MapArguments {
     /// Chart PDF to draw on
     #[arg(long)]
     chart: Option<PathBuf>,
-    /// Map to write
-    #[arg(long, default_value = "map.pdf")]
-    output: PathBuf,
+    /// PDF to write [default: map.pdf, or ruler.pdf with --ruler]
+    #[arg(long)]
+    output: Option<PathBuf>,
     /// Name or code of the site at the centre [default: the first site]
     #[arg(long)]
     centre: Option<String>,
@@ -145,6 +155,14 @@ struct MapArguments {
 }
 
 impl Arguments {
+    fn glide_ratios(&self) -> Vec<f64> {
+        match &self.glide[..] {
+            [] if self.ruler.is_empty() => vec![10.0, 20.0],
+            [] => RULER_RATIOS.to_vec(),
+            typed => typed.to_vec(),
+        }
+    }
+
     /// Why some of the options do not go together, or None when they do.
     fn conflict(&self) -> Option<&'static str> {
         let map = &self.map;
@@ -159,6 +177,8 @@ impl Arguments {
             Some("in a booklet, --portrait is for a map over two pages")
         } else if maps > 1 && map.scale.len() < 2 {
             Some("several maps in a booklet need a scale each, for example --scale 125000,250000")
+        } else if self.ruler_sheet.is_some() && self.ruler.is_empty() {
+            Some("--ruler-sheet only works with --ruler")
         } else if map.whole_area && !map.no_overlap {
             Some("--whole-area only works with --no-overlap")
         } else if map.no_lines && !map.no_overlap {
@@ -238,10 +258,14 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>, identify: Identify, in
 
 fn answer(arguments: &Arguments, identify: Identify, internet: &dyn Internet, said: &mut Said) -> Result<(), Error> {
     let unit = if arguments.feet { Unit::Feet } else { Unit::Metres };
+    if !arguments.ruler.is_empty() {
+        return write_rulers(arguments, unit, said);
+    }
+    let glide_ratios = arguments.glide_ratios();
     let settings: Vec<GlideSettings> = (0..arguments.map.booklet.len().max(1))
         .map(|n| {
             let radii = spaced_radii(of_map(&arguments.spacing, n), of_map(&arguments.largest, n))?;
-            let settings = GlideSettings::new(&radii, &arguments.glide, arguments.margin, unit)?;
+            let settings = GlideSettings::new(&radii, &glide_ratios, arguments.margin, unit)?;
             arguments.map.line_glide.map_or(Ok(settings.clone()), |ratio| settings.with_line_ratio(ratio))
         })
         .collect::<Result<_, Error>>()?;
@@ -259,6 +283,18 @@ fn answer(arguments: &Arguments, identify: Identify, internet: &dyn Internet, sa
     Ok(())
 }
 
+fn write_rulers(arguments: &Arguments, unit: Unit, said: &mut Said) -> Result<(), Error> {
+    // The command line has refused anything else.
+    let scales: Vec<f64> = arguments.ruler.iter().filter_map(|scale| scale.parse().ok()).collect();
+    let sheet = arguments.ruler_sheet.as_deref().and_then(Sheet::from_code).unwrap_or(Sheet::Clear);
+    let language = Language::from_code(&arguments.map.language).unwrap_or(Language::French);
+    let rulers = GlideRulers::new(&scales, &arguments.glide_ratios(), sheet, unit, language)?;
+    let output = arguments.map.output.clone().unwrap_or_else(|| "ruler.pdf".into());
+    write(&output, &rulers.pdf(), &[], said)?;
+    said.result(&format!("{} written: print it on A4 at 100%, without fitting it to the page", output.display()));
+    Ok(())
+}
+
 /// The value for this map: there is one for all of them, or one for each.
 fn of_map<T: Copy>(values: &[T], map: usize) -> T {
     values[map.min(values.len() - 1)]
@@ -272,6 +308,7 @@ fn write_map(
     internet: &dyn Internet,
     said: &mut Said,
 ) -> Result<(), Error> {
+    let output = map.output.clone().unwrap_or_else(|| "map.pdf".into());
     let centre = sites
         .iter()
         .find(|site| map.centre.as_ref().is_none_or(|text| matches(site, text)))
@@ -325,10 +362,10 @@ fn write_map(
             kept: None,
         };
         let Booklet { pdf, pages, warnings, .. } = make_booklet(&requests, extras, internet)?;
-        write(&map.output, &pdf, &warnings, said)?;
+        write(&output, &pdf, &warnings, said)?;
         said.result(&format!(
             "{} written, with {} pages of {}",
-            map.output.display(),
+            output.display(),
             pages.len(),
             leaf.code().to_uppercase()
         ));
@@ -342,8 +379,8 @@ fn write_map(
         return Ok(());
     }
     let Map { pdf, warnings, .. } = render_map(&requests[0])?;
-    write(&map.output, &pdf, &warnings, said)?;
-    said.result(&format!("{} written: print it at 100%, without fitting it to the page", map.output.display()));
+    write(&output, &pdf, &warnings, said)?;
+    said.result(&format!("{} written: print it at 100%, without fitting it to the page", output.display()));
     if pages[0].paper.explains_on_back() {
         said.result("Print on both sides: the explanations are on the back, page 2");
     }

@@ -101,7 +101,7 @@ impl App {
         }
     }
 
-    fn header(&mut self, ui: &mut Ui) {
+    pub(super) fn header(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             self.home_button(ui);
             ui.heading(self.say("Glide range map"));
@@ -109,7 +109,7 @@ impl App {
         });
     }
 
-    /// Back to the choice between a map and a booklet.
+    /// Back to the choice of what to make.
     pub(super) fn home_button(&mut self, ui: &mut Ui) {
         if icon_only(ui, Icon::Home, &self.say("Back to the start"), 32.0) {
             self.go(ui.ctx(), Place::Start);

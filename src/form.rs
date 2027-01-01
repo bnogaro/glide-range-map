@@ -11,7 +11,7 @@ use crate::charts::ChartSheet;
 use crate::glide::{GlideSettings, Unit, spaced_radii};
 use crate::library::Library;
 use crate::messages::{Error, Message};
-use crate::render::{Centre, LetterWidth, Lettering, PageSettings, Paper};
+use crate::render::{Centre, GlideRulers, LetterWidth, Lettering, PageSettings, Paper, Sheet};
 use crate::sites::{LandingSite, SiteKind, add_sites, read_sites};
 use crate::terrain::{CLEARANCE_M, Ground};
 use crate::texts::Language;
@@ -21,6 +21,8 @@ pub const SPACINGS_KM: [f64; 3] = [2.5, 5.0, 10.0];
 /// Beyond this, a typing mistake would only make the computer draw thousands of circles.
 pub const LARGEST_KM: f64 = 200.0;
 const RATIOS: usize = 3;
+/// Of a new glide ratio ruler.
+pub const RULER_RATIOS: [f64; 3] = [10.0, 15.0, 20.0];
 
 /// Restricted and prohibited areas can only be allowed one by one.
 pub fn offered_groups() -> impl Iterator<Item = &'static str> {
@@ -244,6 +246,66 @@ impl BookletForm {
     }
 }
 
+/// The glide ratio rulers, which are printed on a sheet of their own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RulerForm {
+    /// Whether they are the last thing made with this form.
+    pub is_on: bool,
+    pub sheet: Sheet,
+    /// Some of `SCALES`.
+    pub scales: Vec<f64>,
+    pub glide_ratios: Vec<Option<f64>>,
+}
+
+impl Default for RulerForm {
+    fn default() -> Self {
+        Self {
+            is_on: false,
+            sheet: Sheet::Clear,
+            scales: vec![250_000.0, 500_000.0],
+            glide_ratios: RULER_RATIOS.map(Some).to_vec(),
+        }
+    }
+}
+
+impl RulerForm {
+    pub fn switch(&mut self, scale: f64, on: bool) {
+        self.scales.retain(|known| *known != scale);
+        if on {
+            self.scales.push(scale);
+            self.scales.sort_by(f64::total_cmp);
+        }
+    }
+
+    fn save(&self) -> Value {
+        json!({
+            "is_on": self.is_on,
+            "sheet": self.sheet.code(),
+            "scales": self.scales.iter().copied().map(saved).collect::<Vec<_>>(),
+            "glide_ratios": self.glide_ratios.iter().copied().map(saved_or_null).collect::<Vec<_>>(),
+        })
+    }
+
+    fn load(value: &Value) -> Option<Self> {
+        let mut ruler = Self::default();
+        for (name, value) in value.as_object()? {
+            match name.as_str() {
+                "is_on" => ruler.is_on = value.as_bool()?,
+                "sheet" => ruler.sheet = Sheet::from_code(value.as_str()?)?,
+                "scales" => {
+                    let scale = |value: &Value| finite(value).filter(|scale| SCALES.contains(scale));
+                    ruler.scales = value.as_array()?.iter().map(scale).collect::<Option<_>>()?;
+                }
+                "glide_ratios" => {
+                    ruler.glide_ratios = value.as_array()?.iter().map(optional).collect::<Option<_>>()?;
+                }
+                _ => return None,
+            }
+        }
+        Some(ruler)
+    }
+}
+
 /// The maps of a booklet saved when it had at most two: the first had the settings of the only map, and the second
 /// a few of its own. None when they cannot be read.
 fn maps_of_before(booklet: &Value, first: &MapForm) -> Option<Vec<BookletMap>> {
@@ -288,6 +350,7 @@ pub struct Form {
     pub paper: Paper,
     pub map: MapForm,
     pub booklet: BookletForm,
+    pub ruler: RulerForm,
 }
 
 impl Default for Form {
@@ -303,6 +366,7 @@ impl Default for Form {
             paper: Paper::A3,
             map: MapForm::default(),
             booklet: BookletForm::default(),
+            ruler: RulerForm::default(),
         }
     }
 }
@@ -487,6 +551,7 @@ impl Form {
         }
         fields.append(&mut self.map.save());
         fields.insert("booklet".to_owned(), self.booklet.save());
+        fields.insert("ruler".to_owned(), self.ruler.save());
         Value::Object(fields)
     }
 
@@ -520,6 +585,7 @@ impl Form {
             }
             "paper" => self.paper = Paper::from_code(value.as_str()?)?,
             "booklet" => self.booklet = BookletForm::load(value)?,
+            "ruler" => self.ruler = RulerForm::load(value)?,
             name => self.map.set(name, value)?,
         }
         Some(())
@@ -527,6 +593,12 @@ impl Form {
 
     pub fn unit(&self) -> Unit {
         if self.feet { Unit::Feet } else { Unit::Metres }
+    }
+
+    /// The glide ratio rulers, or why they cannot be made.
+    pub fn rulers(&self) -> Result<GlideRulers, Error> {
+        let ratios: Vec<f64> = self.ruler.glide_ratios.iter().copied().flatten().collect();
+        GlideRulers::new(&self.ruler.scales, &ratios, self.ruler.sheet, self.unit(), self.language)
     }
 
     fn ground(&self, map: &MapForm, library: &Library) -> Result<Option<Ground>, Error> {
