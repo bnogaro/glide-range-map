@@ -31,9 +31,30 @@ const TOLERANCE: f64 = 1.02;
 #[derive(Clone, Copy, Debug)]
 pub struct Extras<'a> {
     pub vac: Vac,
-    pub checklists: &'a [PathBuf],
+    pub checklists: &'a [Checklist],
     /// Where the downloaded charts are kept, if they are.
     pub kept: Option<&'a Path>,
+}
+
+/// A PDF file of the user, and its name in the table of contents.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Checklist {
+    pub path: PathBuf,
+    pub title: String,
+}
+
+impl Checklist {
+    /// Without a name of its own, it has the one of its file.
+    pub fn new(path: PathBuf, name: &str) -> Self {
+        let name = name.trim();
+        let title = if name.is_empty() { title_of(&path) } else { name.to_owned() };
+        Self { path, title }
+    }
+}
+
+/// The name of a file as a title.
+pub fn title_of(path: &Path) -> String {
+    path.file_stem().unwrap_or_default().to_string_lossy().replace('_', " ")
 }
 
 /// Which charts of the airfields are in a booklet.
@@ -237,8 +258,7 @@ pub fn make_booklet(
     let first = requests.first().ok_or_else(not_written)?.page;
     // First, because they are the most likely to fail.
     let mut added = Vec::new();
-    for (n, path) in extras.checklists.iter().enumerate() {
-        let title = path.file_stem().unwrap_or_default().to_string_lossy().replace('_', " ");
+    for (n, Checklist { path, title }) in extras.checklists.iter().enumerate() {
         let pages = &mut Pages::open(path)?;
         for page in 0..pages.sizes.len() {
             added.push(add(pages, page, (letter(n), title.clone()), Kind::Checklist)?);

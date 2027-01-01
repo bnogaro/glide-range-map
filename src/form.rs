@@ -6,7 +6,7 @@ use jiff::civil::Date;
 use serde_json::{Map, Value, json};
 
 use crate::airspace::{ALLOWED, Airspace, CLASSES};
-use crate::booklet::Vac;
+use crate::booklet::{Checklist, Vac};
 use crate::charts::ChartSheet;
 use crate::glide::{GlideSettings, Unit, spaced_radii};
 use crate::library::Library;
@@ -156,6 +156,29 @@ impl BookletMap {
     }
 }
 
+/// A kept PDF file of the booklet.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChecklistForm {
+    pub file: String,
+    /// In the table of contents. Empty for the name of the file.
+    pub name: String,
+}
+
+impl ChecklistForm {
+    fn save(&self) -> Value {
+        json!({"file": self.file, "name": self.name})
+    }
+
+    /// Only the name of the file was saved when that was the only name.
+    fn load(value: &Value) -> Option<Self> {
+        if let Some(file) = value.as_str() {
+            return Some(Self { file: file.to_owned(), ..Self::default() });
+        }
+        let text = |name| value.get(name)?.as_str().map(str::to_owned);
+        Some(Self { file: text("file")?, name: text("name")? })
+    }
+}
+
 /// What a booklet has besides the files.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BookletForm {
@@ -166,7 +189,7 @@ pub struct BookletForm {
     /// In their order. None until a booklet is begun.
     pub maps: Vec<BookletMap>,
     pub vac: Vac,
-    pub checklists: Vec<String>,
+    pub checklists: Vec<ChecklistForm>,
     /// Whether the file is for a print shop, with an edge to cut off.
     pub to_the_edge: bool,
 }
@@ -195,7 +218,7 @@ impl BookletForm {
             "page": self.page.code(),
             "maps": self.maps.iter().map(BookletMap::save).collect::<Vec<_>>(),
             "vac": self.vac.code(),
-            "checklists": self.checklists,
+            "checklists": self.checklists.iter().map(ChecklistForm::save).collect::<Vec<_>>(),
             "to_the_edge": self.to_the_edge,
         })
     }
@@ -208,7 +231,9 @@ impl BookletForm {
                 "page" => booklet.page = PAGES.into_iter().find(|page| Some(page.code()) == value.as_str())?,
                 "maps" => booklet.maps = value.as_array()?.iter().map(BookletMap::load).collect::<Option<_>>()?,
                 "vac" => booklet.vac = Vac::from_code(value.as_str()?)?,
-                "checklists" => booklet.checklists = texts(value)?,
+                "checklists" => {
+                    booklet.checklists = value.as_array()?.iter().map(ChecklistForm::load).collect::<Option<_>>()?;
+                }
                 "to_the_edge" => booklet.to_the_edge = value.as_bool()?,
                 // Of the time when a booklet had one or two maps: see `maps_of_before`.
                 "pages" | "second" => {}
@@ -564,10 +589,10 @@ impl Form {
     }
 
     /// The checklists of the booklet, or an error when one is missing.
-    pub fn checklists(&self, library: &Library) -> Result<Vec<PathBuf>, Error> {
-        let kept = |name: &String| {
-            let path = library.checklist_path(name);
-            if path.exists() { Ok(path) } else { Err(Error::Refused(missing(name))) }
+    pub fn checklists(&self, library: &Library) -> Result<Vec<Checklist>, Error> {
+        let kept = |list: &ChecklistForm| {
+            let path = library.checklist_path(&list.file);
+            if path.exists() { Ok(Checklist::new(path, &list.name)) } else { Err(Error::Refused(missing(&list.file))) }
         };
         self.booklet.checklists.iter().map(kept).collect()
     }

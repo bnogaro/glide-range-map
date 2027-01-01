@@ -30,7 +30,7 @@ use regex::Regex;
 use crate::airspace::read_airspace;
 use crate::booklet::{Page, Vac};
 use crate::canvas::MM;
-use crate::form::{BookletForm, BookletMap, Form, MapForm, key};
+use crate::form::{BookletForm, BookletMap, ChecklistForm, Form, MapForm, key};
 use crate::internet::{Internet, Progress, Web};
 use crate::library::Library;
 use crate::messages::{Error, Message, Value};
@@ -739,8 +739,8 @@ impl App {
                 self.read_zones();
             }
             Added::Checklist(name) => {
-                if !self.form.booklet.checklists.contains(&name) {
-                    self.form.booklet.checklists.push(name);
+                if !self.form.booklet.checklists.iter().any(|list| list.file == name) {
+                    self.form.booklet.checklists.push(ChecklistForm { file: name, ..ChecklistForm::default() });
                 }
             }
             Added::Settings(form) => {

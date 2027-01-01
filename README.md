@@ -220,7 +220,8 @@ at any time, without losing the others:
    facing pages. A click on the map moves it, for example towards where you fly cross-country.
 3. **As many other maps as you want**: "Add another map" copies the one you are looking at, and then every setting is
    its own: scale, centre, circles, glide ratios, margins, airspace and sites. Maps can change places and be removed.
-4. **VAC charts and checklists**.
+4. **VAC charts and checklists**. Each checklist has a field for its name in the table of contents, which is the name of
+   its file until you type another.
 5. **Review**: the whole booklet, two pages at a time, as it will be. Click on a line of the list to see its pages, or
    on "Change" to go back to where it is set. Turn the pages with the arrows, or the Page Up and Page Down keys. Then
    save the PDF.

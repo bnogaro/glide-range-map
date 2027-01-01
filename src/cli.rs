@@ -8,7 +8,7 @@ use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser};
 
 use crate::airspace::{ALLOWED, Airspace, GROUPS, read_airspace};
-use crate::booklet::{Booklet, Extras, Vac, make_booklet};
+use crate::booklet::{Booklet, Checklist, Extras, Vac, make_booklet};
 use crate::charts::{ChartSheet, file_digest, identify_chart};
 use crate::glide::{GlideSettings, Unit, circles_for, spaced_radii};
 use crate::internet::{Internet, Web};
@@ -318,9 +318,10 @@ fn write_map(
         .map(|(settings, page)| MapRequest { chart, sheet, sites, settings, page, explained_on: None, number: None })
         .collect();
     if !map.booklet.is_empty() {
+        let checklists: Vec<_> = map.checklist.iter().map(|path| Checklist::new(path.clone(), "")).collect();
         let extras = Extras {
             vac: if map.all_vac_pages { Vac::AllPages } else { Vac::Landing },
-            checklists: &map.checklist,
+            checklists: &checklists,
             kept: None,
         };
         let Booklet { pdf, pages, warnings, .. } = make_booklet(&requests, extras, internet)?;

@@ -358,6 +358,8 @@ const FRENCH: &[(&str, &str)] = &[
         "De chaque aérodrome des cartes, téléchargées du SIA. France seulement.",
     ),
     ("Checklists", "Check-lists"),
+    ("Name of {name} in the contents", "Nom de {name} dans le sommaire"),
+    ("Type the name each one has in the table of contents.", "Saisissez le nom de chacune dans le sommaire."),
     ("Add checklists (PDF)…", "Ajouter des check-lists (PDF)…"),
     (
         "Drop PDF files here to add them. Their white margins are cut off.",

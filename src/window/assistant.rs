@@ -1,16 +1,20 @@
 //! The two ways in, and the assistant that makes a booklet: its steps are above, and each can be opened at any time.
 
+use std::path::Path;
+
 use eframe::egui::{
     self, Align, Align2, CentralPanel, Color32, Context, CursorIcon, Frame, Layout, Margin, Panel, RichText,
-    ScrollArea, Sense, Shadow, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, vec2,
+    ScrollArea, Sense, Shadow, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, WidgetInfo, vec2,
 };
 
 use super::files::Role;
 use super::look::{self, Icon};
 use super::settings::scale_name;
-use super::widgets::{Label, STEP_HEIGHT, cross, icon_button, icon_only, link, step, title, toggle, wide_link};
+use super::widgets::{
+    FIELD_MARGIN, Label, STEP_HEIGHT, cross, icon_button, icon_only, link, step, title, toggle, wide_link,
+};
 use super::{App, Place, Section, Step, Undo, uncut_mm};
-use crate::booklet::{Page, Vac, letter};
+use crate::booklet::{Page, Vac, letter, title_of};
 use crate::form::{BookletForm, BookletMap, PAGES};
 use crate::messages::Message;
 use crate::preview::OpenBooklet;
@@ -406,24 +410,44 @@ impl App {
         self.hint(ui, "Drop PDF files here to add them. Their white margins are cut off.");
     }
 
-    /// Each with its letter, a way up and a way out.
+    /// Each with its letter, its name in the table of contents, a way up and a way out.
     fn checklists(&mut self, ui: &mut Ui) {
-        let names = self.form.booklet.checklists.clone();
-        for (n, name) in names.iter().enumerate() {
+        /// A longer name makes the letters of the explanations smaller, since they share a page.
+        const LONGEST: usize = 40;
+        let files: Vec<String> = self.form.booklet.checklists.iter().map(|list| list.file.clone()).collect();
+        for (n, file) in files.iter().enumerate() {
+            let say = |template| self.say_with(template, "name", file.as_str());
+            let (remove, up, named) =
+                (say("Remove {name}"), say("Move {name} up"), say("Name of {name} in the contents"));
+            let mut is_removed = false;
             ui.horizontal(|ui| {
                 ui.label(RichText::new(letter(n)).font(look::bold(13.0)));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if cross(ui, &self.say_with("Remove {name}", "name", name.as_str())) {
-                        self.form.booklet.checklists.retain(|known| known != name);
-                    }
-                    if n > 0 && icon_only(ui, Icon::Up, &self.say_with("Move {name} up", "name", name.as_str()), 24.0) {
+                    is_removed = cross(ui, &remove);
+                    if n > 0 && icon_only(ui, Icon::Up, &up, 24.0) {
                         self.form.booklet.checklists.swap(n - 1, n);
+                        return;
                     }
-                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        ui.add(eframe::egui::Label::new(name.as_str()).truncate());
-                    });
+                    let field = TextEdit::singleline(&mut self.form.booklet.checklists[n].name)
+                        .id_salt(("checklist", file))
+                        .hint_text(title_of(Path::new(file)))
+                        .char_limit(LONGEST)
+                        .margin(FIELD_MARGIN)
+                        .desired_width(f32::INFINITY);
+                    let field = ui.add(field).on_hover_text(&named);
+                    ui.ctx().accesskit_node_builder(field.id, |node| node.set_label(named.as_str()));
                 });
             });
+            ui.add(egui::Label::new(RichText::new(file).size(12.0).color(look::SOFT)).truncate());
+            if is_removed {
+                self.form.booklet.checklists.remove(n);
+                // The others have moved: they are shown again in the next frame.
+                ui.ctx().request_repaint();
+                break;
+            }
+        }
+        if !files.is_empty() {
+            self.hint(ui, "Type the name each one has in the table of contents.");
         }
     }
 

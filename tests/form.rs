@@ -24,13 +24,16 @@ fn saved_settings_come_back_the_same() {
         "all_sites": false, "shown": ["A"]
     });
     let booklet = json!({
-        "is_on": true, "page": "a6", "to_the_edge": true, "vac": "all", "checklists": ["CRIS.pdf", "TVBCR.pdf"],
+        "is_on": true, "page": "a6", "to_the_edge": true, "vac": "all",
+        "checklists": ["CRIS.pdf", {"file": "TVBCR.pdf", "name": "Before landing"}],
         "maps": [{}, map, {}]
     });
     fields.insert("booklet".into(), booklet);
     let form = Form::load(&Value::Object(fields)).unwrap();
     let of = &form.booklet.maps[1];
     assert_eq!((form.booklet.maps.len(), form.booklet.checklists.len()), (3, 2));
+    let names: Vec<&str> = form.booklet.checklists.iter().map(|list| list.name.as_str()).collect();
+    assert_eq!(names, ["", "Before landing"]);
     assert_eq!((of.north_km, of.east_km, of.map.margin_m), (Some(15.0), None, Some(400.0)));
     assert_eq!(form.language, Language::English);
     assert_eq!(Form::load(&form.save()).unwrap(), form);
@@ -84,6 +87,7 @@ fn other_files_are_not_settings() {
         json!({"booklet": {"page": "a4"}}),
         json!({"booklet": {"to_the_edge": 5}}),
         json!({"booklet": {"checklists": [1]}}),
+        json!({"booklet": {"checklists": [{"name": "Before landing"}]}}),
         json!({"booklet": {"maps": {}}}),
         json!({"booklet": {"maps": [{"scale": 123}]}}),
         json!({"booklet": {"maps": [{"north_km": "15"}]}}),

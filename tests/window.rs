@@ -393,6 +393,12 @@ fn at_the_sia(path: &str) -> String {
 const EXTRAS: &str = "VAC charts and checklists";
 
 impl Window {
+    /// The file and the name of each checklist.
+    fn checklists(&self) -> Vec<(&str, &str)> {
+        let lists = &self.form().booklet.checklists;
+        lists.iter().map(|list| (list.file.as_str(), list.name.as_str())).collect()
+    }
+
     fn save_as(&mut self, name: &str) -> PathBuf {
         let target = self.path(name);
         *self.answers.save.lock().unwrap() = Some(target.clone());
@@ -642,17 +648,18 @@ fn checklists_are_added_moved_and_removed() {
     assert!(window.has(" of 5"), "{:?}", window.harness.root());
     window.drop_files(&paths[2..]);
     window.wait_for_text("notes.pdf");
-    assert_eq!(window.form().booklet.checklists, ["CRIS.pdf", "TVBCR.pdf"]);
+    assert_eq!(window.checklists(), [("CRIS.pdf", ""), ("TVBCR.pdf", "")]);
+    window.fill("Name of TVBCR.pdf in the contents", "Before landing");
 
     window.click("Move TVBCR.pdf up");
     window.open("Review");
     window.wait_for_map();
-    window.click("A · TVBCR");
-    assert!(window.has("A TVBCR"), "{:?}", window.harness.root());
+    window.click("A · Before landing");
+    assert!(window.has("B · CRIS") && window.has("A Before landing"), "{:?}", window.harness.root());
     window.click("Change the VAC charts and checklists");
     window.click("Remove TVBCR.pdf");
     window.wait_for_map();
-    assert_eq!(window.form().booklet.checklists, ["CRIS.pdf"]);
+    assert_eq!(window.checklists(), [("CRIS.pdf", "")]);
 
     std::fs::remove_dir_all(window.path("data/checklists")).unwrap();
     window.open("Map 1");
