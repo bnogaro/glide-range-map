@@ -233,6 +233,10 @@ fn group(kind: &str, kind_type: &str) -> &'static str {
 }
 
 fn coordinates(text: &str, count: usize) -> Option<Vec<(f64, f64)>> {
+    // A number left over is a part of a position that was not understood, such as the 48 of "48 30 N 002 00 E".
+    if COORDINATE.replace_all(text, "").contains(|letter: char| letter.is_ascii_digit()) {
+        return None;
+    }
     let found: Vec<(f64, f64)> = COORDINATE
         .captures_iter(text)
         .map(|parts| {
@@ -241,6 +245,7 @@ fn coordinates(text: &str, count: usize) -> Option<Vec<(f64, f64)>> {
             };
             Some((signed(&parts[3], &parts[4], "W")?, signed(&parts[1], &parts[2], "S")?))
         })
+        .map(|point| point.filter(|(lon, lat)| lon.abs() <= 180.0 && lat.abs() <= 90.0))
         .collect::<Option<_>>()?;
     (found.len() == count).then_some(found)
 }
@@ -248,8 +253,13 @@ fn coordinates(text: &str, count: usize) -> Option<Vec<(f64, f64)>> {
 fn degrees(text: &str) -> Option<f64> {
     let mut divider = 1.0;
     let mut sum = 0.0;
-    for part in text.split(':') {
-        sum += part.parse::<f64>().ok()? / divider;
+    for (place, part) in text.split(':').enumerate() {
+        let value: f64 = part.parse().ok()?;
+        // 60 is how some files round 59.99.
+        if place > 0 && value > 60.0 {
+            return None;
+        }
+        sum += value / divider;
         divider *= 60.0;
     }
     Some(sum)
@@ -442,6 +452,14 @@ impl Cells {
             && self.inside[(row * self.width + column) as usize]
     }
 
+    /// Do something with each cell, by its number in the grid.
+    fn each(&self, mut with: impl FnMut(usize)) {
+        for (row, inside) in self.inside.chunks_exact((self.width as usize).max(1)).enumerate() {
+            let start = ((self.top + row as i64) * self.grid_columns + self.left) as usize;
+            inside.iter().enumerate().filter(|(_, inside)| **inside).for_each(|(column, _)| with(start + column));
+        }
+    }
+
     fn fill_row(&mut self, y: i64, from: i64, to: i64) {
         let row = y - self.top;
         let (from, to) = ((from - self.left).max(0), (to - self.left).min(self.width - 1));
@@ -580,11 +598,38 @@ struct Sector {
 pub struct Barrier {
     grid: Grid,
     blocking: Vec<Blocking>,
+    /// The numbers of the blocking zones in each square of `SQUARE` cells, in their order. A file for a country has
+    /// hundreds of zones, and a place is in a few of them.
+    squares: Vec<Vec<usize>>,
     /// Glider sectors that the pilot may use: they replace the controlled airspace around them. Not widened.
     opening: Vec<Sector>,
 }
 
+/// Side of a square, in cells.
+const SQUARE: usize = 8;
+
 impl Barrier {
+    fn new(grid: Grid, blocking: Vec<Blocking>, opening: Vec<Sector>) -> Self {
+        let mut barrier = Self { grid, blocking, squares: Vec::new(), opening };
+        let mut squares = vec![Vec::new(); grid.rows.div_ceil(SQUARE) * grid.columns.div_ceil(SQUARE)];
+        for (zone, Blocking { cells, .. }) in barrier.blocking.iter().enumerate() {
+            cells.each(|cell| {
+                let found: &mut Vec<usize> = &mut squares[barrier.square(cell)];
+                if found.last() != Some(&zone) {
+                    found.push(zone);
+                }
+            });
+        }
+        barrier.squares = squares;
+        barrier
+    }
+
+    /// The number of the square that a cell is in.
+    fn square(&self, cell: usize) -> usize {
+        let (row, column) = (cell / self.grid.columns, cell % self.grid.columns);
+        row / SQUARE * self.grid.columns.div_ceil(SQUARE) + column / SQUARE
+    }
+
     pub fn cell(&self, lon: f64, lat: f64) -> usize {
         self.grid.cell(lon, lat)
     }
@@ -601,27 +646,24 @@ impl Barrier {
     pub fn lowest_floors(&self, heights_m: &[i16]) -> Vec<i16> {
         let mut floors = vec![i16::MAX; heights_m.len()];
         for Blocking { floor, cells, .. } in &self.blocking {
-            for (row, inside) in cells.inside.chunks_exact((cells.width as usize).max(1)).enumerate() {
-                let start = ((cells.top + row as i64) * cells.grid_columns + cells.left) as usize;
-                for (column, _) in inside.iter().enumerate().filter(|(_, inside)| **inside) {
-                    let cell = start + column;
-                    let ground = if floor.above_ground {
-                        self.grid.around(cell).map(|near| heights_m[near]).min().unwrap_or(0)
-                    } else {
-                        0
-                    };
-                    floors[cell] = floors[cell].min(floor.altitude_m(ground.into()).floor() as i16);
-                }
-            }
+            cells.each(|cell| {
+                let ground = if floor.above_ground {
+                    self.grid.around(cell).map(|near| heights_m[near]).min().unwrap_or(0)
+                } else {
+                    0
+                };
+                floors[cell] = floors[cell].min(floor.altitude_m(ground.into()).floor() as i16);
+            });
         }
         floors
     }
 
     /// The top of the highest zone that a glide over a cell is inside of. None when it is in none.
     pub fn top_met(&self, cell: usize, glide: Glide, ground: Surface) -> Option<f64> {
-        (0..self.blocking.len())
-            .filter(|&zone| self.is_over(zone, cell) && self.blocks(zone, cell, glide, ground))
-            .map(|zone| self.blocking[zone].ceiling.altitude_m(ground.high_m))
+        self.squares[self.square(cell)]
+            .iter()
+            .filter(|&&zone| self.is_over(zone, cell) && self.blocks(zone, cell, glide, ground))
+            .map(|&zone| self.blocking[zone].ceiling.altitude_m(ground.high_m))
             .max_by(f64::total_cmp)
     }
 
@@ -719,6 +761,6 @@ impl Airspace {
                 zone,
             })
             .collect();
-        Ok(Barrier { grid, blocking, opening })
+        Ok(Barrier::new(grid, blocking, opening))
     }
 }

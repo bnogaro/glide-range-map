@@ -197,6 +197,11 @@ fn an_unreadable_zone_is_never_left_out() {
     let broken = [
         Made { floor: "ask the tower", ..WALL }.text(),
         Made { outline: "DP 43:42:00 N\n", ..WALL }.text(),
+        // Each would be read as another place.
+        WALL.text().replacen("43:42:00 N", "43 42 N", 1),
+        WALL.text().replacen("002:06:36 E", "2 06:36 E", 1),
+        WALL.text().replacen("43:42:00 N", "43:72:00 N", 1),
+        WALL.text().replacen("43:42:00 N", "93:42:00 N", 1),
         Made { outline: "DC 5\n", ..WALL }.text(),
         Made { outline: "DP 43:42:00 N 002:06:36 E\n", ..WALL }.text(),
         Made { outline: "V X=43:00:00 N 002:00:00 E\nDA 5,10\n", ..WALL }.text(),
@@ -215,6 +220,30 @@ fn an_unreadable_zone_is_never_left_out() {
 fn a_blocked_zone_stops_the_glide() {
     assert!(is_blocked(limits(&[WALL], &USUAL)));
     assert_eq!(reach(&[WALL], &USUAL).limits_at(10.0)[270], 20.0);
+}
+
+#[test]
+fn each_of_many_zones_stops_the_glide() {
+    // Strips from north to south, 2 to 18 km east of the airfield: the nearest one that is blocked counts, wherever it
+    // is in the file.
+    let strip = |number: u32| {
+        let (west, east) = (2.0 + 0.02 * f64::from(number), 2.01 + 0.02 * f64::from(number));
+        let lon = |degrees: f64| format!("{:03}:{:06.3} E", degrees.trunc(), degrees.fract() * 60.0);
+        format!("DP 43:42:00 N {0}\nDP 43:42:00 N {1}\nDP 43:06:00 N {1}\nDP 43:06:00 N {0}\n", lon(west), lon(east))
+    };
+    let outlines: Vec<String> = (1..=10).map(strip).collect();
+    let nearest = |blocked: &dyn Fn(usize) -> bool| {
+        let made =
+            |number: usize| Made { kind: if blocked(number) { "D" } else { "E" }, outline: &outlines[number], ..WALL };
+        limits(&(0..10).rev().map(made).collect::<Vec<_>>(), &USUAL)[0]
+    };
+    let mut last = 0.0;
+    for first in 0..10 {
+        let limit = nearest(&|number| number >= first);
+        assert!(limit > last + 1.0, "{first}: {limit} after {last}");
+        assert!((nearest(&|number| number == first) - limit).abs() < 1e-9);
+        last = limit;
+    }
 }
 
 #[test]
