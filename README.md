@@ -188,7 +188,8 @@ $ cargo run --release -- sites.cup --site LFMG --chart carte_toulouse_edition_02
 ```
 
 The map stays on the chart: near an edge of it, the centre you chose is no longer in the
-middle of the page, and a chart smaller than the page gives a smaller map. `--letters`,
+middle of the page, and a chart smaller than the page gives a smaller map. On A4 and A3, the
+explanations under it then have larger letters. `--letters`,
 `--letter-size` and `--label-background` change how names and altitudes are written, as in
 the "Map" section of the window.
 

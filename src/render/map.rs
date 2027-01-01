@@ -122,7 +122,13 @@ fn arrange(request: &MapRequest<'_>) -> (Explained, Layout) {
         );
         (Explained::Over(key), layout)
     } else {
-        let legend = Legend::new(sheet, &sites.iter().collect::<Vec<_>>(), settings, page);
+        let sites: Vec<&LandingSite> = sites.iter().collect();
+        let legend = Legend::new(sheet, &sites, settings, page);
+        let layout = Layout::new(page, sheet, legend.height);
+        // A small chart leaves the foot of the page white: larger letters take it, and nothing from the map.
+        let room = layout.room_under(page);
+        let legend =
+            if room > legend.height + 1.0 { legend.enlarged(room, sheet, &sites, settings, page) } else { legend };
         let layout = Layout::new(page, sheet, legend.height);
         (Explained::Under(legend), layout)
     }

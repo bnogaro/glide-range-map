@@ -13,6 +13,8 @@ use crate::texts::Texts;
 
 const TITLE_SIZE: f64 = 11.0;
 const SIZE: f64 = 8.0;
+/// Under a map that the chart does not let be taller, the letters grow into the room that is left, up to this.
+const LARGEST: f64 = 13.0;
 /// Smaller letters are hard to read in flight: the text takes more lines instead.
 const SMALLEST: f64 = 5.5;
 const MOST_LINES: usize = 4;
@@ -32,6 +34,8 @@ const ENTRY: f64 = 1.5;
 const MARK_ROOM: f64 = 2.2;
 const COLUMN_GAP: f64 = 6.0 * MM;
 const GAP: f64 = 6.0;
+/// After each glide ratio.
+const RATIO_GAP: f64 = 10.0;
 const LONGEST_BAR: f64 = 60.0 * MM;
 
 pub fn title(page: &PageSettings) -> String {
@@ -42,6 +46,8 @@ pub fn title(page: &PageSettings) -> String {
 /// The legend explains everything on the map. Its height decides the room left for the map, so it is made first.
 pub struct Legend {
     title_size: f64,
+    /// Of the other texts, when they are not too long for it.
+    size: f64,
     paragraphs: Vec<Paragraph>,
     /// In points.
     pub height: f64,
@@ -56,17 +62,49 @@ struct Paragraph {
 impl Legend {
     pub fn new(sheet: &ChartSheet, sites: &[&LandingSite], settings: &GlideSettings, page: &PageSettings) -> Self {
         let width = page.legend_width();
-        let title_room = width - bar_km(page.scale, LONGEST_BAR) * kilometre(page.scale) - GAP;
-        let paragraphs: Vec<Paragraph> = explanations(sheet, sites, &[(settings, page)])
-            .into_iter()
-            .map(|(font, text)| Paragraph::fitted(font, &text, width))
-            .collect();
+        let paragraphs = explanations(sheet, sites, &[(settings, page)]);
+        let paragraphs = paragraphs.into_iter().map(|(font, text)| Paragraph::fitted(font, &text, width)).collect();
+        Self::with(SIZE, paragraphs, page)
+    }
+
+    /// The same with larger letters, if there are some that keep it within this height.
+    pub fn enlarged(
+        self,
+        most_height: f64,
+        sheet: &ChartSheet,
+        sites: &[&LandingSite],
+        settings: &GlideSettings,
+        page: &PageSettings,
+    ) -> Self {
+        let width = page.legend_width();
+        let texts = explanations(sheet, sites, &[(settings, page)]);
+        let sizes = (0..).map(|step| LARGEST - 0.25 * f64::from(step)).take_while(|&size| size > SIZE);
+        sizes
+            // The glide ratios are on one row with the scale.
+            .filter(|&size| ratios_width(settings, page, size) + Font::Bold.width(&scale_of(page), size) <= width)
+            .map(|size| {
+                let paragraph = |(font, text): &(Font, String)| Paragraph {
+                    font: *font,
+                    size,
+                    lines: wrapped(*font, text, size, width),
+                };
+                Self::with(size, texts.iter().map(paragraph).collect(), page)
+            })
+            .find(|larger| larger.height <= most_height && larger.paragraphs.iter().all(|text| text.fits(width)))
+            .unwrap_or(self)
+    }
+
+    fn with(size: f64, paragraphs: Vec<Paragraph>, page: &PageSettings) -> Self {
+        let zoom = size / SIZE;
+        let title_room = page.legend_width() - bar_km(page.scale, LONGEST_BAR) * kilometre(page.scale) - GAP;
+        let title_size = TITLE_SIZE * zoom;
         let rows = 1 + usize::from(page.draws_lines());
-        let text: f64 = paragraphs.iter().map(Paragraph::height).sum();
+        let text: f64 = paragraphs.iter().map(|paragraph| paragraph.height(zoom)).sum();
         Self {
-            title_size: TITLE_SIZE.min(TITLE_SIZE * title_room / Font::Bold.width(&title(page), TITLE_SIZE)),
+            title_size: title_size.min(title_size * title_room / Font::Bold.width(&title(page), title_size)),
+            size,
             paragraphs,
-            height: (ABOVE + rows as f64 * ROW + text + BELOW).max(LEAST_HEIGHT),
+            height: ((ABOVE + rows as f64 * ROW + BELOW) * zoom + text).max(LEAST_HEIGHT),
         }
     }
 
@@ -79,40 +117,42 @@ impl Legend {
         ruler: Ruler,
     ) {
         let (left, right) = (layout.left, layout.left + page.legend_width());
-        let mut y = layout.bottom - ABOVE;
+        let (size, zoom) = (self.size, self.size / SIZE);
+        let row = ROW * zoom;
+        let mut y = layout.bottom - ABOVE * zoom;
         canvas.fill_colour(BLACK);
         canvas.text(left, y, Font::Bold, self.title_size, &title(page));
         draw_bar(canvas, right - bar_km(page.scale, LONGEST_BAR) * kilometre(page.scale), y, page.scale, LONGEST_BAR);
-        let scale = scale_text(page.scale, LONGEST_BAR);
-        canvas.text(right - Font::Bold.width(&scale, SIZE), y - 3.5 * MM, Font::Bold, SIZE, &scale);
+        let scale = scale_of(page);
+        canvas.text(right - Font::Bold.width(&scale, size), y - 3.5 * MM * zoom, Font::Bold, size, &scale);
 
-        y -= ROW;
+        y -= row;
         let altitude = altitude_title(settings, page);
-        canvas.text(left, y, Font::Bold, SIZE, &altitude);
-        let mut x = left + Font::Bold.width(&altitude, SIZE) + GAP;
+        canvas.text(left, y, Font::Bold, size, &altitude);
+        let mut x = left + Font::Bold.width(&altitude, size) + GAP;
         for &ratio in settings.glide_ratios() {
             let text = ratio_text(page, ratio);
             canvas.fill_colour(ratio_colour(settings, ratio));
-            canvas.text(x, y, Font::Bold, SIZE, &text);
-            x += Font::Bold.width(&text, SIZE) + 10.0;
+            canvas.text(x, y, Font::Bold, size, &text);
+            x += Font::Bold.width(&text, size) + RATIO_GAP;
         }
 
         canvas.fill_colour(BLACK);
-        y -= ROW;
+        y -= row;
         if page.draws_lines() {
             let title = line_title(settings, page, ruler);
             let room = page.legend_width() - SAMPLE_WIDTH - GAP;
-            let size = SIZE * (room / Font::Bold.width(&title, SIZE)).min(1.0);
+            let size = size * (room / Font::Bold.width(&title, size)).min(1.0);
             canvas.text(left, y, Font::Bold, size, &title);
-            ruler.draw_sample(canvas, left + Font::Bold.width(&title, size) + GAP, y + 0.35 * SIZE);
+            ruler.draw_sample(canvas, left + Font::Bold.width(&title, size) + GAP, y + 0.35 * size);
             canvas.fill_colour(BLACK);
-            y -= ROW;
+            y -= row;
         }
         for paragraph in &self.paragraphs {
             for (number, line) in paragraph.lines.iter().enumerate() {
                 canvas.text(left, y - number as f64 * paragraph.line_height(), paragraph.font, paragraph.size, line);
             }
-            y -= paragraph.height();
+            y -= paragraph.height(zoom);
         }
     }
 }
@@ -149,8 +189,13 @@ impl Paragraph {
         LINE * self.size
     }
 
-    fn height(&self) -> f64 {
-        ROW + (self.lines.len() - 1) as f64 * self.line_height()
+    fn fits(&self, width: f64) -> bool {
+        self.lines.iter().all(|line| self.font.width(line, self.size) <= width)
+    }
+
+    /// With the other rows so many times as far apart as usual.
+    fn height(&self, zoom: f64) -> f64 {
+        ROW * zoom + (self.lines.len() - 1) as f64 * self.line_height()
     }
 }
 
@@ -175,6 +220,17 @@ pub fn wrapped(font: Font, text: &str, size: f64, width: f64) -> Vec<String> {
         lines.push(word);
     }
     lines
+}
+
+/// Of the row with the glide ratios, and the space after each.
+fn ratios_width(settings: &GlideSettings, page: &PageSettings, size: f64) -> f64 {
+    let ratios =
+        settings.glide_ratios().iter().map(|&ratio| Font::Bold.width(&ratio_text(page, ratio), size) + RATIO_GAP);
+    Font::Bold.width(&altitude_title(settings, page), size) + GAP + ratios.sum::<f64>()
+}
+
+fn scale_of(page: &PageSettings) -> String {
+    scale_text(page.scale, LONGEST_BAR)
 }
 
 pub fn altitude_title(settings: &GlideSettings, page: &PageSettings) -> String {
@@ -628,6 +684,23 @@ mod tests {
         let legend = Legend::new(&sheet(), &[], &settings(), &page);
         let right = Font::Bold.width(&title(&page), legend.title_size);
         assert!(right + 5.0 * kilometre(page.scale) < page.legend_width());
+    }
+
+    #[test]
+    fn larger_letters_take_the_room_under_a_small_chart() {
+        for (scale, grows) in [(250_000.0, false), (500_000.0, true)] {
+            let page = PageSettings { landscape: false, scale, ..page() };
+            let usual = Legend::new(&sheet(), &[], &settings(), &page);
+            let usual_height = usual.height;
+            let room = Layout::new(&page, &sheet(), usual_height).room_under(&page);
+            assert_eq!(room > usual_height + 1.0, grows);
+            let legend = usual.enlarged(room, &sheet(), &[], &settings(), &page);
+            assert_eq!(legend.size > SIZE, grows, "{}", legend.size);
+            assert!(legend.height <= room.max(usual_height));
+            // The map keeps its size.
+            let height = |legend_height| Layout::new(&page, &sheet(), legend_height).height;
+            assert!((height(legend.height) - height(usual_height)).abs() < 1e-6);
+        }
     }
 
     #[test]

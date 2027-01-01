@@ -320,6 +320,11 @@ impl Layout {
         }
     }
 
+    /// From the map to the lower margin.
+    pub fn room_under(&self, page: &PageSettings) -> f64 {
+        self.bottom - page.margin()
+    }
+
     /// Whether it goes over two facing pages.
     pub fn is_facing(&self) -> bool {
         self.fold.is_some()
