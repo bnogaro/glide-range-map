@@ -218,6 +218,30 @@ fn a_blocked_zone_stops_the_glide() {
 }
 
 #[test]
+fn each_of_many_zones_stops_the_glide() {
+    // Strips from north to south, 2 to 18 km east of the airfield: the nearest one that is blocked counts, wherever it
+    // is in the file.
+    let strip = |number: u32| {
+        let (west, east) = (2.0 + 0.02 * f64::from(number), 2.01 + 0.02 * f64::from(number));
+        let lon = |degrees: f64| format!("{:03}:{:06.3} E", degrees.trunc(), degrees.fract() * 60.0);
+        format!("DP 43:42:00 N {0}\nDP 43:42:00 N {1}\nDP 43:06:00 N {1}\nDP 43:06:00 N {0}\n", lon(west), lon(east))
+    };
+    let outlines: Vec<String> = (1..=10).map(strip).collect();
+    let nearest = |blocked: &dyn Fn(usize) -> bool| {
+        let made =
+            |number: usize| Made { kind: if blocked(number) { "D" } else { "E" }, outline: &outlines[number], ..WALL };
+        limits(&(0..10).rev().map(made).collect::<Vec<_>>(), &USUAL)[0]
+    };
+    let mut last = 0.0;
+    for first in 0..10 {
+        let limit = nearest(&|number| number >= first);
+        assert!(limit > last + 1.0, "{first}: {limit} after {last}");
+        assert!((nearest(&|number| number == first) - limit).abs() < 1e-9);
+        last = limit;
+    }
+}
+
+#[test]
 fn only_what_needs_no_clearance_is_free() {
     for kind in ALLOWED {
         assert_eq!(limits(&[Made { kind, ..WALL }], &USUAL), FREE);
