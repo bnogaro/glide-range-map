@@ -80,6 +80,9 @@ jobs:
           VERSION: ${{ needs.check.outputs.version }}
         run: |
           # this version's section of the changelog, or the notes that GitHub writes
-          awk -v v="v$VERSION" '/^## /{p = ($2 == v); next} p' CHANGELOG.md > notes.md
-          if [ -s notes.md ]; then notes=(--notes-file notes.md); else notes=(--generate-notes); fi
+          # How to install comes first: the QR code on every map leads here.
+          awk -v v="v$VERSION" '/^## /{p = ($2 == v); next} p' CHANGELOG.md > changes.md
+          cat docs/release-notes.md changes.md > notes.md
+          notes=(--notes-file notes.md)
+          if [ ! -s changes.md ]; then notes+=(--generate-notes); fi
           gh release create "v$VERSION" dist/* --target "$GITHUB_SHA" --title "Glide Range Map $VERSION" "${notes[@]}"
