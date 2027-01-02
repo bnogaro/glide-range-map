@@ -158,11 +158,14 @@ pub fn read_placed(chart: &Path, digest: &str) -> Option<ChartSheet> {
         page: usize::try_from(sheet.get("page")?.as_u64()?).ok()?,
         width_pt: number("width_pt")?,
         height_pt: number("height_pt")?,
+        beside: (0.0, 0.0),
+        panels: Vec::new(),
         scale: number("scale").filter(|scale| *scale > 0.0)?,
         projection: Projection::parse(text("crs")?).ok()?,
         east: number("east")?,
         north: number("north")?,
         turn: number("turn").unwrap_or(0.0),
+        back: None,
     };
     (data.get("digest")?.as_str()? == digest).then_some(sheet)
 }

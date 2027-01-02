@@ -14,7 +14,7 @@ mod ruler;
 
 pub use glide_ruler::{GlideRulers, MOST_RATIOS, Sheet};
 pub use labels::{Badge, LETTER_SIZES, LetterWidth, Lettering};
-pub use layout::{BINDING, CUT, Centre, Layout, PageSettings, Paper, SAFE};
+pub use layout::{BINDING, CUT, Centre, Layout, PageSettings, Paper, SAFE, side_for};
 pub use legend::{Contents, Entry, has_scales_apart, in_thousands};
 pub use lines::{MarkedPoint, Stretch, marked_points, shared_stretches};
 pub use map::{Drawn, Map, MapRequest, Plan, back_of, off_map_km, render_map};

@@ -215,6 +215,19 @@ impl PageSettings {
     }
 }
 
+/// The middle of the map that a page asks for, in projected metres.
+fn wanted(page: &PageSettings, projection: &Projection) -> (f64, f64) {
+    let about = projection.forward(page.centre.lon, page.centre.lat);
+    let kilometre = 1000.0 * projection.stretch(page.centre.lat);
+    (about.0 + page.moved_km.0 * kilometre, about.1 + page.moved_km.1 * kilometre)
+}
+
+/// The side of a chart that suits all the maps of a file best. They share it.
+pub fn side_for<'a, 'p>(sheet: &'a ChartSheet, pages: impl Iterator<Item = &'p PageSettings>) -> &'a ChartSheet {
+    let places: Vec<_> = pages.map(|page| wanted(page, &sheet.projection)).collect();
+    sheet.side_for(&places)
+}
+
 /// Where things go on the page. All page positions are in points from the bottom left.
 #[derive(Clone, Debug)]
 pub struct Layout {
@@ -235,6 +248,8 @@ pub struct Layout {
     centre: (f64, f64),
     /// What the key covers. No part of the map counts as shown there.
     pub key: Option<Area>,
+    /// What the chart has printed over its map, in projected metres: west, south, east and north. It counts as the key.
+    panels: Vec<[f64; 4]>,
     /// Where two facing pages meet. No label crosses it: half of an altitude would be read as another one.
     fold: Option<Fold>,
 }
@@ -272,6 +287,15 @@ pub struct Area {
 }
 
 impl Area {
+    pub fn holds(&self, point: (f64, f64)) -> bool {
+        self.touches_disc(point, 0.0)
+    }
+
+    pub fn corners(&self) -> [(f64, f64); 4] {
+        let (right, top) = (self.left + self.width, self.bottom + self.height);
+        [(self.left, self.bottom), (right, self.bottom), (right, top), (self.left, top)]
+    }
+
     fn touches_disc(&self, (x, y): (f64, f64), radius: f64) -> bool {
         let nearest = (x.clamp(self.left, self.left + self.width), y.clamp(self.bottom, self.bottom + self.height));
         (nearest.0 - x).hypot(nearest.1 - y) <= radius
@@ -287,9 +311,7 @@ impl Layout {
         let frame = (page_size.0 - 2.0 * margin, page_size.1 - legend_height - 2.0 * margin);
         let metres_per_point = page.scale * METRES_PER_POINT;
         let projection = sheet.projection.clone();
-        let about = projection.forward(page.centre.lon, page.centre.lat);
-        let kilometre = 1000.0 * projection.stretch(page.centre.lat);
-        let wanted = (about.0 + page.moved_km.0 * kilometre, about.1 + page.moved_km.1 * kilometre);
+        let wanted = wanted(page, &projection);
         let (east, north) = sheet.nearest_centre(wanted, (0.0, 0.0));
         // A projection stretches distances, web maps by 1.4 in France: without this, the scale would be wrong.
         let projected_per_point = metres_per_point * projection.stretch(projection.inverse(east, north).1);
@@ -312,6 +334,7 @@ impl Layout {
             centre: sheet.nearest_centre(wanted, half),
             projection,
             key: None,
+            panels: sheet.projected_panels(),
             fold: page.paper.is_facing().then_some(if page.landscape {
                 Fold::Upright(page_size.0 / 2.0)
             } else {
@@ -412,6 +435,19 @@ impl Layout {
         Self { key: Some(key), ..self }
     }
 
+    /// The panels of the chart, where they are on the page.
+    pub fn panels(&self) -> impl Iterator<Item = Area> + '_ {
+        self.panels.iter().map(|&[west, south, east, north]| {
+            let ((left, bottom), (right, top)) = (self.from_projected(west, south), self.from_projected(east, north));
+            Area { left, bottom, width: right - left, height: top - bottom }
+        })
+    }
+
+    /// What hides a part of the map.
+    fn covers(&self) -> impl Iterator<Item = Area> + '_ {
+        self.key.into_iter().chain(self.panels())
+    }
+
     /// Whether a point would be on the map without the key.
     pub fn hides(&self, point: (f64, f64)) -> bool {
         self.key.is_some() && !self.contains(point) && Self { key: None, ..self.clone() }.contains(point)
@@ -435,7 +471,7 @@ impl Layout {
 
     /// Whether anything drawn at a point can be seen.
     pub fn sees(&self, point: (f64, f64)) -> bool {
-        self.draws(point) && !self.key.is_some_and(|key| key.touches_disc(point, 0.0))
+        self.draws(point) && !self.covers().any(|cover| cover.touches_disc(point, 0.0))
     }
 
     /// Whether a site is on the map, or is so close to it that a circle of this radius could reach it.
@@ -467,10 +503,11 @@ impl Layout {
         let inside = radius + 1e-6;
         let frame =
             along(self.left + inside, self.bottom + inside, self.width - 2.0 * inside, self.height - 2.0 * inside);
-        let around_key = self.key.into_iter().flat_map(|key| {
-            along(key.left - inside, key.bottom - inside, key.width + 2.0 * inside, key.height + 2.0 * inside)
+        let around_covers = self.covers().flat_map(|cover| {
+            along(cover.left - inside, cover.bottom - inside, cover.width + 2.0 * inside, cover.height + 2.0 * inside)
         });
-        let mut places: Vec<_> = frame.chain(around_key).filter(|&place| self.contains_disc(place, radius)).collect();
+        let mut places: Vec<_> =
+            frame.chain(around_covers).filter(|&place| self.contains_disc(place, radius)).collect();
         let distance = |place: &(f64, f64)| (place.0 - x).hypot(place.1 - y);
         places.sort_by(|one, other| distance(one).total_cmp(&distance(other)));
         places
@@ -514,7 +551,7 @@ impl Layout {
             && x <= self.left + self.width - radius
             && self.bottom + radius <= y
             && y <= self.bottom + self.height - radius
-            && !self.key.is_some_and(|key| key.touches_disc((x, y), radius))
+            && !self.covers().any(|cover| cover.touches_disc((x, y), radius))
             && !self.fold.is_some_and(|fold| fold.to((x, y)).abs() < radius)
     }
 

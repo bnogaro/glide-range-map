@@ -60,11 +60,14 @@ impl Placement {
             page: 0,
             width_pt,
             height_pt,
+            beside: (0.0, 0.0),
+            panels: Vec::new(),
             scale: self.scale(),
             projection: self.projection.clone(),
             east: self.corner.0,
             north: self.corner.1,
             turn: self.stretch.1.atan2(self.stretch.0),
+            back: None,
         }
     }
 

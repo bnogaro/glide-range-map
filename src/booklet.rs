@@ -15,7 +15,7 @@ use crate::pdf::{Binding, Leaf, Pages, bind};
 use crate::preview::{Paper as Preview, Picture};
 use crate::render::{
     BINDING, Badge, CHART_NUMBER, CUT, Contents, Drawn, Entry, Layout, MapRequest, PageSettings, Paper, Plan, SAFE,
-    back_of, has_scales_apart,
+    back_of, has_scales_apart, side_for,
 };
 use crate::sites::LandingSite;
 use crate::vac::{Atlas, Cycle, code_of};
@@ -222,7 +222,9 @@ fn placed_in<'a>(requests: &[MapRequest<'a>], pages: &[Page]) -> Vec<MapRequest<
     let is_on_back = pages == [Page::Map(0), Page::Explanations];
     let explained_on = pages.iter().position(|page| *page == Page::Explanations).filter(|_| !is_on_back);
     let has_numbers = !has_scales_apart(requests.iter().map(|request| request.page.scale));
+    let side = requests.first().map(|first| side_for(first.sheet, requests.iter().map(|request| request.page)));
     let place = |(n, request): (usize, &MapRequest<'a>)| MapRequest {
+        sheet: side.unwrap_or(request.sheet),
         explained_on: explained_on.map(|page| page + 1),
         number: has_numbers.then_some(n + 1),
         ..*request

@@ -219,12 +219,14 @@ pub fn draw_booklet(
     let (made, reached, centre) = if let Shown::Map(number) = shown {
         let map = maps.get(number).ok_or_else(no_map)?;
         let ready = ready(map)?;
-        // Only the paper of the others counts, for the numbers of the pages.
+        // Of the others, only the paper counts, for the numbers of the pages, and the place, for the side of the chart.
         let others: Vec<PageSettings> = maps
             .iter()
             .map(|other| PageSettings {
                 paper: form.booklet.paper_of(other),
                 scale: other.map.scale,
+                centre: other.map.centre(&files.sites, &files.sheet).unwrap_or_else(|| ready.page.centre.clone()),
+                moved_km: other.moved_km().unwrap_or_default(),
                 ..ready.page.clone()
             })
             .collect();

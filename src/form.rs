@@ -131,7 +131,7 @@ impl BookletMap {
     }
 
     /// To the east and to the north.
-    fn moved_km(&self) -> Result<(f64, f64), Error> {
+    pub fn moved_km(&self) -> Result<(f64, f64), Error> {
         self.east_km.zip(self.north_km).ok_or_else(|| Error::plain("how far the map moves is missing"))
     }
 

@@ -148,6 +148,10 @@ const FRENCH: &[(&str, &str)] = &[
     ("Print it at 100%, without fitting it to the page.", "Imprimez-le à 100 %, sans l'ajuster à la page."),
     ("{site}: under the text box, so it is not on the map", "{site} : sous le cadre de texte, donc absent de la carte"),
     (
+        "{site}: under the legend of the chart, so it is not on the map",
+        "{site} : sous la légende de la carte SIA, donc absent de la carte",
+    ),
+    (
         "Print on both sides: the explanations are on the back, page 2.",
         "Imprimez en recto verso : les explications sont au dos, page 2.",
     ),
