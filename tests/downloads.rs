@@ -137,14 +137,14 @@ fn a_file_that_is_missing_or_cut_short_stops_everything() {
     };
 
     internet.missing = 1;
-    assert!(error(&internet, &Progress::default()).ends_with("incomplete"));
+    assert!(error(&internet, &Progress::default()).ends_with("incomplete)"));
     internet.missing = 0;
     internet.texts.remove(&format!("{OPENAIP}/ES.txt"));
     let missing = error(&internet, &Progress::default());
-    assert_eq!(missing, format!("{OPENAIP}/ES.txt could not be downloaded: not found"));
+    assert_eq!(missing, format!("storage.openaip.net does not have the file ES.txt ({OPENAIP}/ES.txt: not found)"));
     let progress = Progress::default();
     progress.is_cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
-    assert!(error(&internet, &progress).ends_with("cancelled"));
+    assert!(error(&internet, &progress).ends_with("cancelled)"));
 }
 
 #[test]

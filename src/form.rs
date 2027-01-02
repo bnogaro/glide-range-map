@@ -91,7 +91,8 @@ impl Default for MapForm {
             glide_ratios: [Some(10.0), Some(20.0), None],
             line_ratio_number: 1,
             margin_m: Some(300.0),
-            overlap: true,
+            // Overlapping circles hide the chart where there are many sites.
+            overlap: false,
             whole_area: false,
             middle_lines: true,
             off_map: false,
@@ -367,7 +368,7 @@ impl Default for Form {
             terrain: String::new(),
             airspace: String::new(),
             elevations_m: Vec::new(),
-            paper: Paper::A3,
+            paper: Paper::A4,
             map: MapForm::default(),
             booklet: BookletForm::default(),
             ruler: RulerForm::default(),
@@ -499,15 +500,14 @@ impl MapForm {
         }
     }
 
-    /// Where the map is centred, or None without any site.
+    /// Where the map is centred, or None when no site is on the chart. A centre from another chart does not count.
     pub fn centre(&self, sites: &[LandingSite], sheet: &ChartSheet) -> Option<Centre> {
-        if let Some([lon, lat]) = self.centre_point {
+        if let Some([lon, lat]) = self.centre_point.filter(|[lon, lat]| sheet.shows(*lon, *lat)) {
             return Some(Centre { lon, lat, name: String::new() });
         }
-        let chosen = sites.iter().find(|site| key(site) == self.centre_site);
-        // A file for all of France starts with a site far from the chart.
-        let on_chart = || sites.iter().find(|site| sheet.shows(site.lon, site.lat));
-        chosen.or_else(on_chart).or(sites.first()).map(Centre::from)
+        let on_chart = |site: &&LandingSite| sheet.shows(site.lon, site.lat);
+        let chosen = sites.iter().filter(on_chart).find(|site| key(site) == self.centre_site);
+        chosen.or_else(|| sites.iter().find(on_chart)).map(Centre::from)
     }
 
     pub fn draws(&self, site: &LandingSite) -> bool {

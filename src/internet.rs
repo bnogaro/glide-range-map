@@ -1,13 +1,12 @@
 //! Reads files from the sites that publish them.
 
-use std::fmt;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use crate::library::write_whole;
-use crate::messages::{Error, Message};
+use crate::messages::{DETAIL, Error, Message};
 
 /// Far above the largest map there is, and only there to stop.
 const LARGEST_BYTES: u64 = 1_000_000_000;
@@ -19,16 +18,9 @@ const PATIENCE: Duration = Duration::from_secs(30);
 pub enum Failure {
     /// The site answers that it has nothing there.
     NotFound,
+    /// The site cannot be reached, mostly because this computer has no internet.
+    Unreachable(String),
     Other(String),
-}
-
-impl fmt::Display for Failure {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NotFound => out.write_str("not found"),
-            Self::Other(reason) => out.write_str(reason),
-        }
-    }
 }
 
 /// Reads what is at an address. The tests answer in the place of the sites.
@@ -57,6 +49,10 @@ impl Internet for Web {
             .new_agent();
         let body = agent.get(address).call().map_err(|error| match error {
             ureq::Error::StatusCode(404 | 410) => Failure::NotFound,
+            error @ (ureq::Error::Io(_)
+            | ureq::Error::Timeout(_)
+            | ureq::Error::HostNotFound
+            | ureq::Error::ConnectionFailed) => Failure::Unreachable(error.to_string()),
             other => Failure::Other(other.to_string()),
         })?;
         let body = body.into_body();
@@ -77,35 +73,44 @@ pub struct Progress {
 
 /// Copy what is at an address: all of it, or an error.
 pub fn copy(internet: &dyn Internet, address: &str, to: &mut dyn Write, progress: &Progress) -> Result<(), Error> {
-    let message = |reason: String| {
-        let values = vec![("address", address.into()), ("reason", reason.into())];
-        Message::new("{address} could not be downloaded: {reason}", values)
+    let site = address.split('/').nth(2).unwrap_or(address);
+    let file = address.rsplit('/').next().unwrap_or(address);
+    let message = |template, reason: &str| {
+        let detail = format!("{address}: {reason}");
+        Message::new(template, vec![("site", site.into()), ("file", file.into()), (DETAIL, detail.into())])
     };
-    let failed = |reason| Error::Refused(message(reason));
+    let stopped = |reason: &str| {
+        Error::Refused(message("the download of {file} from {site} stopped before its end: try again", reason))
+    };
     let (mut from, length) = internet.open(address).map_err(|failure| match failure {
-        Failure::NotFound => Error::NotPublished(message(failure.to_string())),
-        Failure::Other(reason) => failed(reason),
+        Failure::NotFound => Error::NotPublished(message("{site} does not have the file {file}", "not found")),
+        Failure::Unreachable(reason) => {
+            Error::Refused(message("{site} does not answer: check your internet connection, then try again", &reason))
+        }
+        Failure::Other(reason) => {
+            Error::Refused(message("{site} could not send the file {file}: try again later", &reason))
+        }
     })?;
     let mut part = vec![0; 1 << 16];
     let mut bytes = 0;
     loop {
         if progress.is_cancelled.load(Ordering::Relaxed) {
-            return Err(failed("cancelled".to_owned()));
+            return Err(stopped("cancelled"));
         }
-        let count = from.read(&mut part).map_err(|error| failed(error.to_string()))?;
+        let count = from.read(&mut part).map_err(|error| stopped(&error.to_string()))?;
         if count == 0 {
             break;
         }
         bytes += count as u64;
         if bytes > LARGEST_BYTES {
-            return Err(failed("too large".to_owned()));
+            return Err(stopped("too large"));
         }
-        to.write_all(&part[..count]).map_err(|error| failed(error.to_string()))?;
+        to.write_all(&part[..count]).map_err(|error| Error::File { path: file.to_owned(), source: error })?;
         progress.bytes.store(bytes, Ordering::Relaxed);
     }
     // Half a file of airspace could look whole.
     if length.is_some_and(|length| length != bytes) {
-        return Err(failed("incomplete".to_owned()));
+        return Err(stopped("incomplete"));
     }
     Ok(())
 }

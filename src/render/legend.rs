@@ -498,7 +498,13 @@ pub fn bar_km(scale: f64, longest: f64) -> f64 {
 }
 
 pub fn scale_text(scale: f64, longest: f64) -> String {
-    format!("{} km   1:{}", short(bar_km(scale, longest)), in_thousands(scale))
+    format!("{}   1:{}", bar_text(scale, longest), in_thousands(scale))
+}
+
+/// What the bar is on the ground and on the paper, to check a print with a ruler: 10 km = 4 cm.
+pub fn bar_text(scale: f64, longest: f64) -> String {
+    let km = bar_km(scale, longest);
+    format!("{} km = {} cm", short(km), short((km * 1e6 / scale).round() / 10.0))
 }
 
 pub fn draw_bar(canvas: &mut Canvas, left: f64, y: f64, scale: f64, longest: f64) {

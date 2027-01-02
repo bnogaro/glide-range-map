@@ -22,6 +22,7 @@ use crate::messages::{Message, short};
 use crate::render::{LetterWidth, Paper};
 use crate::sites::{LandingSite, METRES_PER_FOOT, SiteKind};
 use crate::texts::Language;
+use crate::vac::Cycle;
 
 /// With the short name that is shown, and the whole one.
 const KINDS: [(SiteKind, &str, &str); 4] = [
@@ -68,10 +69,10 @@ impl App {
         for &which in sections {
             let (icon, name) = match which {
                 Section::Files => (Icon::Files, self.say("Files")),
-                Section::Map => (Icon::Map, self.say("Map")),
+                Section::Map => (Icon::Map, self.say("Centre and page")),
                 Section::Circles => (Icon::Circles, self.say("Circles")),
                 Section::Airspace => (Icon::Airspace, self.say("Airspace")),
-                Section::Sites => (Icon::Sites, self.say("Sites")),
+                Section::Sites => (Icon::Sites, self.say("Sites on the map")),
             };
             let is_open = self.open == Some(which);
             let (summary, colour) = self.summary(which);
@@ -147,15 +148,34 @@ impl App {
             self.ask(ui.ctx(), Role::Settings);
             ui.close();
         }
+        title(ui, &self.say("Help"));
+        self.guide_link(ui);
+        ui.hyperlink_to(self.say("Report a problem"), super::REPORTS).on_hover_text(super::REPORTS);
         ui.separator();
         let version = self.say_with("Version {number}", "number", env!("CARGO_PKG_VERSION"));
         ui.label(RichText::new(version).small().color(look::SOFT));
     }
 
+    /// The French guide has pictures. In English, there is the description of the program.
+    pub(super) fn guide_link(&self, ui: &mut Ui) {
+        let page = match self.form.language {
+            Language::French => "https://github.com/bnogaro/glide-range-map/blob/main/docs/mode-d-emploi.md",
+            Language::English => "https://github.com/bnogaro/glide-range-map#readme",
+        };
+        ui.hyperlink_to(self.say("User guide"), page).on_hover_text(page);
+    }
+
+    /// At any other size, distances measured on the paper would be wrong.
+    pub(super) fn print_at_full_size(&self, ui: &mut Ui) {
+        let text = RichText::new(self.say("Print it at 100%, without fitting it to the page."));
+        ui.label(text.font(look::bold(13.0)).color(look::INK));
+        self.hint(ui, "Then measure the scale bar with a ruler: its length is printed beside it.");
+    }
+
     fn save_map(&mut self, ui: &mut Ui) {
         self.save_button(ui);
         ui.vertical_centered(|ui| {
-            self.hint(ui, "Print it at 100%, without fitting it to the page.");
+            self.print_at_full_size(ui);
             if self.form.paper.explains_on_back() {
                 self.hint(ui, "Print on both sides: the explanations are on the back, page 2.");
             }
@@ -178,7 +198,12 @@ impl App {
         let (form, map) = (&self.form, self.map());
         let text = match which {
             Section::Files if form.chart.is_empty() || form.site_files.is_empty() => {
-                return (self.say("A chart and a site file are needed"), look::ORANGE);
+                let text = match (form.chart.is_empty(), form.site_files.is_empty()) {
+                    (true, false) => "The chart is missing",
+                    (false, true) => "The site list is missing",
+                    _ => "A chart and a site list are needed",
+                };
+                return (self.say(text), look::ORANGE);
             }
             Section::Files => {
                 let others = [&form.terrain, &form.airspace].into_iter().filter(|name| !name.is_empty()).count();
@@ -239,12 +264,14 @@ impl App {
 
     pub(super) fn files(&mut self, ui: &mut Ui) {
         ui.spacing_mut().interact_size.y = 24.0;
+        self.files_of_an_area(ui);
+        ui.add_space(6.0);
         let form = &self.form;
         let one = |name: &String| if name.is_empty() { Vec::new() } else { vec![name.clone()] };
         let mut removed = None;
         for (role, kind, names, action) in [
             (Role::Chart, "Chart", one(&form.chart), "Choose the chart (PDF)…"),
-            (Role::Sites, "Sites", form.site_files.clone(), "Add site files (CUP or CUPX)…"),
+            (Role::Sites, "Site list", form.site_files.clone(), "Add site files (CUP or CUPX)…"),
             (Role::Terrain, "Terrain", one(&form.terrain), "Add the terrain (XCSoar map, XCM)…"),
             (Role::Airspace, "Airspace", one(&form.airspace), "Add the airspace (OpenAir, TXT)…"),
         ] {
@@ -266,6 +293,10 @@ impl App {
                 } else if self.file_row(ui, name) {
                     removed = Some((role, name.clone()));
                 }
+                if let Some((text, is_old)) = self.age(role, name) {
+                    let colour = if is_old { look::ORANGE } else { look::SOFT };
+                    ui.label(RichText::new(text).small().color(colour));
+                }
             }
             if names.is_empty() {
                 let is_needed = matches!(role, Role::Chart | Role::Sites);
@@ -280,12 +311,30 @@ impl App {
             _ => {}
         }
         self.hint(ui, "You can also drop files on this window.");
-        self.files_of_an_area(ui);
+    }
+
+    /// From when a file is, and whether there may be a newer one.
+    fn age(&self, role: Role, name: &str) -> Option<(String, bool)> {
+        /// The SIA prints its charts about twice a year.
+        const EDITION_DAYS: i32 = 183;
+        let today = jiff::ZonedDateTime::now().date();
+        let sheet = self.shot.outcome.sheet.as_ref().filter(|_| role == Role::Chart);
+        let (date, text, old, is_old) = if let Some(date) = sheet.and_then(|sheet| sheet.valid_from) {
+            let is_old = date.until(today).is_ok_and(|age| age.get_days() > EDITION_DAYS);
+            let old = "In force since {date:%d/%m/%Y}: look for a newer edition";
+            (date, "In force since {date:%d/%m/%Y}", old, is_old)
+        } else {
+            let date = self.library.added_on(name)?;
+            // Airspace changes on the same days as the VAC charts.
+            let is_old = role == Role::Airspace && date < Cycle::on(today).from;
+            let old = "Added on {date:%d/%m/%Y}: airspace may have changed, download it again";
+            (date, "Added on {date:%d/%m/%Y}", old, is_old)
+        };
+        Some((self.say_with(if is_old { old } else { text }, "date", date), is_old))
     }
 
     /// Everything but the chart, in a few clicks.
     fn files_of_an_area(&mut self, ui: &mut Ui) {
-        ui.add_space(4.0);
         let credit =
             "The sites, terrain and airspace, from XCSoar, planeur.net and openAIP (CC BY-NC 4.0). Not the chart.";
         if let Some(progress) = self.downloading.clone() {
@@ -322,7 +371,9 @@ impl App {
                 .enumerate()
                 .map(|(number, area)| (words::area(&area.name, self.form.language), number))
                 .collect();
-            names.sort_by_key(|(name, _)| plain(name));
+            let is_french = self.form.language == Language::French;
+            names
+                .sort_by_key(|&(name, number)| (is_french.then(|| words::rank(&self.areas[number].name)), plain(name)));
             let shown: Vec<&str> = names.iter().map(|(name, _)| *name).collect();
             let chooser = Chooser {
                 name: &self.say("Files of an area"),
@@ -372,16 +423,17 @@ impl App {
     // Map
 
     fn sheet(&mut self, ui: &mut Ui, map: &mut MapForm) {
-        let names: Vec<&str> = self.shot.outcome.sites.iter().map(|site| site.name.as_str()).collect();
+        let centres = self.centres();
+        let names: Vec<&str> = centres.iter().map(|site| site.name.as_str()).collect();
         let centre = self.shot.outcome.drawing.as_ref().map_or("", |drawing| drawing.centre.name.as_str());
         let chooser = Chooser {
             name: &self.say("Centre on a site"),
             chosen: centre,
             search: &self.say("Type to search"),
-            nothing: &self.say("Nothing found"),
+            nothing: &self.say("No such site on this chart"),
         };
-        let chosen = chooser.show(ui, &names).and_then(|chosen| self.shot.outcome.sites.get(chosen));
-        if let Some(site) = chosen {
+        let chosen = chooser.show(ui, &names).and_then(|chosen| centres.get(chosen)).map(|site| (*site).clone());
+        if let Some(site) = &chosen {
             (map.centre_site, map.centre_point) = (key(site), None);
             if let Some(of) = self.booklet_map_mut() {
                 (of.north_km, of.east_km) = (Some(0.0), Some(0.0));

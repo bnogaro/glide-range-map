@@ -5,7 +5,7 @@ use rayon::prelude::*;
 
 use super::key::Key;
 use super::labels::{Corners, Label, LabelPlacer, MARK_RADIUS, Row};
-use super::layout::{Layout, PageSettings, side_for};
+use super::layout::{Layout, PageSettings, check_place, side_for};
 use super::legend::{Contents, Legend, draw_back, title};
 use super::lines::{Stretch, draw_marked_points, marked_points, shared_stretches};
 use super::rings::{CIRCLE_POINTS, Ring, Style, altitudes, draw_circle_labels, rings_of};
@@ -90,7 +90,9 @@ pub struct Drawn {
 }
 
 pub fn render_map(request: &MapRequest<'_>) -> Result<Map, Error> {
-    let request = &MapRequest { sheet: side_for(request.sheet, [request.page].into_iter()), ..*request };
+    let side = side_for(request.sheet, [request.page].into_iter());
+    check_place(request.sheet, side, request.page)?;
+    let request = &MapRequest { sheet: side, ..*request };
     let Drawn { chart, title, under, drawing, font, layout, warnings } = Plan::new(request)?.draw(&[])?;
     let back =
         request.page.paper.explains_on_back().then(|| back_of(std::slice::from_ref(request), &Contents::default()));
@@ -192,10 +194,6 @@ impl<'a> Plan<'a> {
         let MapRequest { chart, sheet, settings, page, .. } = self.request;
         let (scene, layout) = (&self.scene, &self.scene.layout);
         let mut warnings = Vec::new();
-        let (east, north) = sheet.projection.forward(page.centre.lon, page.centre.lat);
-        if !sheet.holds(east, north) {
-            warnings.push(Message::plain("the centre is outside the chart: the map shows the part nearest to it"));
-        }
         let about = |template, site: &LandingSite| Message::new(template, vec![("site", site.name.as_str().into())]);
         for site in self.hidden() {
             warnings.push(about("{site}: under the text box, so it is not on the map", site));
@@ -597,4 +595,46 @@ fn draw_arrow(
     );
     placer.take_disc(place, ARROW);
     draw_site_name(canvas, placer, place, &rows_at(place), chart)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::layout::tests::{page, sheet};
+    use super::*;
+    use crate::glide::Unit;
+    use crate::sites::SiteKind;
+
+    #[test]
+    fn a_site_under_the_legend_of_the_chart_is_not_named() {
+        let site = LandingSite {
+            name: "Montagne Noire".to_owned(),
+            code: String::new(),
+            lat: 43.40638,
+            lon: 1.98917,
+            elevation_m: Some(447.0),
+            kind: SiteKind::GlidingAirfield,
+            description: String::new(),
+            source: String::new(),
+        };
+        let settings = GlideSettings::new(&[10.0], &[10.0], 300.0, Unit::Metres).unwrap();
+        let (page, sites) = (page(), [site]);
+        let (x, y) = {
+            let (east, north) = sheet().projection.forward(sites[0].lon, sites[0].lat);
+            sheet().to_page(east, north)
+        };
+        let covered = ChartSheet { panels: vec![[x - 20.0, y - 20.0, x + 20.0, y + 20.0]], ..sheet() };
+        for (sheet, is_named) in [(&sheet(), true), (&covered, false)] {
+            let request = MapRequest {
+                chart: "unread.pdf".as_ref(),
+                sheet,
+                sites: &sites,
+                settings: &settings,
+                page: &page,
+                explained_on: None,
+                number: None,
+            };
+            let plan = Plan::new(&request).unwrap();
+            assert_eq!((plan.sites().len(), plan.under_panels().len()), if is_named { (1, 0) } else { (0, 1) });
+        }
+    }
 }

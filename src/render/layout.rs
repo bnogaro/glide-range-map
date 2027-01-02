@@ -228,6 +228,29 @@ pub fn side_for<'a, 'p>(sheet: &'a ChartSheet, pages: impl Iterator<Item = &'p P
     sheet.side_for(&places)
 }
 
+/// An error when a map is not around its centre: it would show another place than the one in its title.
+///
+/// The chart comes with the side that is used.
+pub fn check_place(sheet: &ChartSheet, side: &ChartSheet, page: &PageSettings) -> Result<(), Error> {
+    let Centre { lon, lat, name } = &page.centre;
+    let site = || vec![("site", name.as_str().into())];
+    if !sheet.shows(*lon, *lat) {
+        return Err(if name.is_empty() {
+            Error::plain("the centre is not on the chart: choose another one")
+        } else {
+            Error::new("{site} is not on the chart: choose another centre", site())
+        });
+    }
+    let (east, north) = wanted(page, &sheet.projection);
+    if sheet.has(east, north) && !side.holds(east, north) {
+        return Err(Error::new(
+            "{site} is on the other side of the chart: all the maps of a booklet must be on the same one",
+            site(),
+        ));
+    }
+    Ok(())
+}
+
 /// Where things go on the page. All page positions are in points from the bottom left.
 #[derive(Clone, Debug)]
 pub struct Layout {
@@ -604,6 +627,41 @@ pub mod tests {
             lettering: Lettering::default(),
             ground: None,
         }
+    }
+
+    #[test]
+    fn nothing_is_drawn_under_the_legend_of_the_chart() {
+        let plain = layout(&page(), &sheet());
+        let middle = (plain.left + plain.width / 2.0, plain.bottom + plain.height / 2.0);
+        let (east, north) = plain.to_projected(middle.0, middle.1);
+        let (x, y) = sheet().to_page(east, north);
+        let covered = ChartSheet { panels: vec![[x - 50.0, y - 20.0, x + 50.0, y + 20.0]], ..sheet() };
+        let layout = layout(&page(), &covered);
+        assert!(plain.contains(middle) && plain.sees(middle));
+        assert!(!layout.contains(middle) && !layout.sees(middle) && layout.draws(middle));
+        assert!(!layout.contains_disc((middle.0 + 55.0, middle.1), 10.0));
+        assert!(layout.contains_disc((middle.0 + 65.0, middle.1), 10.0));
+        let panel = layout.panels().next().unwrap();
+        assert!((panel.width - 100.0).abs() < 0.1 && (panel.height - 40.0).abs() < 0.1, "{panel:?}");
+    }
+
+    #[test]
+    fn a_map_is_around_a_centre_that_its_side_of_the_chart_shows() {
+        let south = ChartSheet { north: sheet().north - 150_000.0, ..sheet() };
+        let both = ChartSheet { back: Some(std::sync::Arc::new(south)), ..sheet() };
+        let at = |name: &str, lat: f64| PageSettings {
+            centre: Centre { name: name.to_owned(), lat, lon: 1.98917 },
+            ..page()
+        };
+        let (here, there) = (at("Here", 44.0), at("There", 41.8));
+        for pages in [vec![&here], vec![&there]] {
+            let side = side_for(&both, pages.iter().copied());
+            assert!(check_place(&both, side, pages[0]).is_ok());
+        }
+        let said = |error: Result<(), Error>| error.unwrap_err().to_string();
+        assert!(said(check_place(&both, &both, &there)).starts_with("There is on the other side of the chart"));
+        assert_eq!(said(check_place(&both, &both, &at("Far", 49.8))), "Far is not on the chart: choose another centre");
+        assert!(said(check_place(&both, &both, &at("", 49.8))).starts_with("the centre is not on the chart"));
     }
 
     #[test]

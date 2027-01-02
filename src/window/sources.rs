@@ -16,7 +16,8 @@ const OPENAIP: (&str, &str) = ("openAIP: every country", "https://www.openaip.ne
 
 const CHART: Source = Source {
     question: "Where to find a chart",
-    tip: "The 1:250 000 charts are free in the shop of the SIA, as PDF files. An account, also free, is needed.",
+    tip: "The 1:250 000 charts are free in the shop of the SIA, as PDF files. It needs an account, also free, and an order \
+          of 0 €. The 2nd edition of 2026 is recognised by itself.",
     pages: &[(
         "SIA shop: 1:250 000 charts",
         "https://www.sia.aviation-civile.gouv.fr/produits-numeriques-en-libre-disposition/cartes-sia-1-250-000.html",

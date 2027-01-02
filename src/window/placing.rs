@@ -284,7 +284,7 @@ impl App {
                     Ok((lon, lat)) => {
                         target = Some(Target { name: format!("{} {}", placing.latitude, placing.longitude), lon, lat });
                     }
-                    Err(error) => self.notice = Some((error.message(), true)),
+                    Err(error) => self.notify(error.message(), true),
                 }
             }
         });
@@ -310,7 +310,7 @@ impl App {
                 placing.zoom_in(x, y).into_iter().for_each(|work| self.start(ctx, work));
             } else {
                 let name = vec![("name", target.name.as_str().into())];
-                self.notice = Some((Message::new("{name} should be outside this chart", name), true));
+                self.notify(Message::new("{name} should be outside this chart", name), true);
             }
         }
         placing.target = Some(target);
@@ -341,7 +341,7 @@ impl App {
         if placing.target.is_some() {
             placing.zoom_in(x / per_point, y / per_point).into_iter().for_each(|work| self.start(ui.ctx(), work));
         } else {
-            self.notice = Some((Message::plain("Choose a site first"), true));
+            self.notify(Message::plain("Choose a site first"), true);
         }
     }
 

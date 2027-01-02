@@ -441,7 +441,8 @@ pub fn bind(chart: &ChartForm, binding: &Binding<'_>) -> Option<Vec<u8>> {
     let references = |numbers: &mut dyn Iterator<Item = usize>| {
         numbers.map(|number| format!("{number} 0 R")).collect::<Vec<_>>().join(" ")
     };
-    add(format!("<</Type /Catalog /Pages {pages} 0 R>>").as_bytes());
+    // A reader that follows this prints at 100% unless it is told otherwise.
+    add(format!("<</Type /Catalog /Pages {pages} 0 R /ViewerPreferences <</PrintScaling /None>>>>").as_bytes());
     let count = binding.leaves.len();
     let kids = references(&mut (leaf_1..leaf_1 + count));
     add(format!("<</Type /Pages /Count {count} /Kids [{kids}]>>").as_bytes());

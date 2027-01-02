@@ -126,6 +126,11 @@ impl ChartSheet {
     /// Whether the chart shows a place, on either side.
     pub fn shows(&self, lon: f64, lat: f64) -> bool {
         let (east, north) = self.projection.forward(lon, lat);
+        self.has(east, north)
+    }
+
+    /// The same, in projected metres.
+    pub fn has(&self, east: f64, north: f64) -> bool {
         self.holds(east, north) || self.back.as_ref().is_some_and(|back| back.holds(east, north))
     }
 }

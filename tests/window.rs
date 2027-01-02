@@ -16,9 +16,10 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use glide_range_map::booklet::{MicrolightCards, Vac};
 use glide_range_map::form::{BookletForm, BookletMap, Form, MapForm};
 use glide_range_map::geo::Projection;
-use glide_range_map::internet::{Failure, Internet};
+use glide_range_map::internet::{Failure, Internet, Progress, copy};
 use glide_range_map::library::Library;
-use glide_range_map::render::{LetterWidth, Sheet};
+use glide_range_map::messages::Error;
+use glide_range_map::render::{LetterWidth, Paper, Sheet};
 use glide_range_map::texts::Language;
 use glide_range_map::vac::Cycle;
 use glide_range_map::window::App;
@@ -65,6 +66,15 @@ impl Dialogs for Answers {
     }
 }
 
+/// Fails once in this way.
+struct Failing(Mutex<Option<Failure>>);
+
+impl Internet for Failing {
+    fn open(&self, _: &str) -> Result<(Box<dyn Read>, Option<u64>), Failure> {
+        Err(self.0.lock().unwrap().take().unwrap())
+    }
+}
+
 #[derive(Debug)]
 struct Dropped(PathBuf);
 
@@ -93,7 +103,12 @@ fn centred() -> Form {
         language: Language::English,
         chart: "blank.pdf".to_owned(),
         site_files: vec!["made-up.cup".to_owned()],
-        map: MapForm { centre_site: "Montagne Noire (43.4064, 1.9892)".to_owned(), ..MapForm::default() },
+        paper: Paper::A3,
+        map: MapForm {
+            centre_site: "Montagne Noire (43.4064, 1.9892)".to_owned(),
+            overlap: true,
+            ..MapForm::default()
+        },
         ..Form::default()
     }
 }
@@ -245,8 +260,13 @@ impl Window {
 fn an_empty_window_says_what_to_add() {
     let mut window = Window::new(&Form { language: Language::English, ..Form::default() });
     window.wait_for_map();
-    assert!(window.has("Add a chart and a site file to see the map."));
+    assert!(window.has("Add a chart and a site list to see the map."));
     assert!(!window.harness.state().is_ready());
+    window.drop_files(&[made_up("made-up.cup")]);
+    window.wait_for_text("Only the chart is missing");
+    assert_eq!(window.summary("Files"), "The chart is missing");
+    let mut window = Window::new(&Form { site_files: Vec::new(), ..centred() });
+    window.wait_for_text("Only the site list is missing");
 }
 
 #[test]
@@ -279,6 +299,72 @@ fn a_click_on_the_map_centres_it_there() {
         (window.form().map.centre_site.as_str(), window.form().map.centre_point),
         ("Vallée Est (43.3050, 2.2967)", None)
     );
+}
+
+#[test]
+fn a_click_on_the_map_can_be_taken_back() {
+    let mut window = Window::new(&centred());
+    window.wait_for_map();
+    let view = window.view();
+    window.click_at(view.min + view.size() * egui::vec2(0.75, 0.25));
+    assert!(window.form().map.centre_point.is_some() && window.has("The middle of the map is now where you clicked."));
+    window.click("Undo");
+    assert_eq!(window.form().map, centred().map);
+    assert!(!window.has("where you clicked"));
+
+    // The same for a map of a booklet, which moves by kilometres.
+    let mut window = Window::new(&in_a_booklet());
+    window.wait_for_map();
+    let view = window.view();
+    window.click_at(view.min + view.size() * egui::vec2(0.75, 0.4));
+    assert_ne!(window.form().booklet.maps[0].east_km, Some(0.0));
+    window.click("Undo");
+    assert_eq!(window.form().booklet.maps, in_a_booklet().booklet.maps);
+}
+
+#[test]
+fn someone_new_is_asked_for_their_airfield() {
+    let new = Form { map: MapForm::default(), ..Form::default() };
+    assert_eq!((new.paper, new.map.overlap), (Paper::A4, false));
+    let files = centred();
+    let mut window =
+        Window::new(&Form { language: files.language, chart: files.chart, site_files: files.site_files, ..new });
+    window.wait_for_map();
+    // There is a map at once, which says for which airfield it is.
+    assert!(window.harness.state().is_ready() && window.has("For now, it shows Montagne Noire."));
+    let question = "Which airfield is the map for?";
+    // The chart does not show this one, more than 600 km away.
+    window.choose(question, "loin");
+    assert!(window.has("No such site on this chart") && window.form().map.centre_site.is_empty());
+    window.fill("Type to search", "nord");
+    window.harness.key_press(Key::Enter);
+    window.harness.run_steps(3);
+    assert!(window.form().map.centre_site.starts_with("Nord "));
+    window.wait_for_map();
+    assert!(!window.has(question));
+}
+
+#[test]
+fn the_files_say_how_old_they_are() {
+    let mut window =
+        Window::new(&Form { terrain: "made-up.xcm".to_owned(), airspace: "made-up.txt".to_owned(), ..centred() });
+    window.wait_for_map();
+    window.open("Files");
+    let today = jiff::ZonedDateTime::now().date().strftime("%d/%m/%Y").to_string();
+    assert!(window.has(&format!("Added on {today}")) && !window.has("airspace may have changed"));
+    let old = std::time::SystemTime::now() - Duration::from_hours(24 * 40);
+    let file = std::fs::File::options().write(true).open(window.path("data/files/made-up.txt")).unwrap();
+    file.set_modified(old).unwrap();
+    window.harness.run_steps(3);
+    assert!(window.has("airspace may have changed, download it again"));
+    // A file from long ago counts from when it is added.
+    let source = window.path("old.txt");
+    std::fs::copy(made_up("made-up.txt"), &source).unwrap();
+    std::fs::File::options().write(true).open(&source).unwrap().set_modified(old).unwrap();
+    window.drop_files(&[source]);
+    window.wait_for_text("old.txt");
+    window.harness.run_steps(3);
+    assert!(!window.has("airspace may have changed"));
 }
 
 #[test]
@@ -371,7 +457,7 @@ fn the_pdf_is_saved_where_the_user_says() {
 
     *window.answers.save.lock().unwrap() = Some(window.path("no such folder/map.pdf"));
     window.click("Save the PDF…");
-    window.wait_for_text("no such folder");
+    window.wait_for_text("map.pdf: this file or its folder does not exist");
 }
 
 // The booklet
@@ -436,7 +522,7 @@ fn the_start_leads_to_a_map_or_a_booklet() {
     window.click("Back to the start");
     window.click("Simple map");
     assert!(window.harness.state().is_ready() && window.view().width() > window.view().height());
-    assert_eq!(window.summary("Map"), "1:250\u{a0}000, A4 landscape, Montagne Noire");
+    assert_eq!(window.summary("Centre and page"), "1:250\u{a0}000, A4 landscape, Montagne Noire");
     window.click("Back to the start");
     assert!(window.has("Your last booklet: Montagne Noire, maps: 1"));
     let kept = Library::new(window.path("data")).read_last().unwrap();
@@ -451,7 +537,7 @@ fn someone_new_starts_a_booklet_with_the_files() {
     assert!(window.has("For the whole booklet.") && window.has("Add site files (CUP or CUPX)…"));
     assert_eq!(window.summary("Files and pages"), "Files needed");
     window.click("Next");
-    assert!(window.has("Centre on a site") && window.has("Add a chart and a site file to see the map."));
+    assert!(window.has("Centre on a site") && window.has("Add a chart and a site list to see the map."));
     window.click("Back");
     assert!(window.has("For the whole booklet.") && !window.has("Back to the last"));
 }
@@ -465,7 +551,7 @@ fn each_map_begins_as_the_one_before_and_then_has_its_own_settings() {
     window.click("Add another map");
     window.click("1:500\u{a0}000");
     window.click("Two facing pages");
-    window.open("Sites");
+    window.open("Sites on the map");
     window.wait_for_map();
     window.click("Select none");
     window.click("Nord");
@@ -480,11 +566,11 @@ fn each_map_begins_as_the_one_before_and_then_has_its_own_settings() {
     // Back to the first one, which has not changed.
     window.open("Map 1");
     window.wait_for_map();
-    assert_eq!(window.summary("Sites"), "7 of 7 drawn");
+    assert_eq!(window.summary("Sites on the map"), "7 of 7 drawn");
     assert!(window.harness.state().is_ready());
     window.open("Map 2");
     window.wait_for_map();
-    assert_eq!(window.summary("Sites").split(' ').next(), Some("1"));
+    assert_eq!(window.summary("Sites on the map").split(' ').next(), Some("1"));
     // Everything that was drawn is still there.
     window.open("Map 1");
     assert!(window.harness.state().is_ready());
@@ -680,7 +766,7 @@ fn the_charts_of_the_airfields_are_downloaded_once() {
     window.open(EXTRAS);
     window.wait_for_map();
     // No booklet is made without its charts.
-    assert!(window.has("could not be downloaded") && !window.harness.state().is_ready());
+    assert!(window.has("does not have the file") && !window.harness.state().is_ready());
 
     let list = br#"("LFMG")"#.to_vec();
     let chart = pdf((420, 595), &["ATTERRISSAGE A VUE"]);
@@ -799,7 +885,7 @@ fn files_are_added_with_their_buttons() {
     assert_eq!(form.site_files, ["made-up.cup"]);
     assert_eq!((form.terrain.as_str(), form.airspace.as_str()), ("made-up.xcm", "made-up.txt"));
 
-    window.open("Map");
+    window.open("Centre and page");
     window.choose("Centre on a site", "montagne");
     window.wait_for_map();
     assert!(window.harness.state().is_ready(), "{:?}", window.harness.root());
@@ -870,7 +956,7 @@ fn the_files_of_an_area_are_downloaded() {
     let form = window.form();
     assert_eq!(form.site_files, ["made-up.cup"]);
     assert_eq!((form.terrain.as_str(), form.airspace.as_str()), ("made-up.xcm", "airspace-XX-openAIP.txt"));
-    window.open("Map");
+    window.open("Centre and page");
     window.choose("Centre on a site", "montagne");
     window.wait_for_map();
     assert!(window.harness.state().is_ready(), "{:?}", window.harness.root());
@@ -881,14 +967,14 @@ fn a_download_that_fails_or_is_cancelled_changes_nothing() {
     let mut window = Window::new(&centred());
     window.open("Files");
     window.click("Download the files of an area…");
-    window.wait_for_text("https://download.xcsoar.org/repository could not be downloaded: not found");
+    window.wait_for_text("download.xcsoar.org does not have the file repository");
 
     published(&window);
     window.answers.sites.lock().unwrap().remove("https://download.xcsoar.org/map/made-up.xcm");
     window.click("Download the files of an area…");
     window.wait_for_text("Files of an area");
     window.choose("Files of an area", "made");
-    window.wait_for_text("made-up.xcm could not be downloaded");
+    window.wait_for_text("does not have the file made-up.xcm");
     assert_eq!((window.form().terrain.as_str(), window.form().airspace.as_str()), ("", ""));
 
     published(&window);
@@ -933,7 +1019,7 @@ fn a_dropped_file_goes_where_it_belongs_or_changes_nothing() {
 fn a_file_replaced_by_another_of_the_same_name_is_read_again() {
     let mut window = Window::new(&centred());
     window.wait_for_map();
-    window.open("Sites");
+    window.open("Sites on the map");
     assert!(window.has("Plateau"));
     let path = window.path("made-up.cup");
     let sites = std::fs::read_to_string(made_up("made-up.cup")).unwrap();
@@ -976,7 +1062,7 @@ fn each_setting_changes_the_map() {
     assert!(window.has(both_sides));
     window.click("1:125\u{a0}000");
     window.wait_for_map();
-    assert_eq!(window.summary("Map"), "1:125\u{a0}000, A5 landscape, Montagne Noire");
+    assert_eq!(window.summary("Centre and page"), "1:125\u{a0}000, A5 landscape, Montagne Noire");
     window.click("1:500\u{a0}000");
     window.click("Wide");
     window.fill("Size of the letters (points)", "6,5");
@@ -1011,19 +1097,19 @@ fn each_setting_changes_the_map() {
 fn sites_are_switched_one_by_one_or_all_at_once() {
     let mut window = Window::new(&centred());
     window.wait_for_map();
-    window.open("Sites");
-    assert!(window.summary("Sites").starts_with("12 of 12 "), "{:?}", window.harness.root());
+    window.open("Sites on the map");
+    assert!(window.summary("Sites on the map").starts_with("12 of 12 "), "{:?}", window.harness.root());
     window.click("Plateau");
-    assert!(window.summary("Sites").starts_with("11 of 12 "));
+    assert!(window.summary("Sites on the map").starts_with("11 of 12 "));
     window.click("Select none");
-    assert!(window.summary("Sites").starts_with("0 of 12 "));
+    assert!(window.summary("Sites on the map").starts_with("0 of 12 "));
     window.click("Nord");
-    assert!(window.summary("Sites").starts_with("1 of 12 "));
+    assert!(window.summary("Sites on the map").starts_with("1 of 12 "));
     window.click("Select all");
     window.click("Outlanding fields");
-    assert!(window.summary("Sites").starts_with("5 of 12 "));
+    assert!(window.summary("Sites on the map").starts_with("5 of 12 "));
     window.click("Outlanding fields");
-    assert!(window.summary("Sites").starts_with("12 of 12 "));
+    assert!(window.summary("Sites on the map").starts_with("12 of 12 "));
 
     assert!(!window.has("Loin"));
     window.click("Also sites just outside the map");
@@ -1045,7 +1131,7 @@ fn an_unknown_elevation_can_be_typed() {
     assert!(window.has("Sans altitude: "), "{:?}", window.harness.root());
     window.harness.key_press(Key::Escape);
     window.harness.run_steps(3);
-    window.open("Sites");
+    window.open("Sites on the map");
     assert!(window.has("elevation?"));
     window.fill("Elevation of Sans altitude (m)", "210");
     window.wait_for_map();
@@ -1241,7 +1327,15 @@ fn a_mistake_in_the_program_is_said_and_the_window_goes_on() {
     window.wait_for_map();
     window.answers.crash.store(true, Ordering::Relaxed);
     window.click("Save the PDF…");
-    window.wait_for_text("something went wrong with these files");
+    window.wait_for_text("something went wrong in this program");
+    // What it says is there for whoever can help, and written down.
+    window.click("Details");
+    window.harness.get_by_role_and_label(Widget::Link, "Report a problem");
+    let log = std::fs::read_to_string(window.path("data/log.txt")).unwrap();
+    assert!(log.contains("something went wrong in this program") && log.contains("on purpose"), "{log}");
+    assert!(window.has("Every problem is also written in"));
+    window.click("Close the details");
+    assert!(!window.has("Every problem is also written in"));
     window.click("A4");
     window.wait_for_map();
     assert!(window.harness.state().is_ready());
@@ -1260,7 +1354,7 @@ fn one_section_is_open_and_the_others_say_what_is_set() {
     assert!(!is_open(&window, "Paper") && !is_open(&window, "Glide ratios"));
 
     assert_eq!(window.summary("Files"), "4 files");
-    assert_eq!(window.summary("Map"), "1:250\u{a0}000, A3 landscape, Montagne Noire");
+    assert_eq!(window.summary("Centre and page"), "1:250\u{a0}000, A3 landscape, Montagne Noire");
     assert_eq!(window.summary("Circles"), "Margin 300 m, glide ratio 10 / 20");
     assert_eq!(window.summary("Airspace"), "Allowed: E, G, RMZ");
 
@@ -1297,8 +1391,9 @@ fn texts_for_the_user() -> Vec<String> {
     texts
 }
 
-/// Not in the window: the system's own errors, the command line, and the program that is timed.
-const UNSEEN: [&str; 3] = ["{reason}", "{file}: no zone named {zones}", "this is not a request"];
+/// Not in the window: the command line, and the program that is timed.
+const UNSEEN: [&str; 3] =
+    ["no site to put at the centre of the map", "{file}: no zone named {zones}", "this is not a request"];
 
 #[test]
 fn every_text_has_its_french_with_the_same_values() {
@@ -1308,7 +1403,18 @@ fn every_text_has_its_french_with_the_same_values() {
         values.sort();
         values
     };
-    let texts = texts_for_the_user();
+    let mut texts = texts_for_the_user();
+    // Chosen from several, which the search above does not see.
+    for failure in [Failure::NotFound, Failure::Unreachable(String::new()), Failure::Other(String::new())] {
+        let error =
+            copy(&Failing(Mutex::new(Some(failure))), "https://a.example/b", &mut Vec::new(), &Progress::default());
+        texts.push(error.unwrap_err().message().template.to_owned());
+    }
+    for kind in [std::io::ErrorKind::NotFound, std::io::ErrorKind::StorageFull, std::io::ErrorKind::Other] {
+        texts.push(Error::on(Path::new("a.pdf"))(kind.into()).message().template.to_owned());
+    }
+    texts.push("the download of {file} from {site} stopped before its end: try again".to_owned());
+    texts.push("something went wrong in this program: open the details to report it".to_owned());
     assert!(texts.len() > 80, "{}", texts.len());
     let missing: Vec<&String> =
         texts.iter().filter(|text| !UNSEEN.contains(&text.as_str()) && french(text).is_none()).collect();

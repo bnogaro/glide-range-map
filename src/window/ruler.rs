@@ -77,7 +77,7 @@ impl App {
     /// A mistake in this program stopped the drawing: the same again would only fail again.
     pub(super) fn give_up_ruler(&mut self) {
         if let Some(form) = self.ruling.busy.take() {
-            let error = Some(Message::plain("something went wrong with these files: please report it"));
+            let error = Some(Message::plain("something went wrong in this program: open the details to report it"));
             self.ruling = Ruling { form: Some(form), error, ..Ruling::default() };
         }
     }

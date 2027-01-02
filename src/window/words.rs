@@ -31,6 +31,14 @@ pub fn area(name: &str, language: Language) -> &str {
     }
 }
 
+/// Where an area comes in the list of someone who speaks French: France first, then what has a French name.
+pub fn rank(name: &str) -> usize {
+    if name.contains("France") || name.contains("French") {
+        return 0;
+    }
+    if AREAS.iter().any(|(known, _)| *known == name) { 1 } else { 2 }
+}
+
 /// The areas of Europe.
 const AREAS: &[(&str, &str)] = &[
     ("Apennines, Italy", "Apennins, Italie"),
@@ -67,7 +75,7 @@ const FRENCH: &[(&str, &str)] = &[
     ("Glide range map", "Carte de finesse"),
     ("Files", "Fichiers"),
     ("Add site files (CUP or CUPX)…", "Ajouter des fichiers de terrains (CUP ou CUPX)…"),
-    ("Choose the chart (PDF)…", "Choisir la carte (PDF)…"),
+    ("Choose the chart (PDF)…", "Choisir le fond de carte (PDF)…"),
     ("Remove {name}", "Retirer {name}"),
     ("Map", "Carte"),
     ("Centre on a site", "Centrer sur un terrain"),
@@ -135,7 +143,6 @@ const FRENCH: &[(&str, &str)] = &[
     ("Circles of neighbouring sites", "Cercles des terrains voisins"),
     ("Overlap", "Superposés"),
     ("Altitude for the whole area", "Altitude pour toute la zone"),
-    ("Sites", "Terrains"),
     ("Grass airfields", "Aérodromes en herbe"),
     ("Outlanding fields", "Champs vachables"),
     ("Gliding airfields", "Terrains de vol à voile"),
@@ -149,7 +156,7 @@ const FRENCH: &[(&str, &str)] = &[
     ("{site}: under the text box, so it is not on the map", "{site} : sous le cadre de texte, donc absent de la carte"),
     (
         "{site}: under the legend of the chart, so it is not on the map",
-        "{site} : sous la légende de la carte SIA, donc absent de la carte",
+        "{site} : sous la légende du fond de carte, donc absent de la carte",
     ),
     (
         "Print on both sides: the explanations are on the back, page 2.",
@@ -160,42 +167,42 @@ const FRENCH: &[(&str, &str)] = &[
     ("Version {number}", "Version {number}"),
     ("Drawing the map…", "Dessin de la carte…"),
     (
-        "Add a chart and a site file to see the map.",
-        "Ajoutez une carte et un fichier de terrains pour voir le résultat.",
+        "Add a chart and a site list to see the map.",
+        "Ajoutez un fond de carte et une liste de terrains pour voir la carte.",
     ),
-    ("Place the chart", "Placer la carte"),
+    ("Place the chart", "Placer le fond de carte"),
     ("Cancel", "Annuler"),
     (
         "This chart is new here. Show at least {count} places on it, far from each other.",
-        "Cette carte n'est pas encore connue. Montrez-y au moins {count} lieux, éloignés les uns des autres.",
+        "Ce fond de carte n'est pas encore connu. Montrez-y au moins {count} lieux, éloignés les uns des autres.",
     ),
     (
         "Choose a site, click near it on the chart, then click exactly on its symbol.",
-        "Choisissez un terrain, cliquez près de lui sur la carte, puis exactement sur son symbole.",
+        "Choisissez un terrain, cliquez près de lui sur le fond de carte, puis exactement sur son symbole.",
     ),
-    ("Name of the chart, with its edition", "Nom de la carte, avec son édition"),
+    ("Name of the chart, with its edition", "Nom du fond de carte, avec son édition"),
     ("Page {number}", "Page {number}"),
     (
         "Add a site file to choose places by name.",
         "Ajoutez un fichier de terrains pour choisir les lieux par leur nom.",
     ),
-    ("Site to find on the chart", "Terrain à trouver sur la carte"),
+    ("Site to find on the chart", "Terrain à trouver sur le fond de carte"),
     ("or a point of the grid:", "ou un point du quadrillage :"),
     ("Latitude", "Latitude"),
     ("Longitude", "Longitude"),
     ("Use this point", "Utiliser ce point"),
-    ("Now click near {name} on the chart.", "Cliquez maintenant près de {name} sur la carte."),
-    ("{name} should be outside this chart", "{name} devrait être en dehors de cette carte"),
+    ("Now click near {name} on the chart.", "Cliquez maintenant près de {name} sur le fond de carte."),
+    ("{name} should be outside this chart", "{name} devrait être en dehors de ce fond de carte"),
     ("Choose a site first", "Choisissez d'abord un terrain"),
-    ("Reading the chart…", "Lecture de la carte…"),
+    ("Reading the chart…", "Lecture du fond de carte…"),
     ("Click exactly on the middle of the symbol of {name}.", "Cliquez exactement au milieu du symbole de {name}."),
     ("It is not here", "Il n'est pas ici"),
     ("{error} mm off", "écart de {error} mm"),
     (
         "Scale found: 1:{scale}. Compare it with the one printed on the chart.",
-        "Échelle trouvée : 1:{scale}. Comparez-la avec celle imprimée sur la carte.",
+        "Échelle trouvée : 1:{scale}. Comparez-la avec celle imprimée dessus.",
     ),
-    ("Use this chart", "Utiliser cette carte"),
+    ("Use this chart", "Utiliser ce fond de carte"),
     ("points still needed: {count}", "points encore nécessaires : {count}"),
     (
         "a point is more than {limit} mm from where the others put it: check them, or add more",
@@ -203,7 +210,7 @@ const FRENCH: &[(&str, &str)] = &[
     ),
     (
         "the points are too close together: add one near another corner of the chart",
-        "les points sont trop proches les uns des autres : ajoutez-en un vers un autre coin de la carte",
+        "les points sont trop proches les uns des autres : ajoutez-en un vers un autre coin du fond de carte",
     ),
     (
         "{text}: not a position, write for example 43°30' or 43.5",
@@ -221,7 +228,7 @@ const FRENCH: &[(&str, &str)] = &[
     ("every radius must be a number", "chaque rayon doit être un nombre"),
     (
         "{file}: this chart or edition has not been positioned yet (known: {known})",
-        "{file} : cette carte ou cette édition n'est pas encore positionnée (connues : {known})",
+        "{file} : ce fond de carte ou cette édition n'est pas encore positionné (connus : {known})",
     ),
     ("at least one {label} is needed", "il faut au moins une valeur : {label}"),
     ("every {label} must be above zero", "chaque valeur doit être supérieure à zéro : {label}"),
@@ -240,8 +247,8 @@ const FRENCH: &[(&str, &str)] = &[
         "{site} : les altitudes diffèrent de {difference:.0f} m, la plus haute est utilisée",
     ),
     (
-        "the centre is outside the chart: the map shows the part nearest to it",
-        "le centre est en dehors de la carte : la feuille montre la partie la plus proche",
+        "the centre is not on the chart: choose another one",
+        "le centre n'est pas sur le fond de carte : choisissez-en un autre",
     ),
     ("Names and altitudes", "Noms et altitudes"),
     ("Narrow", "Étroits"),
@@ -274,8 +281,8 @@ const FRENCH: &[(&str, &str)] = &[
     ("Nothing found", "Aucun résultat"),
     ("{file}: this kind of file is not used here", "{file} : ce type de fichier n'est pas utilisé ici"),
     (
-        "something went wrong with these files: please report it",
-        "un problème est survenu avec ces fichiers : merci de le signaler",
+        "something went wrong in this program: open the details to report it",
+        "un problème est survenu dans ce programme : ouvrez les détails pour le signaler",
     ),
     ("the map must move by a number of kilometres", "la carte doit être décalée d'un nombre de kilomètres"),
     ("What do you want to make?", "Que voulez-vous faire ?"),
@@ -408,14 +415,8 @@ const FRENCH: &[(&str, &str)] = &[
     ),
     ("Move {name} up", "Monter {name}"),
     ("checklists: {count}", "check-lists : {count}"),
-    (
-        "Print it at 100% on both sides of A6 paper, or as a booklet on A5 paper.",
-        "À imprimer à 100 % recto verso sur A6, ou en livret sur A5.",
-    ),
-    (
-        "Print it at 100% on both sides of A5 paper, or as a booklet on A4 paper.",
-        "À imprimer à 100 % recto verso sur A5, ou en livret sur A4.",
-    ),
+    ("On both sides of A6 paper, or as a booklet on A5 paper.", "Recto verso sur A6, ou en livret sur A5."),
+    ("On both sides of A5 paper, or as a booklet on A4 paper.", "Recto verso sur A5, ou en livret sur A4."),
     ("Page {page} of {total}", "Page {page} sur {total}"),
     ("Pages {first} and {last} of {total}", "Pages {first} et {last} sur {total}"),
     ("Previous pages", "Pages précédentes"),
@@ -434,7 +435,10 @@ const FRENCH: &[(&str, &str)] = &[
         "{site} : aucune page ne dit être la carte d'atterrissage, la première page de sa carte VAC est donc utilisée",
     ),
     ("the picture of the map could not be drawn", "l'image de la carte n'a pas pu être dessinée"),
-    ("no site to put at the centre of the map", "aucun terrain à mettre au centre de la carte"),
+    (
+        "none of the sites is on the chart: add a site file of its area",
+        "aucun terrain n'est sur le fond de carte : ajoutez une liste de terrains de sa région",
+    ),
     ("a map shows at most {count} glide ratios", "une carte montre au plus {count} finesses"),
     (
         "the lines cannot be for glide ratio {ratio:g}: the circles do not have it",
@@ -447,7 +451,7 @@ const FRENCH: &[(&str, &str)] = &[
     ("Language", "Langue"),
     ("Altitudes on the map", "Altitudes sur la carte"),
     ("Settings", "Réglages"),
-    ("A chart and a site file are needed", "Il faut une carte et des terrains"),
+    ("A chart and a site list are needed", "Il faut un fond de carte et des terrains"),
     ("{count} files", "{count} fichiers"),
     ("A margin and a glide ratio are needed", "Il faut une marge et une finesse"),
     ("Margin {margin} m, glide ratio {ratios}", "Marge {margin} m, finesse {ratios}"),
@@ -457,15 +461,17 @@ const FRENCH: &[(&str, &str)] = &[
     ("D areas", "zones D"),
     ("parachuting", "parachutage"),
     ("glider sectors", "secteurs planeur"),
-    ("Chart", "Carte"),
+    ("Chart", "Fond de carte"),
     ("Terrain", "Relief"),
     ("Add…", "Ajouter…"),
     ("Replace…", "Changer…"),
     ("Where to find it?", "Où trouver ?"),
-    ("Where to find a chart", "Où trouver une carte"),
+    ("Where to find a chart", "Où trouver un fond de carte"),
     (
-        "The 1:250 000 charts are free in the shop of the SIA, as PDF files. An account, also free, is needed.",
-        "Les cartes au 1:250 000 sont gratuites dans la boutique du SIA, en PDF. Il faut un compte, gratuit aussi.",
+        "The 1:250 000 charts are free in the shop of the SIA, as PDF files. It needs an account, also free, and an order \
+          of 0 €. The 2nd edition of 2026 is recognised by itself.",
+        "Les cartes au 1:250 000 sont gratuites dans la boutique du SIA, en PDF. Il faut un compte, gratuit aussi, et \
+         passer une commande à 0 €. La 2e édition de 2026 est reconnue toute seule.",
     ),
     ("SIA shop: 1:250 000 charts", "Boutique du SIA : cartes au 1:250 000"),
     ("Where to find site files", "Où trouver des fichiers de terrains"),
@@ -508,14 +514,17 @@ const FRENCH: &[(&str, &str)] = &[
     ("Files added: {area}", "Fichiers ajoutés : {area}"),
     (
         "The sites, terrain and airspace, from XCSoar, planeur.net and openAIP (CC BY-NC 4.0). Not the chart.",
-        "Les terrains, le relief et les espaces aériens, de XCSoar, planeur.net et openAIP (CC BY-NC 4.0). Pas la \
-         carte.",
+        "Les terrains, le relief et les espaces aériens, de XCSoar, planeur.net et openAIP (CC BY-NC 4.0). Pas le \
+         fond de carte.",
     ),
     (
         "the list of areas cannot be read, add the files one by one",
         "la liste des régions n'est pas lisible, ajoutez les fichiers un par un",
     ),
-    ("{address} could not be downloaded: {reason}", "{address} n'a pas pu être téléchargé : {reason}"),
+    (
+        "{site} does not answer: check your internet connection, then try again",
+        "{site} ne répond pas : vérifiez votre connexion à internet, puis réessayez",
+    ),
     ("Needed", "Nécessaire"),
     ("Optional", "Facultatif"),
     ("Paper", "Papier"),
@@ -572,4 +581,82 @@ const FRENCH: &[(&str, &str)] = &[
         "Not with an airspace file: a part of the area could be in a blocked zone.",
         "Pas avec un fichier d'espaces aériens : une partie de la zone pourrait être non autorisée.",
     ),
+    ("Centre and page", "Centre et page"),
+    ("Sites on the map", "Terrains de la carte"),
+    ("Site list", "Liste des terrains"),
+    (
+        "{site} is not on the chart: choose another centre",
+        "{site} n'est pas sur le fond de carte : choisissez un autre centre",
+    ),
+    (
+        "{site} is on the other side of the chart: all the maps of a booklet must be on the same one",
+        "{site} est sur l'autre face du fond de carte : toutes les cartes d'un livret doivent être sur la même",
+    ),
+    (
+        "the download of {file} from {site} stopped before its end: try again",
+        "le téléchargement de {file} depuis {site} s'est arrêté avant la fin : réessayez",
+    ),
+    ("{site} does not have the file {file}", "{site} n'a pas le fichier {file}"),
+    (
+        "{site} could not send the file {file}: try again later",
+        "{site} n'a pas pu envoyer le fichier {file} : réessayez plus tard",
+    ),
+    ("{file}: this file or its folder does not exist", "{file} : ce fichier ou son dossier n'existe pas"),
+    ("{file}: there is no room left on the disk", "{file} : il n'y a plus de place sur le disque"),
+    (
+        "{file}: it cannot be opened or written. Close it if another program has it open, then try again",
+        "{file} : impossible à ouvrir ou à écrire. Fermez-le s'il est ouvert dans un autre programme, puis réessayez",
+    ),
+    ("Details", "Détails"),
+    ("Details of the problem", "Détails du problème"),
+    ("Close the details", "Fermer les détails"),
+    (
+        "If it happens again, send this text with what you were doing.",
+        "Si cela se reproduit, envoyez ce texte en disant ce que vous faisiez.",
+    ),
+    ("Every problem is also written in {file}", "Chaque problème est aussi noté dans {file}"),
+    ("Copy the text", "Copier le texte"),
+    ("Report a problem", "Signaler un problème"),
+    ("Help", "Aide"),
+    ("User guide", "Mode d'emploi"),
+    (
+        "Only the chart is missing: add it under Files, on the left.",
+        "Il ne manque que le fond de carte : ajoutez-le dans Fichiers, à gauche.",
+    ),
+    (
+        "Only the site list is missing: add it under Files, on the left.",
+        "Il ne manque que la liste des terrains : ajoutez-la dans Fichiers, à gauche.",
+    ),
+    ("The chart is missing", "Il manque le fond de carte"),
+    ("The site list is missing", "Il manque la liste des terrains"),
+    ("For now, it shows {site}.", "Pour l'instant, elle montre {site}."),
+    ("Which airfield is the map for?", "Pour quel terrain est la carte ?"),
+    ("Choose your airfield…", "Choisissez votre terrain…"),
+    ("No such site on this chart", "Aucun terrain de ce nom sur ce fond de carte"),
+    ("The middle of the map is now where you clicked.", "Le milieu de la carte est maintenant là où vous avez cliqué."),
+    (
+        "Then measure the scale bar with a ruler: its length is printed beside it.",
+        "Mesurez ensuite la barre d'échelle avec une règle : sa longueur est écrite à côté.",
+    ),
+    ("In force since {date:%d/%m/%Y}", "En vigueur depuis le {date:%d/%m/%Y}"),
+    (
+        "In force since {date:%d/%m/%Y}: look for a newer edition",
+        "En vigueur depuis le {date:%d/%m/%Y} : cherchez une édition plus récente",
+    ),
+    ("Added on {date:%d/%m/%Y}", "Ajouté le {date:%d/%m/%Y}"),
+    (
+        "Added on {date:%d/%m/%Y}: airspace may have changed, download it again",
+        "Ajouté le {date:%d/%m/%Y} : les espaces aériens ont pu changer, téléchargez-les à nouveau",
+    ),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_areas_of_france_come_first() {
+        let ranks = ["French Alps", "Corsica, France", "Germany", "Adelaide, Australia"].map(rank);
+        assert_eq!(ranks, [0, 0, 1, 2]);
+    }
+}

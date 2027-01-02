@@ -316,9 +316,9 @@ fn a_missing_chart_is_told() {
     assert!(said.notes.contains("Montagne Noire: no page says that it is a landing chart"), "{}", said.notes);
 
     for (files, reason) in [
-        (vec![], "AeroArraysVac.js could not be downloaded: not found"),
+        (vec![], "does not have the file AeroArraysVac.js"),
         (vec![(LIST.0, b"var nothing;".to_vec())], "the SIA's list of VAC charts cannot be read"),
-        (vec![list.clone()], "AD-2.LFMG.pdf could not be downloaded: not found"),
+        (vec![list.clone()], "does not have the file AD-2.LFMG.pdf"),
         (vec![list, ("AD-2.LFMG.pdf", b"<html>".to_vec())], "AD-2.LFMG.pdf: not a PDF file"),
     ] {
         let (said, code, document) = booklet(&["--booklet", "2"], &sia(&files));

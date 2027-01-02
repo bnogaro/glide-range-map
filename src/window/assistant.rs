@@ -31,7 +31,11 @@ impl App {
         CentralPanel::default().frame(Frame::new().fill(look::DESK).inner_margin(Margin::symmetric(12, 10))).show(
             ui,
             |ui| {
-                ui.with_layout(Layout::right_to_left(Align::Min), |ui| self.menu_button(ui));
+                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                    self.menu_button(ui);
+                    ui.add_space(8.0);
+                    self.guide_link(ui);
+                });
                 self.notices(ui);
                 ui.add_space(((ui.available_height() - CARD.y - 170.0) / 2.0).max(8.0));
                 ui.vertical_centered(|ui| {
@@ -148,7 +152,7 @@ impl App {
         self.forget_booklet();
         let step = self.first_step();
         self.go(ctx, Place::Booklet(step));
-        self.notice = Some((Message::plain("The last booklet was replaced by a new one."), false));
+        self.notify(Message::plain("The last booklet was replaced by a new one."), false);
         self.undo = Some(Undo::Booklet(Box::new(before)));
     }
 
@@ -165,7 +169,7 @@ impl App {
         let map = self.form.booklet.maps.remove(number);
         self.renumber(|n| if n == number { None } else { Some(if n > number { n - 1 } else { n }) });
         self.go(ctx, Place::Booklet(Step::Map(number.saturating_sub(1))));
-        self.notice = Some((Message::new("Map {number} was removed.", vec![("number", (number + 1).into())]), false));
+        self.notify(Message::new("Map {number} was removed.", vec![("number", (number + 1).into())]), false);
         self.undo = Some(Undo::Map(number, Box::new(map)));
     }
 
@@ -184,6 +188,17 @@ impl App {
                 self.form.booklet.maps.insert(number, *map);
                 self.renumber(|n| Some(if n >= number { n + 1 } else { n }));
                 Step::Map(number)
+            }
+            Undo::Centre(number, before) => {
+                let map = if let Some(number) = number {
+                    let Some(of) = self.form.booklet.maps.get_mut(number) else { return };
+                    (of.north_km, of.east_km) = (before.north_km, before.east_km);
+                    &mut of.map
+                } else {
+                    &mut self.form.map
+                };
+                (map.centre_site, map.centre_point) = (before.site, before.point);
+                return;
             }
         };
         self.go(ctx, Place::Booklet(step));
@@ -341,6 +356,9 @@ impl App {
 
     fn how_to_print(&self, ui: &mut Ui) {
         let booklet = &self.form.booklet;
+        if !booklet.to_the_edge {
+            self.print_at_full_size(ui);
+        }
         if booklet.to_the_edge {
             let (width, height) = uncut_mm(booklet.page);
             let values = vec![("width", width.into()), ("height", height.into())];
@@ -348,9 +366,9 @@ impl App {
             let text = self.tell(&Message::new(text, values));
             ui.label(RichText::new(text).small().color(look::SOFT));
         } else if booklet.page == Paper::A6 {
-            self.hint(ui, "Print it at 100% on both sides of A6 paper, or as a booklet on A5 paper.");
+            self.hint(ui, "On both sides of A6 paper, or as a booklet on A5 paper.");
         } else {
-            self.hint(ui, "Print it at 100% on both sides of A5 paper, or as a booklet on A4 paper.");
+            self.hint(ui, "On both sides of A5 paper, or as a booklet on A4 paper.");
         }
     }
 
