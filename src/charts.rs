@@ -241,10 +241,12 @@ pub fn identify_chart(path: &Path, digest: &str) -> Result<ChartSheet, Error> {
 mod tests {
     use super::*;
 
+    /// Latitude, longitude, and the middle of the symbol in points from the top left corner of the map.
+    type Symbol = (f64, f64, f64, f64);
+
     #[test]
     fn printed_airfields_are_where_the_chart_shows_them() {
-        // Latitude, longitude, and the middle of the symbol in points from the top left corner of the map.
-        let printed: [(&str, &[(f64, f64, f64, f64)]); 9] = [
+        let printed: [(&str, &[Symbol]); 9] = [
             (
                 TOULOUSE,
                 &[

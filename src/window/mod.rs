@@ -983,13 +983,15 @@ impl App {
                     ui.set_width(width);
                     ui.add(egui::Label::new(text).wrap());
                 });
-                if cross(ui, &close) {
-                    (self.notice, self.undo) = (None, None);
-                }
-                if self.undo.is_some() && link(ui, &undo, &undo) {
-                    self.take_back(ui.ctx());
-                }
-                self.details_link(ui, message);
+                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                    if cross(ui, &close) {
+                        (self.notice, self.undo) = (None, None);
+                    }
+                    if self.undo.is_some() && link(ui, &undo, &undo) {
+                        self.take_back(ui.ctx());
+                    }
+                    self.details_link(ui, message);
+                });
             });
         });
     }
@@ -1134,8 +1136,13 @@ impl App {
             nothing: &self.say("No such site on this chart"),
         };
         let chosen = card(ui, |ui| {
-            ui.set_max_width(460.0);
-            let chosen = chooser.show(ui, &names);
+            let width = ui.available_width().min(460.0);
+            let chosen = ui
+                .allocate_ui(vec2(width, 0.0), |ui| {
+                    ui.set_width(width);
+                    chooser.show(ui, &names)
+                })
+                .inner;
             ui.label(RichText::new(now).color(look::SOFT));
             chosen
         });

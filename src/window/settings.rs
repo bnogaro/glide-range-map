@@ -5,8 +5,8 @@
 use std::sync::atomic::Ordering;
 
 use eframe::egui::{
-    Align, Button, Color32, Frame, Layout, Margin, Panel, Popup, PopupCloseBehavior, RichText, ScrollArea, Spinner,
-    TextEdit, Ui, vec2,
+    Align, Color32, Frame, Layout, Margin, Panel, Popup, PopupCloseBehavior, RichText, ScrollArea, Spinner, TextEdit,
+    Ui, vec2,
 };
 
 use super::files::Role;
@@ -360,7 +360,12 @@ impl App {
             ui.ctx().request_repaint_after_secs(0.2);
         } else if self.areas.is_empty() {
             let name = self.say("Download the files of an area…");
-            if ui.add_sized([ui.available_width(), 34.0], Button::new(name)).clicked() {
+            // The quickest way to begin, so it stands out until there are files.
+            let is_new = self.form.site_files.is_empty();
+            let (words, fill) = if is_new { (Color32::WHITE, look::ACCENT) } else { (look::INK, Color32::WHITE) };
+            let edge = if is_new { look::ACCENT } else { look::LINE };
+            let size = vec2(ui.available_width(), 36.0);
+            if icon_button(ui, Icon::Save, &name, (words, fill, edge), size).clicked() {
                 self.list_areas(ui.ctx());
             }
             ui.label(RichText::new(self.say(credit)).small().color(look::SOFT));

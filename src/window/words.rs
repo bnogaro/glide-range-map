@@ -505,7 +505,7 @@ const FRENCH: &[(&str, &str)] = &[
         "{file} : cette version du fichier d'openAIP cache la nature de certaines zones, prenez celle en _asp_v2.txt",
     ),
     ("planeur.net: airspace", "planeur.net : espaces aériens"),
-    ("Download the files of an area…", "Télécharger les fichiers d'une région…"),
+    ("Download the files of an area…", "Télécharger pour une région…"),
     ("Files of an area", "Fichiers d'une région"),
     ("Choose an area…", "Choisir une région…"),
     ("Reading the list of areas…", "Lecture de la liste des régions…"),

@@ -31,7 +31,8 @@ impl App {
         CentralPanel::default().frame(Frame::new().fill(look::DESK).inner_margin(Margin::symmetric(12, 10))).show(
             ui,
             |ui| {
-                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                let top = vec2(ui.available_width(), 34.0);
+                ui.allocate_ui_with_layout(top, Layout::right_to_left(Align::Center), |ui| {
                     self.menu_button(ui);
                     ui.add_space(8.0);
                     self.guide_link(ui);
