@@ -20,7 +20,7 @@
 ["Marge de 300 m au-dessus du terrain. Cercles à 5, 10, 15, 20 km. Entre deux cercles, lire le cercle extérieur.",22.68,64.63,0.0],
 ["Les cercles ignorent le relief, le vent et les espaces aériens. Ne remplace pas la carte officielle en vigueur.",22.68,54.43,0.0],
 ["Fond : Blank sheet, positionné à la main. Vérifiez les cercles sur les terrains imprimés.",22.68,44.22,0.0],
-["Terrains : made-up.cup. Carte créée le 29/12/2026.",22.68,34.02,0.0]
+["Terrains : made-up.cup. Carte créée le 29/12/2026. Programme gratuit pour faire sa carte : github.com/bnogaro/glide-range-map/releases/latest",22.68,34.02,0.0]
 ],
 "lines": [
 [1440,596.0,515.9,595.75,515.91],
@@ -145,7 +145,7 @@
 ["Marge de 300 m au-dessus du terrain. Cercles à 5, 10, 15, 20 km. Entre deux cercles, lire le cercle extérieur.",22.68,64.63,0.0],
 ["Les cercles ignorent le relief, le vent et les espaces aériens. Ne remplace pas la carte officielle en vigueur.",22.68,54.43,0.0],
 ["Fond : Blank sheet, positionné à la main. Vérifiez les cercles sur les terrains imprimés.",22.68,44.22,0.0],
-["Terrains : made-up.cup. Carte créée le 29/12/2026.",22.68,34.02,0.0]
+["Terrains : made-up.cup. Carte créée le 29/12/2026. Programme gratuit pour faire sa carte : github.com/bnogaro/glide-range-map/releases/latest",22.68,34.02,0.0]
 ],
 "lines": [
 [1440,596.0,515.9,595.75,515.91],
@@ -401,7 +401,7 @@
 ["Sur la ligne, l'altitude suffit pour l'un ou l'autre des deux terrains. Elle monte depuis le point le plus bas : compter les barres. Entre deux barres, lire la plus haute.",22.68,54.43,0.0],
 ["Les cercles ignorent le relief, le vent et les espaces aériens. Ne remplace pas la carte officielle en vigueur.",22.68,44.22,0.0],
 ["Fond : Blank sheet, positionné à la main. Vérifiez les cercles sur les terrains imprimés.",22.68,34.02,0.0],
-["Terrains : made-up.cup. Carte créée le 29/12/2026.",22.68,23.81,0.0]
+["Terrains : made-up.cup. Carte créée le 29/12/2026. Programme gratuit pour faire sa carte : github.com/bnogaro/glide-range-map/releases/latest",22.68,23.81,0.0]
 ],
 "lines": [
 [1440,596.0,521.01,595.75,521.01],
@@ -626,7 +626,7 @@
 ["Cercles coupés où un vol droit à cette altitude passerait à moins de 50 m du sol (made-up.xcm). Pointillés : seulement pour les finesses écrites. Plus haut, un autre chemin peut exister.",22.68,54.43,0.0],
 ["Les cercles ignorent le vent et les espaces aériens. Ne remplace pas la carte officielle en vigueur.",22.68,44.22,0.0],
 ["Fond : Blank sheet, positionné à la main. Vérifiez les cercles sur les terrains imprimés.",22.68,34.02,0.0],
-["Terrains : made-up.cup. Carte créée le 29/12/2026.",22.68,23.81,0.0]
+["Terrains : made-up.cup. Carte créée le 29/12/2026. Programme gratuit pour faire sa carte : github.com/bnogaro/glide-range-map/releases/latest",22.68,23.81,0.0]
 ],
 "lines": [
 [1440,596.0,515.9,595.75,515.91],
@@ -901,7 +901,7 @@
 ["Cercles coupés où un vol droit à cette altitude passerait à moins de 50 m du sol (made-up.xcm). Pointillés : seulement pour les finesses écrites. Plus haut, un autre chemin peut exister.",22.68,54.43,0.0],
 ["Les cercles ignorent le vent et les espaces aériens. Ne remplace pas la carte officielle en vigueur.",22.68,44.22,0.0],
 ["Fond : Blank sheet, positionné à la main. Vérifiez les cercles sur les terrains imprimés.",22.68,34.02,0.0],
-["Terrains : made-up.cup. Carte créée le 29/12/2026.",22.68,23.81,0.0]
+["Terrains : made-up.cup. Carte créée le 29/12/2026. Programme gratuit pour faire sa carte : github.com/bnogaro/glide-range-map/releases/latest",22.68,23.81,0.0]
 ],
 "lines": [
 [1440,596.0,526.11,595.75,526.11],
@@ -1149,7 +1149,7 @@
 ["Cercles coupés aussi où ce vol entrerait dans un espace aérien autre que E, G, RMZ, SECTEUR OUEST (made-up.txt, QNH 1003 hPa). Toutes les zones sont comptées actives.",22.68,54.43,0.0],
 ["Les cercles ignorent le vent, et les espaces aériens au-dessus de leur altitude. Ne remplace pas la carte officielle en vigueur.",22.68,44.22,0.0],
 ["Fond : Blank sheet, positionné à la main. Vérifiez les cercles sur les terrains imprimés.",22.68,34.02,0.0],
-["Terrains : made-up.cup. Carte créée le 29/12/2026.",22.68,23.81,0.0]
+["Terrains : made-up.cup. Carte créée le 29/12/2026. Programme gratuit pour faire sa carte : github.com/bnogaro/glide-range-map/releases/latest",22.68,23.81,0.0]
 ],
 "lines": [
 [1440,596.0,521.01,595.75,521.01],
@@ -1475,7 +1475,7 @@
 ["Cercles coupés aussi où ce vol entrerait dans un espace aérien autre que D, E, G (made-up.txt, QNH 1013 hPa). Toutes les zones sont comptées actives.",22.68,54.43,0.0],
 ["Les cercles ignorent le vent, et les espaces aériens au-dessus de leur altitude. Ne remplace pas la carte officielle en vigueur.",22.68,44.22,0.0],
 ["Fond : Blank sheet, positionné à la main. Vérifiez les cercles sur les terrains imprimés.",22.68,34.02,0.0],
-["Terrains : made-up.cup. Carte créée le 29/12/2026.",22.68,23.81,0.0]
+["Terrains : made-up.cup. Carte créée le 29/12/2026. Programme gratuit pour faire sa carte : github.com/bnogaro/glide-range-map/releases/latest",22.68,23.81,0.0]
 ],
 "lines": [
 [1440,596.0,531.21,595.75,531.21],
@@ -1728,7 +1728,7 @@
 ["Sur la ligne, l'altitude suffit pour l'un ou l'autre des deux terrains. Elle monte depuis le point le plus bas : compter les barres. Entre deux barres, lire la plus haute.",22.68,54.43,0.0],
 ["Les cercles ignorent le relief, le vent et les espaces aériens. Ne remplace pas la carte officielle en vigueur.",22.68,44.22,0.0],
 ["Fond : Blank sheet, positionné à la main. Vérifiez les cercles sur les terrains imprimés.",22.68,34.02,0.0],
-["Terrains : made-up.cup. Carte créée le 29/12/2026.",22.68,23.81,0.0]
+["Terrains : made-up.cup. Carte créée le 29/12/2026. Programme gratuit pour faire sa carte : github.com/bnogaro/glide-range-map/releases/latest",22.68,23.81,0.0]
 ],
 "lines": [
 [1440,298.36,521.01,298.11,521.01],
@@ -1978,7 +1978,7 @@
 ["Cercles coupés où un vol droit à cette altitude passerait à moins de 50 m du sol (made-up.xcm). Pointillés : seulement pour les finesses écrites. Plus haut, un autre chemin peut exister.",22.68,54.43,0.0],
 ["Les cercles ignorent le vent et les espaces aériens. Ne remplace pas la carte officielle en vigueur.",22.68,44.22,0.0],
 ["Fond : Blank sheet, positionné à la main. Vérifiez les cercles sur les terrains imprimés.",22.68,34.02,0.0],
-["Terrains : made-up.cup. Carte créée le 29/12/2026.",22.68,23.81,0.0]
+["Terrains : made-up.cup. Carte créée le 29/12/2026. Programme gratuit pour faire sa carte : github.com/bnogaro/glide-range-map/releases/latest",22.68,23.81,0.0]
 ],
 "lines": [
 [870,644.73,497.14,539.13,477.3],
@@ -2205,7 +2205,7 @@
 ["Chaque ligne compte avec les détours : le vol passe à côté ou au-dessus du relief, à 50 m du sol au moins (made-up.xcm), et le chemin n'est pas dessiné. Traits fins : flancs plus hauts que la ligne.",22.68,54.43,0.0],
 ["Les lignes ignorent le vent et les espaces aériens. Ne remplace pas la carte officielle en vigueur.",22.68,44.22,0.0],
 ["Fond : Blank sheet, positionné à la main. Vérifiez les cercles sur les terrains imprimés.",22.68,34.02,0.0],
-["Terrains : made-up.cup. Carte créée le 29/12/2026.",22.68,23.81,0.0]
+["Terrains : made-up.cup. Carte créée le 29/12/2026. Programme gratuit pour faire sa carte : github.com/bnogaro/glide-range-map/releases/latest",22.68,23.81,0.0]
 ],
 "lines": [
 [172,582.98,514.56,585.28,515.02],
@@ -2497,7 +2497,7 @@
 ["Chaque ligne compte avec les détours : le vol passe à côté ou au-dessus du relief, à 50 m du sol au moins (made-up.xcm), et le chemin n'est pas dessiné. Traits fins : flancs plus hauts que la ligne.",22.68,54.43,0.0],
 ["Les lignes ignorent le vent et les espaces aériens. Ne remplace pas la carte officielle en vigueur.",22.68,44.22,0.0],
 ["Fond : Blank sheet, positionné à la main. Vérifiez les cercles sur les terrains imprimés.",22.68,34.02,0.0],
-["Terrains : made-up.cup. Carte créée le 29/12/2026.",22.68,23.81,0.0]
+["Terrains : made-up.cup. Carte créée le 29/12/2026. Programme gratuit pour faire sa carte : github.com/bnogaro/glide-range-map/releases/latest",22.68,23.81,0.0]
 ],
 "lines": [
 [172,582.98,524.76,585.28,525.22],
@@ -2782,7 +2782,7 @@
 ["That glide also avoids airspace other than E, G, RMZ (made-up.txt, QNH 1013 hPa), and lines are cut where their altitude is inside it. Every zone counts as active.",22.68,54.43,0.0],
 ["Lines ignore wind, and the airspace above their altitude. This map does not replace the current official chart.",22.68,44.22,0.0],
 ["Chart: Blank sheet, placed by hand. Check the circles against the printed airfields.",22.68,34.02,0.0],
-["Sites: made-up.cup. Map created on 2026-12-29.",22.68,23.81,0.0]
+["Sites: made-up.cup. Map created on 2026-12-29. Free program to make your own map: github.com/bnogaro/glide-range-map/releases/latest",22.68,23.81,0.0]
 ],
 "lines": [
 [172,582.98,529.86,585.28,530.33],
@@ -3098,7 +3098,7 @@
 ["On the line, the altitude is enough for either field. It rises from the lowest point: count the bars. Between two bars, read the higher one.",22.68,54.43,0.0],
 ["Circles ignore terrain, wind and airspace. This map does not replace the current official chart.",22.68,44.22,0.0],
 ["Chart: Blank sheet, placed by hand. Check the circles against the printed airfields.",22.68,34.02,0.0],
-["Sites: made-up.cup. Map created on 2026-12-29.",22.68,23.81,0.0]
+["Sites: made-up.cup. Map created on 2026-12-29. Free program to make your own map: github.com/bnogaro/glide-range-map/releases/latest",22.68,23.81,0.0]
 ],
 "lines": [
 [1440,674.12,365.18,674.06,365.18],

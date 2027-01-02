@@ -209,6 +209,14 @@ impl Canvas {
         self.write(&[], paint.operator());
     }
 
+    /// Fill these rectangles as one shape, without thin gaps between those that touch.
+    pub fn rectangles(&mut self, rectangles: &[(f64, f64, f64, f64)]) {
+        for &(x, y, width, height) in rectangles {
+            self.write(&[x, y, width, height], "re");
+        }
+        self.write(&[], Paint::Fill.operator());
+    }
+
     pub fn rounded_rectangle(&mut self, x: f64, y: f64, width: f64, height: f64, radius: f64, paint: Paint) {
         let (right, top, handle) = (x + width, y + height, radius * (1.0 - QUARTER));
         self.write(&[x + radius, y], "m");

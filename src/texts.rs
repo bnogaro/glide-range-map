@@ -64,6 +64,8 @@ pub struct Texts {
     pub chart: &'static str,
     pub placed: &'static str,
     pub sites: &'static str,
+    /// Before the address of this program.
+    pub download: &'static str,
     pub detours: DetourTexts,
     /// Of the glide ratio rulers, which are apart from the maps.
     pub ruler: &'static str,
@@ -128,6 +130,7 @@ static FRENCH: Texts = Texts {
     chart: "Fond : {credit}, {title}, en vigueur le {date:%d/%m/%Y}.",
     placed: "Fond : {title}, positionné à la main. Vérifiez les cercles sur les terrains imprimés.",
     sites: "Terrains : {sources}. Carte créée le {date:%d/%m/%Y}.",
+    download: "Programme gratuit pour faire sa carte :",
     detours: DetourTexts {
         altitude: "Altitude minimale sur chaque ligne, en {unit} (QNH) :",
         between: "Entre deux lignes, lire la plus haute.",
@@ -192,6 +195,7 @@ static ENGLISH: Texts = Texts {
     chart: "Chart: {credit}, {title}, in force from {date:%Y-%m-%d}.",
     placed: "Chart: {title}, placed by hand. Check the circles against the printed airfields.",
     sites: "Sites: {sources}. Map created on {date:%Y-%m-%d}.",
+    download: "Free program to make your own map:",
     detours: DetourTexts {
         altitude: "Lowest altitude on each line, in {unit} (QNH):",
         between: "Between two lines, read the higher one.",
