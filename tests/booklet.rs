@@ -106,6 +106,9 @@ fn a_booklet_has_the_map_then_the_landing_chart_then_the_checklists() {
             assert!(content(&document, page).contains(mark));
         }
         let explained = content(&document, if first == 4 { 1 } else { 2 });
+        let link = "(github.com/bnogaro/glide-range-map/releases/latest) Tj";
+        let linked = (1..=first + 2).filter(|&page| content(&document, page).contains(link)).collect::<Vec<_>>();
+        assert_eq!(linked, [if first == 4 { 1 } else { 2 }]);
         for text in ["(LFMG Montagne Noire) Tj", "(Before take off) Tj", "(1) Tj", "(A) Tj", "Cartes VAC"] {
             assert!(explained.contains(text), "{text} is not in {explained}");
         }

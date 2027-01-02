@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use glide_range_map::form::Form;
 use glide_range_map::library::Library;
-use glide_range_map::preview::{Outcome, draw};
+use glide_range_map::preview::{Outcome, Paper, draw};
 use lopdf::content::Content;
 use lopdf::{Document, Object};
 use serde_json::{Map, Value, json};
@@ -223,6 +223,34 @@ fn only_a5_has_its_explanations_on_the_back() {
         }
         assert!(text(explains).contains("Ne remplace pas la carte officielle en vigueur."));
         assert_eq!(text(1).contains("Explications au dos"), paper == "a5");
+    }
+}
+
+/// Under the map, or on the back of a small one: read from a picture as sharp as a modest printer makes it.
+#[test]
+fn a_phone_can_read_where_to_download_the_program() {
+    const LINK: &str = "github.com/bnogaro/glide-range-map/releases/latest";
+    for (paper, landscape, (width, height)) in
+        [("a3", true, (1190.0, 841.0)), ("a4", false, (595.0, 841.0)), ("a5", false, (419.0, 595.0))]
+    {
+        let pdf = map(&form("split-terrain", &json!({"paper": paper, "landscape": landscape}))).drawing.unwrap().pdf;
+        let mut document = Document::load_mem(&pdf).unwrap();
+        if paper == "a5" {
+            assert!(!document.extract_text(&[1]).unwrap().contains(LINK));
+            document.delete_pages(&[1]);
+        }
+        assert!(document.extract_text(&[1]).unwrap().contains(LINK), "{paper}");
+        let mut page = Vec::new();
+        document.save_to(&mut page).unwrap();
+        // Only the foot of the page, where the code is.
+        let foot = 110.0;
+        let scale = 200.0 / 72.0;
+        let picture = Paper::open(page.into()).unwrap();
+        let picture = picture.part((0.0, height - foot), (width * scale, foot * scale), scale).unwrap();
+        let grey = |x: usize, y: usize| picture.rgba[4 * (y * picture.width + x)];
+        let mut image = rqrr::PreparedImage::prepare_from_greyscale(picture.width, picture.height, grey);
+        let codes: Vec<String> = image.detect_grids().iter().map(|code| code.decode().unwrap().1).collect();
+        assert_eq!(codes, [format!("https://{LINK}")], "{paper}");
     }
 }
 

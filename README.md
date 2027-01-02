@@ -208,6 +208,8 @@ On A5, the map fills the page. The glide ratios and the scale are in a box in th
 corner of the map that hides the fewest sites. How to read the lines, and what they ignore,
 is on a second page, to print on the back. A site under the box is left out, with a warning.
 
+The legend, or that second page, also has a QR code and a link to download the program, for whoever sees your map.
+
 Print the PDF at 100%, without fitting it to the page, or the scale is wrong.
 
 ### Print a booklet for the flight
@@ -288,8 +290,8 @@ and `--east` does the same to the east. Below zero, they move it to the south an
 A small map is then the first page, and the explanations come after the large one. An airfield has
 the same VAC number on both maps.
 
-The page with the explanations has the contents, and until when the VAC charts are in force:
-make the booklet again after that. If a chart cannot be downloaded, there is no booklet.
+The page with the explanations has the contents, a QR code to download the program, and until when the VAC charts are
+in force: make the booklet again after that. If a chart cannot be downloaded, there is no booklet.
 
 ### Print a glide ratio ruler
 

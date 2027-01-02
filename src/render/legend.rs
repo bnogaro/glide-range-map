@@ -1,3 +1,4 @@
+use super::download::{self, QUIET, SIDE};
 use super::labels::Badge;
 use super::layout::{Layout, PageSettings};
 use super::ruler::{Ruler, SAMPLE_WIDTH};
@@ -21,6 +22,10 @@ const ROW: f64 = 3.6 * MM;
 const ABOVE: f64 = 5.0 * MM;
 const BELOW: f64 = 0.4 * MM;
 const LEAST_HEIGHT: f64 = 27.0 * MM;
+/// From the map to the top of the code to download the program, which is under the scale.
+const ABOVE_CODE: f64 = 10.5 * MM;
+/// What the code takes from the width of the texts.
+const CODE_ROOM: f64 = SIDE + 2.0 * QUIET;
 /// Of the letters on the back, where there is room.
 const BACK_SIZE: f64 = 9.0;
 /// Between two paragraphs of the back, and from line to line, in sizes of the letters.
@@ -57,10 +62,13 @@ impl Legend {
     pub fn new(sheet: &ChartSheet, sites: &[&LandingSite], settings: &GlideSettings, page: &PageSettings) -> Self {
         let width = page.legend_width();
         let title_room = width - bar_km(page.scale, LONGEST_BAR) * kilometre(page.scale) - GAP;
-        let paragraphs: Vec<Paragraph> = explanations(sheet, sites, &[(settings, page)])
-            .into_iter()
-            .map(|(font, text)| Paragraph::fitted(font, &text, width))
-            .collect();
+        let mut texts = explanations(sheet, sites, &[(settings, page)]);
+        // After the sites, on their row: one more row would make the map smaller.
+        if let Some((_, last)) = texts.last_mut() {
+            *last = format!("{last} {} {}", page.language.texts().download, download::link());
+        }
+        let paragraphs: Vec<Paragraph> =
+            texts.into_iter().map(|(font, text)| Paragraph::fitted(font, &text, width - CODE_ROOM)).collect();
         let rows = 1 + usize::from(page.draws_lines());
         let text: f64 = paragraphs.iter().map(Paragraph::height).sum();
         Self {
@@ -85,6 +93,7 @@ impl Legend {
         draw_bar(canvas, right - bar_km(page.scale, LONGEST_BAR) * kilometre(page.scale), y, page.scale, LONGEST_BAR);
         let scale = scale_text(page.scale, LONGEST_BAR);
         canvas.text(right - Font::Bold.width(&scale, SIZE), y - 3.5 * MM, Font::Bold, SIZE, &scale);
+        download::draw_code(canvas, right - SIDE, layout.bottom - ABOVE_CODE - SIDE);
 
         y -= ROW;
         let altitude = altitude_title(settings, page);
@@ -101,7 +110,7 @@ impl Legend {
         y -= ROW;
         if page.draws_lines() {
             let title = line_title(settings, page, ruler);
-            let room = page.legend_width() - SAMPLE_WIDTH - GAP;
+            let room = page.legend_width() - CODE_ROOM - SAMPLE_WIDTH - GAP;
             let size = SIZE * (room / Font::Bold.width(&title, SIZE)).min(1.0);
             canvas.text(left, y, Font::Bold, size, &title);
             ruler.draw_sample(canvas, left + Font::Bold.width(&title, size) + GAP, y + 0.35 * SIZE);
@@ -291,7 +300,8 @@ pub fn draw_back(sheet: &ChartSheet, sites: &[&LandingSite], maps: &[Drawing<'_>
     let Some(&(_, page)) = maps.first() else { return Vec::new() };
     let page_size = page.back_size();
     let margin = page.text_margin();
-    let (width, height) = (page_size.0 - 2.0 * margin, page_size.1 - 2.0 * margin);
+    // The code to download the program is at the foot.
+    let (width, height) = (page_size.0 - 2.0 * margin, page_size.1 - 2.0 * margin - SIDE - 2.0 * QUIET);
     let is_about_one_place = maps.iter().all(|(_, other)| other.centre.name == page.centre.name);
     let title = if is_about_one_place { title(page) } else { page.language.texts().title.to_owned() };
     let title_size = TITLE_SIZE.min(TITLE_SIZE * width / Font::Bold.width(&title, TITLE_SIZE));
@@ -355,6 +365,7 @@ pub fn draw_back(sheet: &ChartSheet, sites: &[&LandingSite], maps: &[Drawing<'_>
         canvas.fill_colour(BLACK);
         canvas.text(left + MARK_ROOM * size, y, Font::Regular, size, &entry.name);
     }
+    download::draw_with_link(&mut canvas, margin, margin, width, page.language.texts());
     canvas.into_content()
 }
 
@@ -571,10 +582,13 @@ mod tests {
             ))
             .unwrap();
             assert!((0..count).all(|number| back.contains(&format!("{number}.cup"))));
-            let heights = back.lines().filter_map(|line| line.split_once(" Td")?.0.rsplit(' ').next()?.parse().ok());
-            heights.fold(f64::INFINITY, f64::min)
+            // The last two are beside the code to download the program.
+            let explanations = back.rsplitn(3, "BT").last().unwrap();
+            let height = |line: &str| line.split_once(" Td")?.0.rsplit(' ').next()?.parse().ok();
+            explanations.lines().filter_map(height).fold(f64::INFINITY, f64::min)
         };
-        assert!(lowest(1) >= page.paper.margin() && lowest(300) >= page.paper.margin());
+        let above_code = page.paper.margin() + SIDE;
+        assert!(lowest(1) > above_code && lowest(300) > above_code);
     }
 
     #[test]

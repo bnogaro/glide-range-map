@@ -1,6 +1,7 @@
 //! Draws circles over a chart, on a PDF at exact scale.
 
 mod contours;
+mod download;
 mod glide_ruler;
 mod key;
 mod labels;
