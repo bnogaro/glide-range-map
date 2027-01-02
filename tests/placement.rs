@@ -27,11 +27,14 @@ fn toulouse() -> ChartSheet {
         page: 0,
         width_pt: SIZE.0,
         height_pt: SIZE.1,
+        beside: (0.0, 0.0),
+        panels: Vec::new(),
         scale: 250_000.0,
         projection: Projection::lambert_93(),
         east: 452_750.12,
         north: 6_379_263.27,
         turn: 0.0,
+        back: None,
     }
 }
 

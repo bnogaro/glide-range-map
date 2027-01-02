@@ -1,7 +1,9 @@
 //! The key of a small page: its scale and what the colours mean, in a box over a corner of the map.
 
 use super::layout::{Area, PageSettings};
-use super::legend::{LINE, altitude_title, bar_km, draw_bar, kilometre, ratio_text, scale_text, title, wrapped};
+use super::legend::{
+    LINE, altitude_title, bar_km, bar_text, draw_bar, in_thousands, kilometre, ratio_text, scale_text, title, wrapped,
+};
 use super::{BLACK, ratio_colour};
 use crate::canvas::{Canvas, Colour, MM, Paint};
 use crate::fonts::Font;
@@ -65,8 +67,15 @@ impl Key {
         let number = number.map(|number| format!(" ({})", fill(texts.map_number, &[("number", number.into())])));
         let name = format!("{}{}", title(page), number.unwrap_or_default());
         let mut parts = vec![rows_of(Font::Bold, &name, TITLE_SIZE)];
-        let scale = Row::new(Font::Bold, SIZE, vec![(scale_text(page.scale, LONGEST_BAR), BLACK)]);
-        parts.push(vec![Row { bar: true, ..scale }]);
+        let row = |text: String| Row::new(Font::Bold, SIZE, vec![(text, BLACK)]);
+        let bar = bar_km(page.scale, LONGEST_BAR) * kilometre(page.scale);
+        let whole = scale_text(page.scale, LONGEST_BAR);
+        parts.push(if bar + ASIDE + Font::Bold.width(&whole, SIZE) <= ROOM {
+            vec![Row { bar: true, ..row(whole) }]
+        } else {
+            let beside = Row { bar: true, ..row(bar_text(page.scale, LONGEST_BAR)) };
+            vec![beside, row(format!("1:{}", in_thousands(page.scale)))]
+        });
 
         let mut altitudes = rows_of(Font::Bold, &altitude_title(settings, page), SIZE);
         let mut ratios = Row::new(Font::Bold, SIZE, Vec::new());

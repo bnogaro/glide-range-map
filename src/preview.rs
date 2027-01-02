@@ -53,6 +53,8 @@ impl Drawing {
 
 pub struct Outcome {
     pub sites: Vec<LandingSite>,
+    /// None when it is still missing.
+    pub sheet: Option<Arc<ChartSheet>>,
     pub warnings: Vec<Message>,
     /// None when a chart or sites are still missing.
     pub drawing: Option<Drawing>,
@@ -74,7 +76,7 @@ impl Ready {
         let settings = map.glide_settings(form.unit())?;
         let centre = map
             .centre(&files.sites, &files.sheet)
-            .ok_or_else(|| Error::plain("no site to put at the centre of the map"))?;
+            .ok_or_else(|| Error::plain("none of the sites is on the chart: add a site file of its area"))?;
         let page = form.page_settings(map, library, centre, created)?;
         Ok(Self { settings, page, drawn: files.sites.iter().filter(|site| map.draws(site)).cloned().collect() })
     }
@@ -130,25 +132,28 @@ impl Stages {
     }
 }
 
-/// What is wrong with the files, and what is in them. Without a chart or any site, there are only the sites.
-type Prepared = (Vec<Message>, Result<Files, Vec<LandingSite>>);
+/// What is wrong with the files, and what is in them. Without a chart or any site, there is only the other.
+type Prepared = (Vec<Message>, Result<Files, (Vec<LandingSite>, Option<Arc<ChartSheet>>)>);
 
 fn prepare(form: &Form, library: &Library, stages: &mut Stages) -> Result<Prepared, Error> {
     let (sites, mut warnings) = load_sites(form, library);
     stages.end("read_sites");
-    if form.chart.is_empty() || sites.is_empty() {
-        return Ok((warnings, Err(sites)));
+    if form.chart.is_empty() {
+        return Ok((warnings, Err((sites, None))));
     }
     let chart = library.file_path(&form.chart);
     let sheet = match known_chart(&chart) {
         Err(error) if error.is_missing_file() => {
             let values = vec![("file", form.chart.as_str().into())];
             warnings.push(Message::new("{file}: this file is missing, add it again", values));
-            return Ok((warnings, Err(sites)));
+            return Ok((warnings, Err((sites, None))));
         }
         found => found?,
     };
     stages.end("identify_chart");
+    if sites.is_empty() {
+        return Ok((warnings, Err((sites, Some(sheet)))));
+    }
     Ok((warnings, Ok(Files { chart, sheet, sites })))
 }
 
@@ -168,7 +173,7 @@ pub fn draw(form: &Form, library: &Library, created: Date) -> Result<Outcome, Er
     let (mut warnings, files) = prepare(form, library, &mut stages)?;
     let files = match files {
         Ok(files) => files,
-        Err(sites) => return Ok(Outcome { sites, warnings, drawing: None, stages: stages.done }),
+        Err((sites, sheet)) => return Ok(Outcome { sites, sheet, warnings, drawing: None, stages: stages.done }),
     };
     let ready = Ready::new(form, &form.map, library, &files, created)?;
     let Map { pdf, layout, warnings: more_warnings } = render_map(&ready.request(&files))?;
@@ -179,7 +184,7 @@ pub fn draw(form: &Form, library: &Library, created: Date) -> Result<Outcome, Er
     let picture = Paper::open(Arc::clone(&pdf))?.picture()?;
     stages.end("make_picture");
     let drawing = Drawing { pdf, picture, layout, centre: ready.page.centre, in_frame, booklet: None };
-    Ok(Outcome { sites: files.sites, warnings, drawing: Some(drawing), stages: stages.done })
+    Ok(Outcome { sites: files.sites, sheet: Some(files.sheet), warnings, drawing: Some(drawing), stages: stages.done })
 }
 
 /// The sheet with the glide ratio rulers of a form, and its picture.
@@ -212,19 +217,21 @@ pub fn draw_booklet(
     let (mut warnings, files) = prepare(form, library, &mut stages)?;
     let files = match files {
         Ok(files) => files,
-        Err(sites) => return Ok(Outcome { sites, warnings, drawing: None, stages: stages.done }),
+        Err((sites, sheet)) => return Ok(Outcome { sites, sheet, warnings, drawing: None, stages: stages.done }),
     };
     let maps = &form.booklet.maps;
     let ready = |map: &BookletMap| Ready::in_booklet(form, map, library, &files, created);
     let (made, reached, centre) = if let Shown::Map(number) = shown {
         let map = maps.get(number).ok_or_else(no_map)?;
         let ready = ready(map)?;
-        // Only the paper of the others counts, for the numbers of the pages.
+        // Of the others, only the paper counts, for the numbers of the pages, and the place, for the side of the chart.
         let others: Vec<PageSettings> = maps
             .iter()
             .map(|other| PageSettings {
                 paper: form.booklet.paper_of(other),
                 scale: other.map.scale,
+                centre: other.map.centre(&files.sites, &files.sheet).unwrap_or_else(|| ready.page.centre.clone()),
+                moved_km: other.moved_km().unwrap_or_default(),
                 ..ready.page.clone()
             })
             .collect();
@@ -267,7 +274,7 @@ pub fn draw_booklet(
     let picture = open.picture(&pdf, open.opening)?;
     stages.end("make_picture");
     let drawing = Drawing { pdf, picture, layout, centre, in_frame, booklet: Some(open) };
-    Ok(Outcome { sites: files.sites, warnings, drawing: Some(drawing), stages: stages.done })
+    Ok(Outcome { sites: files.sites, sheet: Some(files.sheet), warnings, drawing: Some(drawing), stages: stages.done })
 }
 
 fn no_map() -> Error {

@@ -215,6 +215,42 @@ impl PageSettings {
     }
 }
 
+/// The middle of the map that a page asks for, in projected metres.
+fn wanted(page: &PageSettings, projection: &Projection) -> (f64, f64) {
+    let about = projection.forward(page.centre.lon, page.centre.lat);
+    let kilometre = 1000.0 * projection.stretch(page.centre.lat);
+    (about.0 + page.moved_km.0 * kilometre, about.1 + page.moved_km.1 * kilometre)
+}
+
+/// The side of a chart that suits all the maps of a file best. They share it.
+pub fn side_for<'a, 'p>(sheet: &'a ChartSheet, pages: impl Iterator<Item = &'p PageSettings>) -> &'a ChartSheet {
+    let places: Vec<_> = pages.map(|page| wanted(page, &sheet.projection)).collect();
+    sheet.side_for(&places)
+}
+
+/// An error when a map is not around its centre: it would show another place than the one in its title.
+///
+/// The chart comes with the side that is used.
+pub fn check_place(sheet: &ChartSheet, side: &ChartSheet, page: &PageSettings) -> Result<(), Error> {
+    let Centre { lon, lat, name } = &page.centre;
+    let site = || vec![("site", name.as_str().into())];
+    if !sheet.shows(*lon, *lat) {
+        return Err(if name.is_empty() {
+            Error::plain("the centre is not on the chart: choose another one")
+        } else {
+            Error::new("{site} is not on the chart: choose another centre", site())
+        });
+    }
+    let (east, north) = wanted(page, &sheet.projection);
+    if sheet.has(east, north) && !side.holds(east, north) {
+        return Err(Error::new(
+            "{site} is on the other side of the chart: all the maps of a booklet must be on the same one",
+            site(),
+        ));
+    }
+    Ok(())
+}
+
 /// Where things go on the page. All page positions are in points from the bottom left.
 #[derive(Clone, Debug)]
 pub struct Layout {
@@ -235,6 +271,8 @@ pub struct Layout {
     centre: (f64, f64),
     /// What the key covers. No part of the map counts as shown there.
     pub key: Option<Area>,
+    /// What the chart has printed over its map, in projected metres: west, south, east and north. It counts as the key.
+    panels: Vec<[f64; 4]>,
     /// Where two facing pages meet. No label crosses it: half of an altitude would be read as another one.
     fold: Option<Fold>,
 }
@@ -272,6 +310,15 @@ pub struct Area {
 }
 
 impl Area {
+    pub fn holds(&self, point: (f64, f64)) -> bool {
+        self.touches_disc(point, 0.0)
+    }
+
+    pub fn corners(&self) -> [(f64, f64); 4] {
+        let (right, top) = (self.left + self.width, self.bottom + self.height);
+        [(self.left, self.bottom), (right, self.bottom), (right, top), (self.left, top)]
+    }
+
     fn touches_disc(&self, (x, y): (f64, f64), radius: f64) -> bool {
         let nearest = (x.clamp(self.left, self.left + self.width), y.clamp(self.bottom, self.bottom + self.height));
         (nearest.0 - x).hypot(nearest.1 - y) <= radius
@@ -287,9 +334,7 @@ impl Layout {
         let frame = (page_size.0 - 2.0 * margin, page_size.1 - legend_height - 2.0 * margin);
         let metres_per_point = page.scale * METRES_PER_POINT;
         let projection = sheet.projection.clone();
-        let about = projection.forward(page.centre.lon, page.centre.lat);
-        let kilometre = 1000.0 * projection.stretch(page.centre.lat);
-        let wanted = (about.0 + page.moved_km.0 * kilometre, about.1 + page.moved_km.1 * kilometre);
+        let wanted = wanted(page, &projection);
         let (east, north) = sheet.nearest_centre(wanted, (0.0, 0.0));
         // A projection stretches distances, web maps by 1.4 in France: without this, the scale would be wrong.
         let projected_per_point = metres_per_point * projection.stretch(projection.inverse(east, north).1);
@@ -312,6 +357,7 @@ impl Layout {
             centre: sheet.nearest_centre(wanted, half),
             projection,
             key: None,
+            panels: sheet.projected_panels(),
             fold: page.paper.is_facing().then_some(if page.landscape {
                 Fold::Upright(page_size.0 / 2.0)
             } else {
@@ -412,6 +458,19 @@ impl Layout {
         Self { key: Some(key), ..self }
     }
 
+    /// The panels of the chart, where they are on the page.
+    pub fn panels(&self) -> impl Iterator<Item = Area> + '_ {
+        self.panels.iter().map(|&[west, south, east, north]| {
+            let ((left, bottom), (right, top)) = (self.from_projected(west, south), self.from_projected(east, north));
+            Area { left, bottom, width: right - left, height: top - bottom }
+        })
+    }
+
+    /// What hides a part of the map.
+    fn covers(&self) -> impl Iterator<Item = Area> + '_ {
+        self.key.into_iter().chain(self.panels())
+    }
+
     /// Whether a point would be on the map without the key.
     pub fn hides(&self, point: (f64, f64)) -> bool {
         self.key.is_some() && !self.contains(point) && Self { key: None, ..self.clone() }.contains(point)
@@ -435,7 +494,7 @@ impl Layout {
 
     /// Whether anything drawn at a point can be seen.
     pub fn sees(&self, point: (f64, f64)) -> bool {
-        self.draws(point) && !self.key.is_some_and(|key| key.touches_disc(point, 0.0))
+        self.draws(point) && !self.covers().any(|cover| cover.touches_disc(point, 0.0))
     }
 
     /// Whether a site is on the map, or is so close to it that a circle of this radius could reach it.
@@ -467,10 +526,11 @@ impl Layout {
         let inside = radius + 1e-6;
         let frame =
             along(self.left + inside, self.bottom + inside, self.width - 2.0 * inside, self.height - 2.0 * inside);
-        let around_key = self.key.into_iter().flat_map(|key| {
-            along(key.left - inside, key.bottom - inside, key.width + 2.0 * inside, key.height + 2.0 * inside)
+        let around_covers = self.covers().flat_map(|cover| {
+            along(cover.left - inside, cover.bottom - inside, cover.width + 2.0 * inside, cover.height + 2.0 * inside)
         });
-        let mut places: Vec<_> = frame.chain(around_key).filter(|&place| self.contains_disc(place, radius)).collect();
+        let mut places: Vec<_> =
+            frame.chain(around_covers).filter(|&place| self.contains_disc(place, radius)).collect();
         let distance = |place: &(f64, f64)| (place.0 - x).hypot(place.1 - y);
         places.sort_by(|one, other| distance(one).total_cmp(&distance(other)));
         places
@@ -514,7 +574,7 @@ impl Layout {
             && x <= self.left + self.width - radius
             && self.bottom + radius <= y
             && y <= self.bottom + self.height - radius
-            && !self.key.is_some_and(|key| key.touches_disc((x, y), radius))
+            && !self.covers().any(|cover| cover.touches_disc((x, y), radius))
             && !self.fold.is_some_and(|fold| fold.to((x, y)).abs() < radius)
     }
 
@@ -567,6 +627,41 @@ pub mod tests {
             lettering: Lettering::default(),
             ground: None,
         }
+    }
+
+    #[test]
+    fn nothing_is_drawn_under_the_legend_of_the_chart() {
+        let plain = layout(&page(), &sheet());
+        let middle = (plain.left + plain.width / 2.0, plain.bottom + plain.height / 2.0);
+        let (east, north) = plain.to_projected(middle.0, middle.1);
+        let (x, y) = sheet().to_page(east, north);
+        let covered = ChartSheet { panels: vec![[x - 50.0, y - 20.0, x + 50.0, y + 20.0]], ..sheet() };
+        let layout = layout(&page(), &covered);
+        assert!(plain.contains(middle) && plain.sees(middle));
+        assert!(!layout.contains(middle) && !layout.sees(middle) && layout.draws(middle));
+        assert!(!layout.contains_disc((middle.0 + 55.0, middle.1), 10.0));
+        assert!(layout.contains_disc((middle.0 + 65.0, middle.1), 10.0));
+        let panel = layout.panels().next().unwrap();
+        assert!((panel.width - 100.0).abs() < 0.1 && (panel.height - 40.0).abs() < 0.1, "{panel:?}");
+    }
+
+    #[test]
+    fn a_map_is_around_a_centre_that_its_side_of_the_chart_shows() {
+        let south = ChartSheet { north: sheet().north - 150_000.0, ..sheet() };
+        let both = ChartSheet { back: Some(std::sync::Arc::new(south)), ..sheet() };
+        let at = |name: &str, lat: f64| PageSettings {
+            centre: Centre { name: name.to_owned(), lat, lon: 1.98917 },
+            ..page()
+        };
+        let (here, there) = (at("Here", 44.0), at("There", 41.8));
+        for pages in [vec![&here], vec![&there]] {
+            let side = side_for(&both, pages.iter().copied());
+            assert!(check_place(&both, side, pages[0]).is_ok());
+        }
+        let said = |error: Result<(), Error>| error.unwrap_err().to_string();
+        assert!(said(check_place(&both, &both, &there)).starts_with("There is on the other side of the chart"));
+        assert_eq!(said(check_place(&both, &both, &at("Far", 49.8))), "Far is not on the chart: choose another centre");
+        assert!(said(check_place(&both, &both, &at("", 49.8))).starts_with("the centre is not on the chart"));
     }
 
     #[test]

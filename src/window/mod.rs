@@ -34,7 +34,7 @@ use crate::canvas::MM;
 use crate::form::{BookletForm, BookletMap, ChecklistForm, Form, MapForm, RulerForm, key};
 use crate::internet::{Internet, Progress, Web};
 use crate::library::Library;
-use crate::messages::{Error, Message, Value};
+use crate::messages::{DETAIL, Error, Message, Value};
 use crate::preview::{OpenBooklet, Outcome, Picture, Shown, draw, draw_booklet};
 use crate::render::{self, CUT, Paper, in_thousands};
 use crate::sites::LandingSite;
@@ -43,7 +43,7 @@ use files::{Added, Chart, Dialogs, Role, SystemDialogs};
 use look::Icon;
 use placing::Placing;
 use ruler::{Ruled, Ruling};
-use widgets::{Typed, Zoomed, cross, icon_button, icon_only, link};
+use widgets::{Chooser, Typed, Zoomed, cross, icon_button, icon_only, link};
 
 /// In the order they are tried. Only OpenGL draws a map smaller than it is without losing its small print, but some
 /// Windows computers do not have it.
@@ -52,6 +52,8 @@ const RENDERERS: &[eframe::Renderer] = &[
     #[cfg(windows)]
     eframe::Renderer::Wgpu,
 ];
+/// Where the user can tell what went wrong.
+const REPORTS: &str = "https://github.com/bnogaro/glide-range-map/issues/new";
 const SETTLE_S: f64 = 0.6;
 const SETTINGS_WIDTH: f32 = 340.0;
 
@@ -74,8 +76,8 @@ enum Event {
         picture: Result<ColorImage, Error>,
     },
     Placing(placing::Loaded),
-    /// A mistake in this program.
-    Crashed,
+    /// A mistake in this program, with what it says.
+    Crashed(String),
 }
 
 struct Drawn {
@@ -142,14 +144,28 @@ struct Shot {
 }
 
 impl Shot {
-    fn empty(sites: Vec<LandingSite>) -> Self {
+    fn empty() -> Self {
         Self {
             job: None,
-            outcome: Outcome { sites, warnings: Vec::new(), drawing: None, stages: Vec::new() },
+            outcome: Outcome {
+                sites: Vec::new(),
+                sheet: None,
+                warnings: Vec::new(),
+                drawing: None,
+                stages: Vec::new(),
+            },
             picture: None,
             openings: HashMap::new(),
             error: None,
         }
+    }
+
+    /// Nothing drawn yet, from the same files.
+    fn blank(&self) -> Self {
+        let mut blank = Self::empty();
+        blank.outcome.sites.clone_from(&self.outcome.sites);
+        blank.outcome.sheet.clone_from(&self.outcome.sheet);
+        blank
     }
 
     /// Of the booklet, the pages that are shown.
@@ -177,6 +193,17 @@ enum Undo {
     Map(usize, Box<BookletMap>),
     /// The booklet before a new one was begun.
     Booklet(Box<BookletForm>),
+    /// Where this map was before a click on it. None for the map on its own sheet.
+    Centre(Option<usize>, Centred),
+}
+
+/// Where the middle of a map is.
+#[derive(Clone)]
+struct Centred {
+    site: String,
+    point: Option<[f64; 2]>,
+    north_km: Option<f64>,
+    east_km: Option<f64>,
 }
 
 /// A part of the settings.
@@ -223,6 +250,8 @@ pub struct App {
     notice: Option<(Message, bool)>,
     /// What the button of the notice brings back.
     undo: Option<Undo>,
+    /// The problem whose technical details are shown, in a box over everything.
+    details: Option<String>,
     placing: Option<Placing>,
     ruling: Ruling,
     zoom: f32,
@@ -256,6 +285,11 @@ pub fn main() -> ExitCode {
 
 fn open() -> Result<(), String> {
     let library = Library::of_user().ok_or("no folder to keep the files in")?;
+    let (log, usual) = (library.clone(), std::panic::take_hook());
+    std::panic::set_hook(Box::new(move |mistake| {
+        log.log(&format!("mistake in the program: {mistake}"));
+        usual(mistake);
+    }));
     run(|| App::new(library.clone(), Arc::new(SystemDialogs), Arc::new(Web)))
 }
 
@@ -329,13 +363,14 @@ impl App {
             areas: Vec::new(),
             downloading: None,
             looking: None,
-            shot: Shot::empty(Vec::new()),
+            shot: Shot::empty(),
             kept: Vec::new(),
             wanted: Shown::Opening(0),
             busy: None,
             files_added: 0,
             notice: None,
             undo: None,
+            details: None,
             placing: None,
             ruling: Ruling::default(),
             zoom: 1.0,
@@ -482,7 +517,7 @@ impl App {
         }
         let known = self.kept.iter().position(|(known, _)| Some(*known) == view);
         let shot = known.map(|at| self.kept.swap_remove(at).1);
-        let shot = shot.unwrap_or_else(|| Shot::empty(self.shot.outcome.sites.clone()));
+        let shot = shot.unwrap_or_else(|| self.shot.blank());
         let mut before = std::mem::replace(&mut self.shot, shot);
         // The pictures that are still being drawn would not find their place.
         before.openings.retain(|_, picture| picture.is_some());
@@ -505,7 +540,7 @@ impl App {
         self.busy = None;
         self.looking = self.looking.and_then(renumbered);
         if self.looking.is_none() {
-            self.shot = Shot::empty(std::mem::take(&mut self.shot.outcome.sites));
+            self.shot = self.shot.blank();
         }
         self.kept = std::mem::take(&mut self.kept)
             .into_iter()
@@ -519,7 +554,7 @@ impl App {
         self.kept.retain(|(view, _)| *view != View::Whole);
         if self.looking == Some(View::Whole) {
             self.looking = None;
-            self.shot = Shot::empty(std::mem::take(&mut self.shot.outcome.sites));
+            self.shot = self.shot.blank();
         }
     }
 
@@ -574,6 +609,7 @@ impl App {
             CentralPanel::default().frame(desk).show(ui, |ui| self.right(ui));
         }
         self.watch(ui);
+        self.show_details(ui.ctx());
 
         let title = self.say("Glide range map");
         if title != self.title {
@@ -597,6 +633,15 @@ impl App {
         words::translate(message, self.form.language)
     }
 
+    /// Say something above the map. Problems are also written in the log.
+    fn notify(&mut self, message: Message, is_problem: bool) {
+        if is_problem {
+            self.library.log(&written(&message));
+        }
+        self.notice = Some((message, is_problem));
+        self.undo = None;
+    }
+
     // Threads
 
     /// Do something that takes time, and hear about it later.
@@ -604,7 +649,10 @@ impl App {
         let (sender, ctx) = (self.sender.clone(), ctx.clone());
         std::thread::spawn(move || {
             // Without this, a mistake here would leave the window waiting forever.
-            let event = std::panic::catch_unwind(AssertUnwindSafe(work)).unwrap_or(Some(Event::Crashed));
+            let event = std::panic::catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|said| {
+                let said = said.downcast_ref::<&str>().map(ToString::to_string).or(said.downcast_ref().cloned());
+                Some(Event::Crashed(said.unwrap_or_default()))
+            });
             if let Some(event) = event {
                 // It fails when the window is closed: nobody is waiting any more.
                 let _ = sender.send(event);
@@ -618,12 +666,12 @@ impl App {
             Event::Drawn(drawn) => self.receive_drawing(ctx, *drawn),
             Event::Ruled(ruled) => self.receive_ruler(ctx, *ruled),
             Event::Added(Ok(added)) => self.receive_file(ctx, added),
-            Event::Added(Err(error)) | Event::Saved(Err(error)) => self.notice = Some((error.message(), true)),
+            Event::Added(Err(error)) | Event::Saved(Err(error)) => self.notify(error.message(), true),
             Event::Areas(areas) => {
                 self.downloading = None;
                 match areas {
                     Ok(areas) => self.areas = areas,
-                    Err(error) => self.notice = Some((error.message(), true)),
+                    Err(error) => self.notify(error.message(), true),
                 }
             }
             Event::Downloaded(Ok((files, area))) => {
@@ -633,13 +681,13 @@ impl App {
                     self.receive_file(ctx, added);
                 }
                 let area = words::area(&area, self.form.language).to_owned();
-                self.notice = Some((Message::new("Files added: {area}", vec![("area", area.into())]), false));
+                self.notify(Message::new("Files added: {area}", vec![("area", area.into())]), false);
             }
             Event::Downloaded(Err(error)) => {
                 self.downloading = None;
-                self.notice = Some((error.message(), true));
+                self.notify(error.message(), true);
             }
-            Event::Saved(Ok(message)) => self.notice = Some((message, false)),
+            Event::Saved(Ok(message)) => self.notify(message, false),
             Event::Turned { pdf, opening, picture } => {
                 // The booklet can be another one by now.
                 if self.shot.outcome.drawing.as_ref().is_some_and(|drawing| Arc::ptr_eq(&drawing.pdf, &pdf)) {
@@ -647,7 +695,7 @@ impl App {
                         Ok(picture) => {
                             self.shot.openings.insert(opening, Some(texture(ctx, "opening", picture)));
                         }
-                        Err(error) => self.notice = Some((error.message(), true)),
+                        Err(error) => self.notify(error.message(), true),
                     }
                 }
             }
@@ -656,7 +704,7 @@ impl App {
                 self.use_chart(chart);
             }
             Event::Placed(Err(error)) => {
-                self.notice = Some((error.message(), true));
+                self.notify(error.message(), true);
                 if let Some(placing) = &mut self.placing {
                     placing.saving = false;
                 }
@@ -664,17 +712,18 @@ impl App {
             Event::Placing(loaded) => {
                 if let Some(Err(error)) = self.placing.as_mut().map(|placing| placing.receive(ctx, loaded)) {
                     self.placing = None;
-                    self.notice = Some((error.message(), true));
+                    self.notify(error.message(), true);
                 }
             }
-            Event::Crashed => {
-                self.notice = Some((Message::plain("something went wrong with these files: please report it"), true));
+            Event::Crashed(said) => {
+                let problem = "something went wrong in this program: open the details to report it";
+                self.notify(Message::new(problem, vec![(DETAIL, said.into())]), true);
                 self.placing = None;
                 self.downloading = None;
                 self.give_up_ruler();
                 if let Some(job) = self.busy.take() {
                     // Drawing the same again would only fail again.
-                    self.shot = Shot { job: Some(job), ..Shot::empty(std::mem::take(&mut self.shot.outcome.sites)) };
+                    self.shot = Shot { job: Some(job), ..self.shot.blank() };
                 }
             }
         }
@@ -732,7 +781,7 @@ impl App {
             } else {
                 let file = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 let refused = Message::new("{file}: this kind of file is not used here", vec![("file", file.into())]);
-                self.notice = Some((refused, true));
+                self.notify(refused, true);
             }
         }
     }
@@ -896,6 +945,11 @@ impl App {
         if self.busy.as_ref() == Some(&drawn.job) {
             self.busy = None;
         }
+        if let Err(error) = &drawn.outcome
+            && error.message().detail().is_some()
+        {
+            self.library.log(&error.to_string());
+        }
         if self.looking == Some(drawn.job.view) {
             self.shot.update(ctx, drawn);
             // The user may have turned the pages meanwhile.
@@ -916,25 +970,72 @@ impl App {
     }
 
     fn notices(&mut self, ui: &mut Ui) {
-        let Some((message, is_problem)) = &self.notice else { return };
-        let (text, colour) = (self.tell(message), if *is_problem { look::RED } else { look::GREEN });
+        let Some((message, is_problem)) = self.notice.clone() else { return };
+        let message = &message;
+        let (text, colour) = (self.tell(message), if is_problem { look::RED } else { look::GREEN });
         let (close, undo) = (self.say("Close"), self.say("Undo"));
         card(ui, |ui| {
             ui.horizontal_top(|ui| {
                 let text = RichText::new(text).font(look::bold(14.0)).color(colour);
-                let width = ui.available_width() - if self.undo.is_some() { 120.0 } else { 40.0 };
+                let has_link = self.undo.is_some() || message.detail().is_some();
+                let width = ui.available_width() - if has_link { 120.0 } else { 40.0 };
                 ui.allocate_ui(vec2(width, 0.0), |ui| {
                     ui.set_width(width);
                     ui.add(egui::Label::new(text).wrap());
                 });
-                if cross(ui, &close) {
-                    (self.notice, self.undo) = (None, None);
-                }
-                if self.undo.is_some() && link(ui, &undo, &undo) {
-                    self.take_back(ui.ctx());
-                }
+                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                    if cross(ui, &close) {
+                        (self.notice, self.undo) = (None, None);
+                    }
+                    if self.undo.is_some() && link(ui, &undo, &undo) {
+                        self.take_back(ui.ctx());
+                    }
+                    self.details_link(ui, message);
+                });
             });
         });
+    }
+
+    /// Opens what only helps to repair this program, when there is something.
+    fn details_link(&mut self, ui: &mut Ui, message: &Message) {
+        let name = self.say("Details");
+        if message.detail().is_some() && link(ui, &name, &name) {
+            self.details = Some(written(message));
+        }
+    }
+
+    /// The details of a problem, to send to someone who can help.
+    fn show_details(&mut self, ctx: &Context) {
+        let Some(problem) = &self.details else { return };
+        let system = std::env::consts::OS;
+        let mut text = format!("Glide Range Map {}, {system}\n{problem}", env!("CARGO_PKG_VERSION"));
+        let log = self.say_with(
+            "Every problem is also written in {file}",
+            "file",
+            self.library.log_path().display().to_string(),
+        );
+        let shown = egui::Modal::new(egui::Id::unique("details")).show(ctx, |ui| {
+            ui.set_width(520.0);
+            ui.heading(self.say("Details of the problem"));
+            ui.label(self.say("If it happens again, send this text with what you were doing."));
+            ui.add(egui::TextEdit::multiline(&mut text.as_str()).desired_width(f32::INFINITY).desired_rows(4));
+            ui.label(RichText::new(log).small().color(look::SOFT));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button(self.say("Copy the text")).clicked() {
+                    ui.ctx().copy_text(std::mem::take(&mut text));
+                }
+                ui.hyperlink_to(self.say("Report a problem"), REPORTS).on_hover_text(REPORTS);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.button(self.say("Close the details")).clicked()
+                })
+                .inner
+            })
+            .inner
+        });
+        if shown.inner || shown.should_close() {
+            self.details = None;
+        }
     }
 
     fn save_pdf(&self, ctx: &Context) {
@@ -954,19 +1055,25 @@ impl App {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| self.state(ui));
         });
-        if let Some(error) = &self.shot.error {
-            let text = RichText::new(self.tell(error)).font(look::bold(15.0)).color(look::RED);
+        if let Some(error) = self.shot.error.clone() {
+            let text = RichText::new(self.tell(&error)).font(look::bold(15.0)).color(look::RED);
             // A map that no longer matches the settings must not look current.
             let again = self.say("Try again");
             // Another setting starts it by itself, but not a site that answers again.
             if card(ui, |ui| {
                 ui.label(text);
-                ui.button(again).clicked()
+                ui.horizontal(|ui| {
+                    let is_clicked = ui.button(again).clicked();
+                    self.details_link(ui, &error);
+                    is_clicked
+                })
+                .inner
             }) {
                 self.shot.job = None;
             }
             return;
         }
+        self.ask_centre(ui);
         if let Some(booklet) = self.shot.outcome.drawing.as_ref().and_then(|drawing| drawing.booklet.clone()) {
             self.show_booklet(ui, &booklet);
             return;
@@ -975,7 +1082,11 @@ impl App {
             if self.busy.is_some() {
                 ui.centered_and_justified(|ui| ui.add(Spinner::new().size(32.0).color(look::ACCENT)));
             } else if self.is_settled() {
-                let text = self.say("Add a chart and a site file to see the map.");
+                let text = self.say(match (self.form.chart.is_empty(), self.form.site_files.is_empty()) {
+                    (true, false) => "Only the chart is missing: add it under Files, on the left.",
+                    (false, true) => "Only the site list is missing: add it under Files, on the left.",
+                    _ => "Add a chart and a site list to see the map.",
+                });
                 ui.centered_and_justified(|ui| ui.label(RichText::new(text).size(16.0).color(look::SOFT)));
             }
             return;
@@ -985,9 +1096,74 @@ impl App {
         let view = Zoomed { name: &name, picture, zoom: &mut self.zoom, is_clickable: true };
         let clicked = view.show(ui, names.each_ref().map(String::as_str), |_, _| ());
         if let Some((lon, lat)) = clicked.and_then(|(x, y)| drawing.point_at(x, y)) {
+            let before = self.centred();
             self.form.map.centre_site.clear();
             self.form.map.centre_point = Some([lon, lat]);
+            self.say_moved(before);
         }
+    }
+
+    /// The sites that a map can be centred on.
+    fn centres(&self) -> Vec<&LandingSite> {
+        let Outcome { sites, sheet, .. } = &self.shot.outcome;
+        let is_there = |site: &&LandingSite| sheet.as_ref().is_none_or(|sheet| sheet.shows(site.lon, site.lat));
+        sites.iter().filter(is_there).collect()
+    }
+
+    /// Put a site in the middle of the map whose settings are shown.
+    fn centre_on(&mut self, site: &LandingSite) {
+        let map = self.map_mut();
+        (map.centre_site, map.centre_point) = (key(site), None);
+        if let Some(of) = self.booklet_map_mut() {
+            (of.north_km, of.east_km) = (Some(0.0), Some(0.0));
+        }
+    }
+
+    /// Until the user says for which airfield the map is, it is around any of them, and this says so.
+    fn ask_centre(&mut self, ui: &mut Ui) {
+        let (map, Some(drawing)) = (self.map(), &self.shot.outcome.drawing) else { return };
+        let is_shown = self.place == Place::Map || self.booklet_map().is_some();
+        let centres = self.centres();
+        if !is_shown || map.centre_point.is_some() || centres.iter().any(|site| key(site) == map.centre_site) {
+            return;
+        }
+        let names: Vec<&str> = centres.iter().map(|site| site.name.as_str()).collect();
+        let now = self.say_with("For now, it shows {site}.", "site", drawing.centre.name.as_str());
+        let chooser = Chooser {
+            name: &self.say("Which airfield is the map for?"),
+            chosen: &self.say("Choose your airfield…"),
+            search: &self.say("Type to search"),
+            nothing: &self.say("No such site on this chart"),
+        };
+        let chosen = card(ui, |ui| {
+            let width = ui.available_width().min(460.0);
+            let chosen = ui
+                .allocate_ui(vec2(width, 0.0), |ui| {
+                    ui.set_width(width);
+                    chooser.show(ui, &names)
+                })
+                .inner;
+            ui.label(RichText::new(now).color(look::SOFT));
+            chosen
+        });
+        if let Some(site) = chosen.and_then(|chosen| centres.get(chosen)).map(|site| (*site).clone()) {
+            self.centre_on(&site);
+        }
+        ui.add_space(6.0);
+    }
+
+    /// Where the middle of the map is whose settings are shown.
+    fn centred(&self) -> Centred {
+        let (map, of) = (self.map(), self.booklet_map());
+        let (north_km, east_km) = of.map_or((None, None), |of| (of.north_km, of.east_km));
+        Centred { site: map.centre_site.clone(), point: map.centre_point, north_km, east_km }
+    }
+
+    /// After a click on the map, which may have been by mistake.
+    fn say_moved(&mut self, before: Centred) {
+        let number = if let Place::Booklet(Step::Map(number)) = self.place { Some(number) } else { None };
+        self.notify(Message::plain("The middle of the map is now where you clicked."), false);
+        self.undo = Some(Undo::Centre(number, before));
     }
 
     /// Two pages at a time, as in the printed booklet.
@@ -1056,11 +1232,13 @@ impl App {
         let Some(drawing) = &self.shot.outcome.drawing else { return };
         let centre = map.to_plane(map.from_geographic(drawing.centre.lon, drawing.centre.lat));
         let point = map.to_plane(point);
+        let before = self.centred();
         if let Some(of) = self.booklet_map_mut() {
             // Whole kilometres are easier to read, and as good as a click. Without -0.
             let whole = |km: f64| Some(km.round() + 0.0);
             of.east_km = whole(point.0 - centre.0);
             of.north_km = whole(point.1 - centre.1);
+            self.say_moved(before);
         }
     }
 
@@ -1130,6 +1308,12 @@ impl App {
             });
         });
     }
+}
+
+/// A problem in English, with its technical details, for whoever repairs this program.
+fn written(problem: &Message) -> String {
+    let detail = problem.detail().map_or(String::new(), |detail| format!("\n{detail}"));
+    format!("{problem}{detail}")
 }
 
 fn says_no_circles(warning: &Message) -> bool {

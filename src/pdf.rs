@@ -59,7 +59,7 @@ impl ChartForm {
     fn load(path: &Path, page: usize) -> Result<Self, Error> {
         let mut document = open(path)?;
         let page = *document.get_pages().get(&(page as u32 + 1)).ok_or_else(|| not_a_pdf(path))?;
-        let form = as_form(&document, page, Way::AsWritten).ok_or_else(|| not_a_pdf(path))?;
+        let form = as_form(&document, page).ok_or_else(|| not_a_pdf(path))?;
         let form = document.add_object(form);
         Ok(Self::write(&document, form))
     }
@@ -97,7 +97,7 @@ impl ChartForm {
     fn append_page(&mut self, page: &[u8]) -> Option<usize> {
         let mut document = Document::load_mem(page).ok()?;
         let id = *document.get_pages().get(&1)?;
-        let form = as_form(&document, id, Way::Upright)?;
+        let form = as_form(&document, id)?;
         let form = document.add_object(form);
         Some(self.append(&document, form))
     }
@@ -147,7 +147,7 @@ impl Pages {
 
     /// One page on its own, upright and with its corner at 0, so that everyone measures it the same way.
     pub fn extract(&mut self, number: usize, title: &str) -> Option<Vec<u8>> {
-        let form = as_form(&self.document, *self.ids.get(number)?, Way::Upright)?;
+        let form = as_form(&self.document, *self.ids.get(number)?)?;
         let id = self.document.add_object(form);
         let form = ChartForm::write(&self.document, id);
         self.document.objects.remove(&id);
@@ -156,15 +156,6 @@ impl Pages {
             &Sheet { title, size: self.sizes[number], under: "/Chart Do", drawing: b"", font: Font::Bold, back: None },
         ))
     }
-}
-
-/// How a page is turned into a form.
-#[derive(Clone, Copy)]
-enum Way {
-    /// Only moved, because positions of known charts were measured so.
-    AsWritten,
-    /// As a reader shows it.
-    Upright,
 }
 
 /// The size of a page as it is read, and the matrix that brings its box there.
@@ -221,7 +212,8 @@ fn page_box(document: &Document, page: ObjectId) -> Option<[f64; 4]> {
     Some([x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)])
 }
 
-fn as_form(document: &Document, page: ObjectId, way: Way) -> Option<Stream> {
+/// A page as a reader shows it, with its bottom left corner at 0, where the map expects it.
+fn as_form(document: &Document, page: ObjectId) -> Option<Stream> {
     let sides = page_box(document, page)?;
     let dictionary = document.get_dictionary(page).ok()?;
     let parts = document.get_page_contents(page);
@@ -242,11 +234,7 @@ fn as_form(document: &Document, page: ObjectId, way: Way) -> Option<Stream> {
     form.set("Type", Object::Name(b"XObject".to_vec()));
     form.set("Subtype", Object::Name(b"Form".to_vec()));
     form.set("BBox", Object::Array(sides.into_iter().map(Object::Real).collect()));
-    // The bottom left corner of the page is where the map expects it.
-    let moves = match way {
-        Way::AsWritten => [1.0, 0.0, 0.0, 1.0, -sides[0], -sides[1]],
-        Way::Upright => upright(document, page)?.1,
-    };
+    let moves = upright(document, page)?.1;
     form.set("Matrix", Object::Array(moves.into_iter().map(Object::Real).collect()));
     form.set("Resources", inherited(document, page, b"Resources")?.clone());
     if let Ok(group) = dictionary.get(b"Group") {
@@ -453,7 +441,8 @@ pub fn bind(chart: &ChartForm, binding: &Binding<'_>) -> Option<Vec<u8>> {
     let references = |numbers: &mut dyn Iterator<Item = usize>| {
         numbers.map(|number| format!("{number} 0 R")).collect::<Vec<_>>().join(" ")
     };
-    add(format!("<</Type /Catalog /Pages {pages} 0 R>>").as_bytes());
+    // A reader that follows this prints at 100% unless it is told otherwise.
+    add(format!("<</Type /Catalog /Pages {pages} 0 R /ViewerPreferences <</PrintScaling /None>>>>").as_bytes());
     let count = binding.leaves.len();
     let kids = references(&mut (leaf_1..leaf_1 + count));
     add(format!("<</Type /Pages /Count {count} /Kids [{kids}]>>").as_bytes());

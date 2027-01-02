@@ -66,7 +66,7 @@ struct MapArguments {
     /// PDF to write [default: map.pdf, or ruler.pdf with --ruler]
     #[arg(long)]
     output: Option<PathBuf>,
-    /// Name or code of the site at the centre [default: the first site]
+    /// Name or code of the site at the centre [default: the first site on the chart]
     #[arg(long)]
     centre: Option<String>,
     /// Kilometres to move the map to the north, or to the south below zero. In a booklet with several maps, one for both
@@ -315,7 +315,10 @@ fn write_map(
     let output = map.output.clone().unwrap_or_else(|| "map.pdf".into());
     let centre = sites
         .iter()
-        .find(|site| map.centre.as_ref().is_none_or(|text| matches(site, text)))
+        .find(|site| match &map.centre {
+            Some(text) => matches(site, text),
+            None => sheet.shows(site.lon, site.lat),
+        })
         .ok_or_else(|| Error::plain("no site to put at the centre of the map"))?;
     let ground = match &map.terrain {
         None => None,

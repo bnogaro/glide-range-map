@@ -472,6 +472,14 @@ fn a_typed_elevation_gives_circles_to_its_site_only() {
 }
 
 #[test]
+fn a_reader_prints_the_map_at_its_size() {
+    let pdf = map(&form("one-site", &json!({}))).drawing.unwrap().pdf;
+    let document = Document::load_mem(&pdf).unwrap();
+    let wishes = document.catalog().unwrap().get(b"ViewerPreferences").unwrap().as_dict().unwrap();
+    assert_eq!(wishes.get(b"PrintScaling").unwrap().as_name().unwrap(), b"None");
+}
+
+#[test]
 fn the_map_can_be_centred_on_a_site() {
     let centre = |site: &str| {
         let changes = json!({"centre_point": [], "centre_site": site});
@@ -480,13 +488,15 @@ fn the_map_can_be_centred_on_a_site() {
     assert_eq!(centre("Nord (43.5200, 2.0350)"), "Nord");
     // The first site on the chart, when the one chosen is not there.
     assert_eq!(centre("Elsewhere"), "Montagne Noire");
+    // A point that was chosen on another chart.
+    let outcome = map(&form("one-site", &json!({"centre_point": [1.0, 49.9], "centre_site": ""})));
+    assert_eq!(outcome.drawing.unwrap().centre.name, "Montagne Noire");
 }
 
 #[test]
-fn a_map_centred_beside_the_chart_shows_the_nearest_part_of_it() {
-    let outcome = map(&form("one-site", &json!({"centre_point": [1.0, 45.1]})));
-    let warning = "the centre is outside the chart: the map shows the part nearest to it";
-    assert_eq!(outcome.warnings[0].to_string(), warning);
+fn a_map_centred_near_the_edge_of_the_chart_shows_the_nearest_part_of_it() {
+    // On the chart, but too close to its edge for it to be in the middle of the sheet.
+    let outcome = map(&form("one-site", &json!({"centre_point": [1.0, 44.4]})));
     let layout = outcome.drawing.unwrap().layout;
     let (_, top) = layout.to_projected(layout.left, layout.bottom + layout.height);
     // The top of the chart.

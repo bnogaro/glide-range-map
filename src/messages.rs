@@ -49,6 +49,9 @@ impl From<Message> for Value {
     }
 }
 
+/// The value of a message with its technical reason. No template has it.
+pub const DETAIL: &str = "detail";
+
 /// English text that remembers its template and values, so that the page can say it in another language.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Message {
@@ -72,6 +75,11 @@ impl Message {
             _ => None,
         });
         inner.map_or(self, |inner| inner.core())
+    }
+
+    /// The technical reason of a failure, which the text leaves out.
+    pub fn detail(&self) -> Option<&str> {
+        self.core().text_of(DETAIL)
     }
 
     /// The text of a value, or nothing when the message has no such value.
@@ -122,21 +130,33 @@ impl Error {
         matches!(self, Self::File { source, .. } if source.kind() == std::io::ErrorKind::NotFound)
     }
 
-    /// The reason, ready to be translated when it is one of ours.
+    /// The reason, in words that help the user, ready to be translated. What only helps to repair this program is its
+    /// `detail`.
     pub fn message(&self) -> Message {
         match self {
             Self::Refused(message) | Self::UnknownChart(message) | Self::NotPublished(message) => message.clone(),
-            Self::File { .. } => Message::new("{reason}", vec![("reason", self.to_string().into())]),
+            Self::File { path, source } => {
+                let name =
+                    std::path::Path::new(path).file_name().map_or(path.as_str().into(), |name| name.to_string_lossy());
+                let values = vec![("file", name.as_ref().into()), (DETAIL, format!("{path}: {source}").into())];
+                let template = match source.kind() {
+                    std::io::ErrorKind::NotFound => "{file}: this file or its folder does not exist",
+                    std::io::ErrorKind::StorageFull => "{file}: there is no room left on the disk",
+                    _ => {
+                        "{file}: it cannot be opened or written. Close it if another program has it open, then try again"
+                    }
+                };
+                Message::new(template, values)
+            }
         }
     }
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Refused(message) | Self::UnknownChart(message) | Self::NotPublished(message) => message.fmt(out),
-            Self::File { path, source } => write!(out, "{path}: {source}"),
-        }
+        let message = self.message();
+        message.fmt(out)?;
+        message.detail().map_or(Ok(()), |detail| write!(out, " ({detail})"))
     }
 }
 

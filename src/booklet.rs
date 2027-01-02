@@ -15,7 +15,7 @@ use crate::pdf::{Binding, Leaf, Pages, bind};
 use crate::preview::{Paper as Preview, Picture};
 use crate::render::{
     BINDING, Badge, CHART_NUMBER, CUT, Contents, Drawn, Entry, Layout, MapRequest, PageSettings, Paper, Plan, SAFE,
-    back_of, has_scales_apart,
+    back_of, check_place, has_scales_apart, side_for,
 };
 use crate::sites::LandingSite;
 use crate::vac::{Atlas, Cycle, code_of};
@@ -222,7 +222,9 @@ fn placed_in<'a>(requests: &[MapRequest<'a>], pages: &[Page]) -> Vec<MapRequest<
     let is_on_back = pages == [Page::Map(0), Page::Explanations];
     let explained_on = pages.iter().position(|page| *page == Page::Explanations).filter(|_| !is_on_back);
     let has_numbers = !has_scales_apart(requests.iter().map(|request| request.page.scale));
+    let side = requests.first().map(|first| side_for(first.sheet, requests.iter().map(|request| request.page)));
     let place = |(n, request): (usize, &MapRequest<'a>)| MapRequest {
+        sheet: side.unwrap_or(request.sheet),
         explained_on: explained_on.map(|page| page + 1),
         number: has_numbers.then_some(n + 1),
         ..*request
@@ -264,8 +266,10 @@ fn not_written() -> Error {
 
 /// One of the maps as it will be in the booklet, without the numbers of the charts. Quick, to choose its settings.
 pub fn make_map(requests: &[MapRequest<'_>], n: usize) -> Result<Booklet, Error> {
+    let asked = requests.get(n).ok_or_else(not_written)?;
     let requests = placed_in(requests, &arranged(&papers_of(requests)));
     let request = requests.get(n).ok_or_else(not_written)?;
+    check_place(asked.sheet, request.sheet, request.page)?;
     let maps = [Plan::new(request)?.draw(&[])?];
     // On the left page and the right one, as it will be.
     let mut pages = if request.page.paper.is_facing() { vec![Page::Blank, Page::Map(0)] } else { Vec::new() };
@@ -288,7 +292,11 @@ pub fn make_booklet(
     let count = requests.len();
     let papers = papers_of(requests);
     let mut pages = arranged(&papers);
+    let asked = requests;
     let requests = placed_in(requests, &pages);
+    for (n, (asked, request)) in asked.iter().zip(&requests).enumerate() {
+        check_place(asked.sheet, request.sheet, request.page).map_err(|error| error_of_map(n, count, error))?;
+    }
     let first = requests.first().ok_or_else(not_written)?.page;
     // First, because they are the most likely to fail.
     let mut added = Vec::new();

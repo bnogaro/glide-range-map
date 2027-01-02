@@ -58,6 +58,28 @@ impl Library {
         keep_as(source, &self.checklist_path(&file_name(source)))
     }
 
+    /// Where the problems are written, for whoever repairs this program.
+    pub fn log_path(&self) -> PathBuf {
+        self.folder.join("log.txt")
+    }
+
+    /// Write a problem there, with the time and the version. The oldest are forgotten.
+    pub fn log(&self, problem: &str) {
+        const LONGEST: usize = 100_000;
+        let now = jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S");
+        let entry = format!("{now}, version {}, {}: {problem}\n", env!("CARGO_PKG_VERSION"), std::env::consts::OS);
+        let before = std::fs::read(self.log_path()).unwrap_or_default();
+        let kept = String::from_utf8_lossy(&before[before.len().saturating_sub(LONGEST)..]).into_owned();
+        // A problem that cannot be written down is still shown.
+        let _ = write_whole(&self.log_path(), (kept + &entry).as_bytes());
+    }
+
+    /// The day when a file was added.
+    pub fn added_on(&self, name: &str) -> Option<Date> {
+        let time = std::fs::metadata(self.file_path(name)).and_then(|status| status.modified()).ok()?;
+        Some(jiff::Timestamp::try_from(time).ok()?.to_zoned_datetime(jiff::tz::TimeZone::system()).date())
+    }
+
     /// The settings of the last map, or None when there are none that can be read.
     pub fn read_last(&self) -> Option<Form> {
         Form::load(&serde_json::from_slice(&std::fs::read(self.last()).ok()?).ok()?).ok()
@@ -75,7 +97,15 @@ impl Library {
 fn keep_as(source: &Path, target: &Path) -> Result<String, Error> {
     let is_there = source.canonicalize().is_ok_and(|source| target.canonicalize().is_ok_and(|kept| kept == source));
     if !is_there {
-        replace(target, |partial| std::fs::copy(source, partial).map(|_| ()))?;
+        replace(target, |partial| {
+            std::fs::copy(source, partial)?;
+            // Some systems copy the date too, and here it says when the file was added. Only that is lost without it.
+            let _ = std::fs::File::options()
+                .write(true)
+                .open(partial)
+                .and_then(|file| file.set_modified(std::time::SystemTime::now()));
+            Ok(())
+        })?;
     }
     Ok(file_name(target))
 }
@@ -158,11 +188,14 @@ pub fn read_placed(chart: &Path, digest: &str) -> Option<ChartSheet> {
         page: usize::try_from(sheet.get("page")?.as_u64()?).ok()?,
         width_pt: number("width_pt")?,
         height_pt: number("height_pt")?,
+        beside: (0.0, 0.0),
+        panels: Vec::new(),
         scale: number("scale").filter(|scale| *scale > 0.0)?,
         projection: Projection::parse(text("crs")?).ok()?,
         east: number("east")?,
         north: number("north")?,
         turn: number("turn").unwrap_or(0.0),
+        back: None,
     };
     (data.get("digest")?.as_str()? == digest).then_some(sheet)
 }
